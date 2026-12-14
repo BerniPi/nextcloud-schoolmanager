@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest';
+import {
+  deadlineMs,
+  formatDeadlineDelta,
+  formatDueDate,
+  formatFileSize,
+  getStudentRoundStatus,
+  isAllowedFileName,
+  isImageFileName,
+  isPdfFileName,
+  isSubmissionLate,
+  isTextFileName,
+  LATE_GRACE_MS,
+  validateUploadFile,
+} from './hue';
+
+describe('hue utils', () => {
+  it('computes deadline with default 23:59 and explicit time', () => {
+    const def = new Date(deadlineMs('2026-12-15', null));
+    expect(def.getHours()).toBe(23);
+    expect(def.getMinutes()).toBe(59);
+
+    const exp = new Date(deadlineMs('2026-12-15', '08:30'));
+    expect(exp.getHours()).toBe(8);
+    expect(exp.getMinutes()).toBe(30);
+  });
+
+  it('treats exactly 24h after deadline as on time, and >24h as late', () => {
+    const dl = deadlineMs('2026-12-15', '18:00');
+    expect(isSubmissionLate(null, '2026-12-15', '18:00')).toBe(false);
+    expect(isSubmissionLate(dl, '2026-12-15', '18:00')).toBe(false);
+    expect(isSubmissionLate(dl + LATE_GRACE_MS, '2026-12-15', '18:00')).toBe(false);
+    expect(isSubmissionLate(dl + LATE_GRACE_MS + 1, '2026-12-15', '18:00')).toBe(true);
+  });
+
+  it('determines student round status correctly', () => {
+    const dl = deadlineMs('2026-12-15', '12:00');
+
+    expect(
+      getStudentRoundStatus(
+        { dueDate: '2026-12-15', dueTime: '12:00', mySubmission: null },
+        dl - 1000,
+      ),
+    ).toBe('open');
+
+    expect(
+      getStudentRoundStatus(
+        { dueDate: '2026-12-15', dueTime: '12:00', mySubmission: null },
+        dl + 1000,
+      ),
+    ).toBe('overdue');
+
+    expect(
+      getStudentRoundStatus({
+        dueDate: '2026-12-15',
+        dueTime: '12:00',
+        mySubmission: {
+          submissionId: 1,
+          fileName: 'hue.pdf',
+          fileSize: 1024,
+          uploadedAt: dl,
+          late: false,
+          grade: null,
+          comment: null,
+          gradedAt: null,
+        },
+      }),
+    ).toBe('submitted');
+
+    expect(
+      getStudentRoundStatus({
+        dueDate: '2026-12-15',
+        dueTime: '12:00',
+        mySubmission: {
+          submissionId: 1,
+          fileName: 'hue.pdf',
+          fileSize: 1024,
+          uploadedAt: dl + LATE_GRACE_MS + 10,
+          late: true,
+          grade: 1,
+          comment: 'Verspätet',
+          gradedAt: dl + LATE_GRACE_MS + 100,
+        },
+      }),
+    ).toBe('graded');
+
+    expect(
+      getStudentRoundStatus({
+        dueDate: '2026-12-15',
+        dueTime: '12:00',
+        mySubmission: {
+          submissionId: 2,
+          fileName: 'hue.pdf',
+          fileSize: 1024,
+          uploadedAt: dl,
+          late: false,
+          grade: null,
+          comment: 'Gut gemacht!',
+          gradedAt: dl + 50,
+          returnedAt: dl + 100,
+        },
+      }),
+    ).toBe('graded');
+  });
+
+  it('validates file extensions and upload size', () => {
+    expect(isAllowedFileName('Abgabe.PDF')).toBe(true);
+    expect(isAllowedFileName('foto.jpg')).toBe(true);
+    expect(isAllowedFileName('script.exe')).toBe(false);
+
+    expect(validateUploadFile({ name: 'test.pdf', size: 1024 }, 25)).toBeNull();
+    expect(validateUploadFile({ name: 'test.exe', size: 1024 }, 25)).not.toBeNull();
+    expect(validateUploadFile({ name: 'test.pdf', size: 0 }, 25)).not.toBeNull();
+    expect(validateUploadFile({ name: 'test.pdf', size: 26 * 1024 * 1024 }, 25)).not.toBeNull();
+  });
+
+  it('formats due dates and file sizes', () => {
+    expect(formatDueDate('2026-12-15', null)).toBe('15.12.2026, 23:59 Uhr');
+    expect(formatDueDate('2026-12-15', '09:00')).toBe('15.12.2026, 09:00 Uhr');
+    expect(formatFileSize(512)).toBe('512 B');
+    expect(formatFileSize(2048)).toBe('2.0 KB');
+    expect(formatFileSize(3 * 1024 * 1024)).toBe('3.0 MB');
+  });
+
+  it('detects previewable file types and formats deadline delta', () => {
+    expect(isImageFileName('foto.JPG')).toBe(true);
+    expect(isImageFileName('blatt.pdf')).toBe(false);
+    expect(isPdfFileName('blatt.PDF')).toBe(true);
+    expect(isTextFileName('notiz.txt')).toBe(true);
+
+    const dl = deadlineMs('2026-12-15', '18:00');
+    expect(formatDeadlineDelta(dl - 2 * 3600 * 1000, '2026-12-15', '18:00')).toBe('2 Std. vor Frist');
+    expect(formatDeadlineDelta(dl + 30 * 3600 * 1000, '2026-12-15', '18:00')).toBe('30 Std. nach Frist');
+  });
+});

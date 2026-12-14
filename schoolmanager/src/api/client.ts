@@ -1,0 +1,191 @@
+import type {
+  AdminSettings,
+  AppConfig,
+  ClassGroup,
+  Course,
+  CsvImportResult,
+  GradingPolicy,
+  HueRound,
+  ImportedStudent,
+  StudentSubmission,
+  TeacherSubmissionRow,
+} from '../types';
+
+export function appUrl(path: string): string {
+  const clean = path.startsWith('/') ? path : `/${path}`;
+  if (typeof window !== 'undefined' && window.OC?.generateUrl) {
+    return window.OC.generateUrl(`/apps/schoolmanager${clean}`);
+  }
+  return `/index.php/apps/schoolmanager${clean}`;
+}
+
+function getRequestToken(): string {
+  if (typeof document !== 'undefined') {
+    const fromMeta = document.head?.dataset?.requesttoken;
+    if (fromMeta) return fromMeta;
+  }
+  if (typeof window !== 'undefined' && window.OC?.requestToken) {
+    return window.OC.requestToken;
+  }
+  return '';
+}
+
+export function loadInitialConfig(): AppConfig {
+  const fallback: AppConfig = {
+    userId: '',
+    displayName: 'Benutzer',
+    role: 'student',
+    isAdmin: false,
+    teacherGroup: 'lehrer',
+    maxUploadMb: 25,
+  };
+
+  if (typeof document === 'undefined') return fallback;
+  const el = document.getElementById('initial-state-schoolmanager-config');
+  const raw = el?.getAttribute('value');
+  if (!raw) return fallback;
+
+  try {
+    const decoded = atob(raw);
+    const bytes = Uint8Array.from(decoded, (c) => c.charCodeAt(0));
+    const json = new TextDecoder().decode(bytes);
+    return { ...fallback, ...JSON.parse(json) };
+  } catch {
+    return fallback;
+  }
+}
+
+async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  const token = getRequestToken();
+  if (token) {
+    headers.set('requesttoken', token);
+  }
+  if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const res = await fetch(appUrl(path), {
+    ...init,
+    headers,
+    credentials: 'same-origin',
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error((data as { error?: string }).error || `Fehler (${res.status})`);
+  }
+  return data as T;
+}
+
+export const api = {
+  getCourses: () => requestJson<{ courses: Course[] }>('/api/v1/courses'),
+  createCourse: (payload: { className: string; subject: string; schoolYear: string; studentUids: string[] }) =>
+    requestJson<{ course: Course }>('/api/v1/courses', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateCourseStudents: (courseId: number, studentUids: string[]) =>
+    requestJson<{ course: Course }>(`/api/v1/courses/${courseId}/students`, {
+      method: 'PUT',
+      body: JSON.stringify({ studentUids }),
+    }),
+  deleteCourse: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/v1/courses/${id}`, { method: 'DELETE' }),
+  getGroups: () => requestJson<{ groups: ClassGroup[] }>('/api/v1/groups'),
+
+  getRounds: (courseId?: number) =>
+    requestJson<{ rounds: HueRound[] }>(
+      courseId ? `/api/v1/rounds?courseId=${encodeURIComponent(courseId)}` : '/api/v1/rounds',
+    ),
+  createRound: (formData: FormData) =>
+    requestJson<{ round: HueRound }>('/api/v1/rounds', {
+      method: 'POST',
+      body: formData,
+    }),
+  getRoundDetails: (roundId: number) =>
+    requestJson<{ round: HueRound; submissions: TeacherSubmissionRow[]; gradingPolicy: GradingPolicy }>(
+      `/api/v1/rounds/${roundId}`,
+    ),
+  deleteRound: (roundId: number) =>
+    requestJson<{ ok: boolean }>(`/api/v1/rounds/${roundId}`, { method: 'DELETE' }),
+
+  uploadSubmission: (roundId: number, files: File[]) => {
+    const formData = new FormData();
+    for (const file of files) {
+      formData.append('files[]', file);
+    }
+    return requestJson<{ submission: StudentSubmission }>(`/api/v1/rounds/${roundId}/upload`, {
+      method: 'POST',
+      body: formData,
+    });
+  },
+  deleteSubmissionFile: (fileId: number) =>
+    requestJson<{ submission: StudentSubmission }>(`/api/v1/submission-files/${fileId}`, {
+      method: 'DELETE',
+    }),
+
+  gradeSubmission: (submissionId: number, grade: number | null, comment: string) =>
+    requestJson<{ ok: boolean; submission: TeacherSubmissionRow }>(
+      `/api/v1/submissions/${submissionId}/grade`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ grade, comment }),
+      },
+    ),
+
+  gradeStudent: (roundId: number, studentUid: string, grade: number | null, comment: string) =>
+    requestJson<{ ok: boolean; submission: TeacherSubmissionRow }>(
+      `/api/v1/rounds/${roundId}/grade-student`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ studentUid, grade, comment }),
+      },
+    ),
+
+  returnSubmission: (submissionId: number) =>
+    requestJson<{ ok: boolean; submission: TeacherSubmissionRow }>(
+      `/api/v1/submissions/${submissionId}/return`,
+      { method: 'POST' },
+    ),
+
+  returnAllSubmissions: (roundId: number) =>
+    requestJson<{ ok: boolean; returnedCount: number }>(
+      `/api/v1/rounds/${roundId}/return-all`,
+      { method: 'POST' },
+    ),
+
+  angabeDownloadUrl: (roundId: number, inline = false) =>
+    appUrl(`/api/v1/rounds/${roundId}/angabe${inline ? '?inline=1' : ''}`),
+  submissionDownloadUrl: (submissionId: number, inline = false) =>
+    appUrl(`/api/v1/submissions/${submissionId}/file${inline ? '?inline=1' : ''}`),
+  submissionFileDownloadUrl: (fileId: number, inline = false) =>
+    appUrl(`/api/v1/submission-files/${fileId}/file${inline ? '?inline=1' : ''}`),
+
+  getSettings: () => requestJson<AdminSettings>('/api/v1/settings'),
+  updateSettings: (payload: {
+    teacherGroup?: string;
+    maxUploadMb?: number;
+    generateHueApiKey?: boolean;
+    clearHueApiKey?: boolean;
+  }) =>
+    requestJson<AdminSettings>('/api/v1/settings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getStudents: () =>
+    requestJson<{ students: ImportedStudent[]; classes: string[]; totalActive: number; linkedCount: number }>(
+      '/api/v1/students',
+    ),
+  importStudentsCsv: (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return requestJson<CsvImportResult>('/api/v1/students/import', {
+      method: 'POST',
+      body: formData,
+    });
+  },
+  deleteStudent: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/v1/students/${id}`, { method: 'DELETE' }),
+};
