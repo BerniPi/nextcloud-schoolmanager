@@ -7,7 +7,8 @@
 # was broken before the selectAlias()/entity-marking fixes, so regressions
 # in lib/Db and lib/Service surface immediately:
 #
-#   - page#index           -> AssessmentReturnMapper::findPendingDueByTeacher/ByStudent
+#   - page#index           -> AssessmentReturnMapper::findPendingDueByTeacher (inkl.
+#                             erzeugter Benachrichtigung) und ...ByStudent
 #   - participation#index  -> ParticipationEntryMapper::countGroupedByStudent/countByCourse
 #   - participation#set    -> ParticipationEntry insert with value = entity default
 #   - assessment#create    -> Assessment insert with type = entity default
@@ -41,6 +42,7 @@ CLASS_NAME="${CI_CLASS_NAME:-CI-Klasse}"
 
 TODAY="$(date +%F)"
 DUE_FUTURE="$(date -u -d '+3 days' +%F)"
+DUE_PAST="$(date -u -d '-2 days' +%F)"
 
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
@@ -71,12 +73,13 @@ req() {
 	shift 2
 	local code
 	code=$(curl -sS -o "$BODY" -w '%{http_code}' -X "$method" "$@" "$url") || fail "curl-Fehler bei $method $url"
-	LAST_CODE="$code"
 	printf '%s' "$code"
 }
 
 expect() {
 	local expected="$1" code="$2" what="$3"
+	# req() läuft in einer Subshell, daher wird LAST_CODE erst hier gesetzt.
+	LAST_CODE="$code"
 	[ "$code" = "$expected" ] || fail "$what: erwartet HTTP $expected, bekommen $code"
 	ok "$what" "$code"
 }
@@ -93,13 +96,16 @@ expect_json() {
 login_as() {
 	local user="$1" pass="$2" jar="$3"
 	local page="$WORKDIR/login-$user.html"
-	local token code
+	local token code location
 
 	curl -sS -L -c "$jar" -o "$page" "$BASE_URL/index.php/login" >/dev/null || fail "Login-Seite nicht erreichbar ($user)"
 	token="$(grep -o 'data-requesttoken="[^"]*"' "$page" | head -n 1 | cut -d '"' -f 2)"
 	[ -n "$token" ] || fail "Kein data-requesttoken auf der Login-Seite gefunden ($user)"
 
-	code=$(curl -sS -b "$jar" -c "$jar" -o "$BODY" -w '%{http_code}' \
+	# Nextcloud lehnt UI-Logins ohne vertrauenswürdigen Origin-Header ab
+	# (LoginController::tryLogin -> LOGIN_MSG_INVALID_ORIGIN).
+	code=$(curl -sS -b "$jar" -c "$jar" -o "$BODY" -D "$WORKDIR/login-headers.txt" -w '%{http_code}' \
+		-H "Origin: $BASE_URL" \
 		--data-urlencode "user=$user" \
 		--data-urlencode "password=$pass" \
 		--data-urlencode "requesttoken=$token" \
@@ -107,6 +113,12 @@ login_as() {
 	case "$code" in
 		302|303|307|308) ;;
 		*) fail "Login für $user fehlgeschlagen (HTTP $code)" ;;
+	esac
+	# Auch ein abgelehnter Login antwortet mit einem Redirect - dann aber
+	# zurück auf die Login-Seite.
+	location="$(tr -d '\r' < "$WORKDIR/login-headers.txt" | sed -n 's/^[Ll]ocation: //p' | tail -n 1)"
+	case "$location" in
+		*/login|*/login\?*) fail "Login für $user abgelehnt (Redirect auf $location)" ;;
 	esac
 
 	# Die App-Seite muss ohne Redirect erreichbar sein; sie liefert zugleich
@@ -128,8 +140,6 @@ echo "======================================================"
 # --------------------------------------------------------------- Lehrkraft
 login_as "$TEACHER_USER" "$TEACHER_PASS" "$WORKDIR/teacher.cookies"
 
-# page#index löst beim Öffnen der App die Rücklauf-Frist-Abfrage aus
-# (AssessmentReturnMapper::findPendingDueByTeacher).
 code=$(req GET "$APP_URL/" -b "$JAR")
 expect 200 "$code" "Lehrkraft: App-Seite öffnen (page#index)"
 
@@ -172,6 +182,26 @@ code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/assessments" -b "$JAR" -H "r
 	--data-urlencode "gradingScaleTemplate=austrian-standard")
 expect 201 "$code" "Lehrkraft: Schularbeit anlegen (type = Entitäts-Default)"
 expect_json '.assessment.type == "schularbeit"' "Lehrkraft: Schularbeit-Typ korrekt gespeichert"
+ASSESSMENT_ID="$(jq -r '.assessment.id // empty' "$BODY")"
+[ -n "$ASSESSMENT_ID" ] || fail "Schularbeits-ID nicht in der Antwort gefunden"
+
+# Rücklauf-Erinnerung der Lehrkraft: PageController schluckt Fehler dieser
+# Abfrage, HTTP 200 allein beweist also nichts. Daher überfälligen Rücklauf
+# anlegen, App öffnen und die erzeugte Benachrichtigung abfragen.
+code=$(req POST "$APP_URL/api/v1/assessments/$ASSESSMENT_ID/return" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "studentUid=$STUDENT_USER" \
+	--data-urlencode "dueDate=$DUE_PAST")
+expect 200 "$code" "Lehrkraft: überfälligen Rücklauf anlegen"
+expect_json '.roster[0].isOverdue == true' "Lehrkraft: Rücklauf gilt als überfällig"
+
+code=$(req GET "$APP_URL/" -b "$JAR")
+expect 200 "$code" "Lehrkraft: App-Seite mit überfälligem Rücklauf öffnen"
+
+code=$(req GET "$BASE_URL/ocs/v2.php/apps/notifications/api/v2/notifications?format=json" \
+	-b "$JAR" -H "requesttoken: $TOKEN" -H "OCS-APIRequest: true")
+expect 200 "$code" "Lehrkraft: Benachrichtigungen abrufen"
+expect_json "[.ocs.data[] | select(.app == \"schoolmanager\" and .object_type == \"assessment\" and .object_id == \"$ASSESSMENT_ID\")] | length == 1" \
+	"Lehrkraft: Rücklauf-Erinnerung wurde erzeugt"
 
 # Kontrolle: Typ ungleich Entitäts-Default.
 code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/assessments" -b "$JAR" -H "requesttoken: $TOKEN" \
