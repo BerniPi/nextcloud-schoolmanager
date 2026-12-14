@@ -29,6 +29,9 @@ const weightsDraft = reactive<Record<keyof CourseWeights, string | number>>({
   weightObservations: '10',
   weightHomework: '5',
 });
+// Eingeklappt; der Zustand bleibt beim Neuladen nach dem Speichern erhalten.
+const warningsOpen = ref(false);
+const weightsOpen = ref(false);
 const savingWeights = ref(false);
 const weightsDirty = ref(false);
 
@@ -289,108 +292,6 @@ const weightsSum = computed(() => {
     <div v-if="loading" class="sm-card sm-muted">Lade Noten …</div>
 
     <template v-else-if="evaluation">
-      <!-- Gewichtung -->
-      <div class="sm-card">
-        <h3 style="margin: 0 0 8px; font-size: 16px">Gewichtung der Bereiche</h3>
-        <div class="sm-flex-gap" style="flex-wrap: wrap; margin-bottom: 10px">
-          <div class="sm-field" style="width: 150px">
-            <label>Schularbeiten (%)</label>
-            <input v-model="weightsDraft.weightSchularbeiten" type="number" min="0" max="100" step="1" class="sm-input" @input="weightsDirty = true" />
-          </div>
-          <div class="sm-field" style="width: 150px">
-            <label>Tests (%)</label>
-            <input v-model="weightsDraft.weightTests" type="number" min="0" max="100" step="1" class="sm-input" @input="weightsDirty = true" />
-          </div>
-          <div class="sm-field" style="width: 150px">
-            <label>Mitarbeit (%)</label>
-            <input v-model="weightsDraft.weightParticipation" type="number" min="0" max="100" step="1" class="sm-input" @input="weightsDirty = true" />
-          </div>
-          <div class="sm-field" style="width: 150px">
-            <label>Beobachtungen (%)</label>
-            <input v-model="weightsDraft.weightObservations" type="number" min="0" max="100" step="1" class="sm-input" @input="weightsDirty = true" />
-          </div>
-          <div class="sm-field" style="width: 150px">
-            <label>Hausübungen (%)</label>
-            <input v-model="weightsDraft.weightHomework" type="number" min="0" max="100" step="1" class="sm-input" @input="weightsDirty = true" />
-          </div>
-        </div>
-        <div class="sm-row-between">
-          <p class="sm-muted" style="margin: 0; font-size: 12px">
-            Summe: {{ weightsSum !== null ? `${formatNumber(weightsSum, 0)} %` : '–' }} – die Gewichtung wird auf die
-            Bereiche normalisiert, für die tatsächlich Daten vorliegen. Eine 0 schaltet einen Bereich aus.
-          </p>
-          <button type="button" class="sm-btn sm-btn-primary sm-btn-sm" :disabled="savingWeights || !weightsDirty" @click="saveWeights">
-            {{ savingWeights ? 'Speichern …' : 'Gewichtung speichern' }}
-          </button>
-        </div>
-      </div>
-
-      <!-- Frühwarnungen -->
-      <div class="sm-card">
-        <h3 style="margin: 0 0 8px; font-size: 16px">Frühwarnungen (§ 19 Abs. 4 SchUG)</h3>
-        <div v-if="activeWarnings.length === 0" class="sm-muted" style="font-size: 13px">
-          Keine aktiven Frühwarnungen in diesem Kurs. Vorschläge erscheinen bei den Schülern, deren Leistung die
-          Frühwarn-Kriterien erfüllt (Schularbeit Note 5, ≥ 2 Tests Note 5, stark negative Mitarbeit, ≥ 3 nicht
-          abgegebene HÜ, Notendurchschnitt ≥ 4,5).
-        </div>
-        <div v-else class="sm-table-wrap">
-          <table class="sm-table">
-            <thead>
-              <tr>
-                <th>Schüler</th>
-                <th>Semester</th>
-                <th>Begründung</th>
-                <th>Ausgestellt</th>
-                <th>Frist</th>
-                <th>Status</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="warning in evaluation.earlyWarnings" :key="warning.id">
-                <td style="font-weight: 600">{{ warning.studentName }}</td>
-                <td>{{ warning.semester }}</td>
-                <td style="max-width: 320px; font-size: 13px">{{ warning.reason }}</td>
-                <td>{{ formatDateDe(warning.issuedDate) }}</td>
-                <td>{{ formatDateDe(warning.dueDate) }}</td>
-                <td>
-                  <span class="sm-badge" :class="warningStatusBadge(warning).class">
-                    {{ warningStatusBadge(warning).label }}
-                  </span>
-                </td>
-                <td>
-                  <div class="sm-flex-gap" style="flex-wrap: nowrap">
-                    <button
-                      v-if="!warning.isSigned && warning.status !== 'resolved'"
-                      type="button"
-                      class="sm-btn sm-btn-sm"
-                      @click="signWarning(warning)"
-                    >
-                      Unterschrieben
-                    </button>
-                    <button
-                      v-if="warning.status !== 'resolved'"
-                      type="button"
-                      class="sm-btn sm-btn-sm"
-                      @click="resolveWarning(warning)"
-                    >
-                      Erledigt
-                    </button>
-                    <button
-                      type="button"
-                      class="sm-btn sm-btn-danger sm-btn-sm"
-                      @click="deleteWarning(warning)"
-                    >
-                      Löschen
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
       <!-- Notentabelle -->
       <div class="sm-card">
         <h3 style="margin: 0 0 8px; font-size: 16px">Notenvorschlag &amp; Endnoten (Semester {{ evaluation.suggestedSemester }})</h3>
@@ -501,6 +402,117 @@ const weightsSum = computed(() => {
           </table>
         </div>
       </div>
+
+      <!-- Frühwarnungen -->
+      <details class="sm-card" :open="warningsOpen" @toggle="warningsOpen = ($event.target as HTMLDetailsElement).open">
+        <summary style="cursor: pointer">
+          <h3 style="display: inline; margin: 0; font-size: 16px">Frühwarnungen (§ 19 Abs. 4 SchUG)</h3>
+          <span class="sm-badge" :class="activeWarnings.length > 0 ? 'sm-badge-overdue' : 'sm-badge-open'" style="margin-left: 8px">
+            {{ activeWarnings.length }} aktiv
+          </span>
+        </summary>
+        <div style="height: 10px"></div>
+        <div v-if="activeWarnings.length === 0" class="sm-muted" style="font-size: 13px">
+          Keine aktiven Frühwarnungen in diesem Kurs. Vorschläge erscheinen bei den Schülern, deren Leistung die
+          Frühwarn-Kriterien erfüllt (Schularbeit Note 5, ≥ 2 Tests Note 5, stark negative Mitarbeit, ≥ 3 nicht
+          abgegebene HÜ, Notendurchschnitt ≥ 4,5).
+        </div>
+        <div v-else class="sm-table-wrap">
+          <table class="sm-table">
+            <thead>
+              <tr>
+                <th>Schüler</th>
+                <th>Semester</th>
+                <th>Begründung</th>
+                <th>Ausgestellt</th>
+                <th>Frist</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="warning in evaluation.earlyWarnings" :key="warning.id">
+                <td style="font-weight: 600">{{ warning.studentName }}</td>
+                <td>{{ warning.semester }}</td>
+                <td style="max-width: 320px; font-size: 13px">{{ warning.reason }}</td>
+                <td>{{ formatDateDe(warning.issuedDate) }}</td>
+                <td>{{ formatDateDe(warning.dueDate) }}</td>
+                <td>
+                  <span class="sm-badge" :class="warningStatusBadge(warning).class">
+                    {{ warningStatusBadge(warning).label }}
+                  </span>
+                </td>
+                <td>
+                  <div class="sm-flex-gap" style="flex-wrap: nowrap">
+                    <button
+                      v-if="!warning.isSigned && warning.status !== 'resolved'"
+                      type="button"
+                      class="sm-btn sm-btn-sm"
+                      @click="signWarning(warning)"
+                    >
+                      Unterschrieben
+                    </button>
+                    <button
+                      v-if="warning.status !== 'resolved'"
+                      type="button"
+                      class="sm-btn sm-btn-sm"
+                      @click="resolveWarning(warning)"
+                    >
+                      Erledigt
+                    </button>
+                    <button
+                      type="button"
+                      class="sm-btn sm-btn-danger sm-btn-sm"
+                      @click="deleteWarning(warning)"
+                    >
+                      Löschen
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+
+      <!-- Gewichtung -->
+      <details class="sm-card" :open="weightsOpen" @toggle="weightsOpen = ($event.target as HTMLDetailsElement).open">
+        <summary style="cursor: pointer">
+          <h3 style="display: inline; margin: 0; font-size: 16px">Gewichtung der Bereiche</h3>
+        </summary>
+        <div style="height: 10px"></div>
+        <div class="sm-flex-gap" style="flex-wrap: wrap; margin-bottom: 10px">
+          <div class="sm-field" style="width: 150px">
+            <label>Schularbeiten (%)</label>
+            <input v-model="weightsDraft.weightSchularbeiten" type="number" min="0" max="100" step="1" class="sm-input" @input="weightsDirty = true" />
+          </div>
+          <div class="sm-field" style="width: 150px">
+            <label>Tests (%)</label>
+            <input v-model="weightsDraft.weightTests" type="number" min="0" max="100" step="1" class="sm-input" @input="weightsDirty = true" />
+          </div>
+          <div class="sm-field" style="width: 150px">
+            <label>Mitarbeit (%)</label>
+            <input v-model="weightsDraft.weightParticipation" type="number" min="0" max="100" step="1" class="sm-input" @input="weightsDirty = true" />
+          </div>
+          <div class="sm-field" style="width: 150px">
+            <label>Beobachtungen (%)</label>
+            <input v-model="weightsDraft.weightObservations" type="number" min="0" max="100" step="1" class="sm-input" @input="weightsDirty = true" />
+          </div>
+          <div class="sm-field" style="width: 150px">
+            <label>Hausübungen (%)</label>
+            <input v-model="weightsDraft.weightHomework" type="number" min="0" max="100" step="1" class="sm-input" @input="weightsDirty = true" />
+          </div>
+        </div>
+        <div class="sm-row-between">
+          <p class="sm-muted" style="margin: 0; font-size: 12px">
+            Summe: {{ weightsSum !== null ? `${formatNumber(weightsSum, 0)} %` : '–' }} – die Gewichtung wird auf die
+            Bereiche normalisiert, für die tatsächlich Daten vorliegen. Eine 0 schaltet einen Bereich aus.
+          </p>
+          <button type="button" class="sm-btn sm-btn-primary sm-btn-sm" :disabled="savingWeights || !weightsDirty" @click="saveWeights">
+            {{ savingWeights ? 'Speichern …' : 'Gewichtung speichern' }}
+          </button>
+        </div>
+      </details>
     </template>
 
     <!-- Frühwarnung ausstellen Modal -->

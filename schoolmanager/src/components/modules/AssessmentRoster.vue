@@ -6,18 +6,23 @@
 // Anlegen/Bearbeiten-Modal; sie löst nach einer Modal-Bearbeitung der aktiven
 // Arbeit eine Roster-Neuladung über die exponierte reload()-Methode aus.
 // ---------------------------------------------------------------------------
-import { reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
-import { gradeFromPoints, isPointScale } from '../../utils/assessment-grade';
+import { gradeFromPoints, isPointScale, parseThreshold } from '../../utils/assessment-grade';
 import { ASSESSMENT_TYPE_BADGE_CLASS, assessmentTypeLabel, formatDateDe, formatNumber, gradeBadgeClass, gradeLabel } from '../../utils/grades';
+import { focusNeighbourPoints, pointsNavigationStep } from '../../utils/points-navigation';
 import type { AssessmentRosterRow, AssessmentSummary } from '../../types';
 
 interface GradeDraft {
-  points: number | null;
+  /** type="number" liefert nach dem Leeren '' statt null. */
+  points: number | string | null;
   isAbsent: boolean;
   isMadeUp: boolean;
   note: string;
   saving: boolean;
+  /** Während des Speicherns erneut gespeichert → danach nochmals senden. */
+  saveAgain?: boolean;
+  failed?: boolean;
 }
 
 const props = defineProps<{
@@ -83,52 +88,119 @@ function defaultBulkDueDate(assessment: AssessmentSummary): string {
 
 function previewGrade(row: AssessmentRosterRow): number | null {
   const draft = gradingDrafts[row.studentUid];
-  if (!draft || draft.isAbsent || draft.points === null) return null;
-  return gradeFromPoints(draft.points, props.assessment.maxPoints ?? 0, props.assessment.gradingScale);
+  if (!draft || draft.isAbsent) return null;
+  const points = parseThreshold(draft.points);
+  if (points === null) return null;
+  return gradeFromPoints(points, props.assessment.maxPoints ?? 0, props.assessment.gradingScale);
 }
 
 function rowChanged(row: AssessmentRosterRow): boolean {
   const draft = gradingDrafts[row.studentUid];
   if (!draft) return false;
   return (
-    draft.points !== row.points ||
+    parseThreshold(draft.points) !== row.points ||
     draft.isAbsent !== row.isAbsent ||
     draft.isMadeUp !== row.isMadeUp ||
     (draft.note ?? '') !== (row.note ?? '')
   );
 }
 
-async function saveGrade(row: AssessmentRosterRow) {
-  const draft = gradingDrafts[row.studentUid];
-  if (!draft) return;
+function closeRoster() {
+  const count = changedRows.value.length;
+  if (count > 0 && !confirm(`${count} ${count === 1 ? 'Bewertung ist' : 'Bewertungen sind'} noch nicht gespeichert. Trotzdem zurück?`)) return;
+  emit('close');
+}
 
+const changedRows = computed(() => roster.value.filter(rowChanged));
+const savingAll = ref(false);
+
+async function saveAllGrades() {
+  if (savingAll.value) return;
+  savingAll.value = true;
+  successMsg.value = null;
+  const errors: string[] = [];
+  let saved = 0;
+  // Nacheinander, damit der Server nicht mit einer ganzen Klasse gleichzeitig belastet wird.
+  for (const row of changedRows.value) {
+    if (await saveGrade(row, true)) saved++;
+    else if (error.value) errors.push(error.value);
+  }
+  savingAll.value = false;
+  if (saved > 0) {
+    emit('refresh');
+    successMsg.value = `${saved} ${saved === 1 ? 'Bewertung' : 'Bewertungen'} gespeichert.`;
+  }
+  error.value = errors.length > 0 ? `Nicht gespeichert – ${errors.join(' ')}` : null;
+}
+
+/** Returns false if the grade could not be saved (see `error`). */
+async function saveGrade(row: AssessmentRosterRow, inBulk = false): Promise<boolean> {
+  const draft = gradingDrafts[row.studentUid];
+  if (!draft) return true;
+  if (draft.saving) {
+    draft.saveAgain = true;
+    return true;
+  }
+
+  const points = draft.isAbsent ? null : parseThreshold(draft.points);
+  if (points !== null && (points < 0 || points > props.assessment.maxPoints)) {
+    draft.failed = true;
+    error.value = `${row.displayName}: Punkte müssen zwischen 0 und ${formatNumber(props.assessment.maxPoints, 2)} liegen.`;
+    return false;
+  }
+
+  const sent = { points: draft.points, isAbsent: draft.isAbsent, isMadeUp: draft.isMadeUp, note: draft.note };
   draft.saving = true;
+  draft.failed = false;
   error.value = null;
   try {
     const res = await api.gradeAssessment(props.assessment.id, {
       studentUid: row.studentUid,
-      points: draft.isAbsent ? null : draft.points,
-      isAbsent: draft.isAbsent,
-      isMadeUp: draft.isMadeUp,
-      note: draft.note,
+      points,
+      isAbsent: sent.isAbsent,
+      isMadeUp: sent.isMadeUp,
+      note: sent.note,
     });
-    roster.value = res.roster;
-    for (const updated of res.roster) {
-      gradingDrafts[updated.studentUid] = {
-        points: updated.points,
-        isAbsent: updated.isAbsent,
-        isMadeUp: updated.isMadeUp,
-        note: updated.note ?? '',
-        saving: false,
-      };
+    // Nur diesen Schüler übernehmen: Eingaben bei anderen und seither geänderte
+    // Felder dürfen nicht überschrieben werden.
+    const updated = res.roster.find((r) => r.studentUid === row.studentUid);
+    if (updated) {
+      roster.value = roster.value.map((r) => (r.studentUid === updated.studentUid ? updated : r));
+      if (draft.points === sent.points) draft.points = updated.points;
+      if (draft.isAbsent === sent.isAbsent) draft.isAbsent = updated.isAbsent;
+      if (draft.isMadeUp === sent.isMadeUp) draft.isMadeUp = updated.isMadeUp;
+      if (draft.note === sent.note) draft.note = updated.note ?? '';
     }
-    emit('refresh');
-    successMsg.value = `Bewertung für ${row.displayName} gespeichert.`;
+    if (!inBulk) {
+      emit('refresh');
+      successMsg.value = `Bewertung für ${row.displayName} gespeichert.`;
+    }
+    return true;
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Bewertung konnte nicht gespeichert werden.';
+    draft.failed = true;
+    error.value = `${row.displayName}: ${e instanceof Error ? e.message : 'Bewertung konnte nicht gespeichert werden.'}`;
+    return false;
   } finally {
     draft.saving = false;
+    if (draft.saveAgain) {
+      draft.saveAgain = false;
+      const current = roster.value.find((r) => r.studentUid === row.studentUid);
+      if (current && rowChanged(current)) void saveGrade(current);
+    }
   }
+}
+
+function onPointsKeydown(event: KeyboardEvent, row: AssessmentRosterRow) {
+  const step = pointsNavigationStep(event);
+  if (step === null) return;
+  event.preventDefault();
+  if (rowChanged(row)) {
+    void saveGrade(row);
+    // Ungültige Punkte: im Feld bleiben.
+    const draft = gradingDrafts[row.studentUid];
+    if (draft?.failed && !draft.saving) return;
+  }
+  focusNeighbourPoints(event.currentTarget as HTMLInputElement, step);
 }
 
 async function saveDue(row: AssessmentRosterRow) {
@@ -187,7 +259,7 @@ defineExpose({ reload: loadRoster });
     <div class="sm-card">
       <div class="sm-row-between" style="margin-bottom: 10px">
         <div>
-          <button class="sm-btn sm-btn-sm" style="margin-bottom: 8px" @click="$emit('close')">
+          <button class="sm-btn sm-btn-sm" style="margin-bottom: 8px" @click="closeRoster">
             ← Zurück zur Übersicht
           </button>
           <h3 style="margin: 0; font-size: 18px">
@@ -259,6 +331,19 @@ defineExpose({ reload: loadRoster });
       <div v-else-if="roster.length === 0" class="sm-muted">Keine Schüler in diesem Kurs.</div>
 
       <div v-else class="sm-table-wrap">
+        <div class="sm-row-between" style="margin-bottom: 8px">
+          <p class="sm-muted" style="margin: 0; font-size: 13px">
+            Enter oder ↓ speichert die Punkte und springt zum nächsten Schüler, ↑ zum vorigen.
+          </p>
+          <button
+            type="button"
+            class="sm-btn sm-btn-primary sm-btn-sm"
+            :disabled="savingAll || changedRows.length === 0"
+            @click="saveAllGrades"
+          >
+            {{ savingAll ? 'Speichern …' : changedRows.length > 0 ? `Alle speichern (${changedRows.length})` : 'Alle speichern' }}
+          </button>
+        </div>
         <table class="sm-table">
           <thead>
             <tr>
@@ -287,7 +372,12 @@ defineExpose({ reload: loadRoster });
                   style="width: 84px"
                   :disabled="gradingDrafts[row.studentUid]?.isAbsent"
                   :aria-label="`Punkte für ${row.displayName}`"
+                  data-points
+                  @keydown="onPointsKeydown($event, row)"
                 />
+                <div v-if="gradingDrafts[row.studentUid]?.failed" style="color: var(--color-error-text, #b00020); font-size: 12px">
+                  Nicht gespeichert
+                </div>
               </td>
               <td>
                 <span
@@ -326,6 +416,7 @@ defineExpose({ reload: loadRoster });
                   class="sm-input"
                   placeholder="Kommentar …"
                   maxlength="2000"
+                  @keydown.enter.prevent="rowChanged(row) && saveGrade(row)"
                 />
               </td>
               <td>
@@ -344,14 +435,6 @@ defineExpose({ reload: loadRoster });
               </td>
               <td>
                 <div class="sm-flex-gap" style="flex-wrap: nowrap">
-                  <button
-                    type="button"
-                    class="sm-btn sm-btn-sm"
-                    :disabled="gradingDrafts[row.studentUid]?.saving || !rowChanged(row)"
-                    @click="saveGrade(row)"
-                  >
-                    {{ gradingDrafts[row.studentUid]?.saving ? '…' : 'Bewertung speichern' }}
-                  </button>
                   <button
                     type="button"
                     class="sm-btn sm-btn-sm"

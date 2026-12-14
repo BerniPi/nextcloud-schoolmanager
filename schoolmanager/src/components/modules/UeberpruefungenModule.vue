@@ -3,6 +3,7 @@ import { reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
 import { parseThreshold } from '../../utils/assessment-grade';
 import { formatDateDe, formatNumber } from '../../utils/grades';
+import { focusNeighbourPoints, pointsNavigationStep } from '../../utils/points-navigation';
 import type { Course, ObservationRow } from '../../types';
 
 interface ScoreDraft {
@@ -21,7 +22,6 @@ const error = ref<string | null>(null);
 const successMsg = ref<string | null>(null);
 const observations = ref<ObservationRow[]>([]);
 const scoreDrafts = reactive<Record<string, ScoreDraft>>({});
-const savingKey = ref<string | null>(null);
 
 const showObservationModal = ref(false);
 const editingObservationId = ref<number | null>(null);
@@ -146,21 +146,45 @@ async function deleteObservation(observation: ObservationRow) {
   }
 }
 
-async function saveScore(observation: ObservationRow, studentUid: string) {
+function changedStudents(observation: ObservationRow): ObservationRow['students'] {
+  return observation.students.filter((student) => {
+    const draft = scoreDrafts[scoreKey(observation.id, student.studentUid)];
+    return draft && (parseThreshold(draft.points) !== student.points || draft.note.trim() !== (student.note ?? ''));
+  });
+}
+
+const savingAllId = ref<number | null>(null);
+
+async function saveAllScores(observation: ObservationRow) {
+  if (savingAllId.value !== null) return;
+  savingAllId.value = observation.id;
+  const errors: string[] = [];
+  let saved = 0;
+  for (const student of changedStudents(observation)) {
+    if (await saveScore(observation, student.studentUid)) saved++;
+    else if (error.value) errors.push(error.value);
+  }
+  savingAllId.value = null;
+  successMsg.value = saved > 0 ? `Punkte für ${saved} Schüler gespeichert.` : null;
+  error.value = errors.length > 0 ? `Nicht gespeichert – ${errors.join(' ')}` : null;
+}
+
+/** Returns false if the score could not be saved (see `error`). */
+async function saveScore(observation: ObservationRow, studentUid: string): Promise<boolean> {
   const draft = scoreDrafts[scoreKey(observation.id, studentUid)];
-  if (!draft) return;
+  if (!draft) return true;
+  const name = observation.students.find((s) => s.studentUid === studentUid)?.displayName ?? studentUid;
 
   const points = parseThreshold(draft.points);
   if (points === null) {
-    error.value = 'Bitte Punkte eingeben (0 bis Maximum) oder leeren Wert entfernen.';
-    return;
+    error.value = `${name}: Bitte Punkte eingeben (0 bis Maximum).`;
+    return false;
   }
   if (points < 0 || points > observation.maxPoints) {
-    error.value = `Punkte müssen zwischen 0 und ${formatNumber(observation.maxPoints, 2)} liegen.`;
-    return;
+    error.value = `${name}: Punkte müssen zwischen 0 und ${formatNumber(observation.maxPoints, 2)} liegen.`;
+    return false;
   }
 
-  savingKey.value = scoreKey(observation.id, studentUid);
   error.value = null;
   try {
     await api.scoreObservation(observation.id, {
@@ -174,11 +198,24 @@ async function saveScore(observation: ObservationRow, studentUid: string) {
       student.note = draft.note.trim() || null;
     }
     successMsg.value = `Punkte gespeichert (${formatNumber(points, 2)}/${formatNumber(observation.maxPoints, 2)}).`;
+    return true;
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Punkte konnten nicht gespeichert werden.';
-  } finally {
-    savingKey.value = null;
+    error.value = `${name}: ${e instanceof Error ? e.message : 'Punkte konnten nicht gespeichert werden.'}`;
+    return false;
   }
+}
+
+function onPointsKeydown(event: KeyboardEvent, observation: ObservationRow, student: ObservationRow['students'][number]) {
+  const step = pointsNavigationStep(event);
+  if (step === null) return;
+  event.preventDefault();
+  const points = parseThreshold(scoreDrafts[scoreKey(observation.id, student.studentUid)]?.points);
+  if (points !== null && points !== student.points) {
+    void saveScore(observation, student.studentUid);
+    // Ungültige Punkte: im Feld bleiben.
+    if (points < 0 || points > observation.maxPoints) return;
+  }
+  focusNeighbourPoints(event.currentTarget as HTMLInputElement, step);
 }
 
 function todayIso(): string {
@@ -231,6 +268,14 @@ function todayIso(): string {
           </div>
         </div>
         <div class="sm-flex-gap">
+          <button
+            type="button"
+            class="sm-btn sm-btn-primary sm-btn-sm"
+            :disabled="savingAllId !== null || changedStudents(observation).length === 0"
+            @click="saveAllScores(observation)"
+          >
+            {{ savingAllId === observation.id ? 'Speichern …' : changedStudents(observation).length > 0 ? `Alle speichern (${changedStudents(observation).length})` : 'Alle speichern' }}
+          </button>
           <button class="sm-btn sm-btn-sm" @click="openEditModal(observation)">Bearbeiten</button>
           <button class="sm-btn sm-btn-danger sm-btn-sm" @click="deleteObservation(observation)">Löschen</button>
         </div>
@@ -243,12 +288,11 @@ function todayIso(): string {
               <th>Schüler</th>
               <th style="width: 120px">Punkte</th>
               <th style="min-width: 200px">Kommentar</th>
-              <th style="width: 110px"></th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="observation.students.length === 0">
-              <td colspan="4" class="sm-muted" style="text-align: center; padding: 14px">
+              <td colspan="3" class="sm-muted" style="text-align: center; padding: 14px">
                 Keine Schüler in diesem Kurs.
               </td>
             </tr>
@@ -265,7 +309,8 @@ function todayIso(): string {
                     class="sm-input"
                     style="width: 84px"
                     :aria-label="`Punkte für ${student.displayName}`"
-                    @keydown.enter.prevent="saveScore(observation, student.studentUid)"
+                    data-points
+                    @keydown="onPointsKeydown($event, observation, student)"
                   />
                   <span class="sm-muted">/ {{ formatNumber(observation.maxPoints, 2) }}</span>
                 </div>
@@ -279,16 +324,6 @@ function todayIso(): string {
                   maxlength="2000"
                   @keydown.enter.prevent="saveScore(observation, student.studentUid)"
                 />
-              </td>
-              <td>
-                <button
-                  type="button"
-                  class="sm-btn sm-btn-sm"
-                  :disabled="savingKey === scoreKey(observation.id, student.studentUid)"
-                  @click="saveScore(observation, student.studentUid)"
-                >
-                  {{ savingKey === scoreKey(observation.id, student.studentUid) ? '…' : 'Speichern' }}
-                </button>
               </td>
             </tr>
           </tbody>
