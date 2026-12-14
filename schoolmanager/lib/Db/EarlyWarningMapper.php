@@ -45,8 +45,10 @@ class EarlyWarningMapper extends QBMapper {
 	}
 
 	public function countActiveByCourseStudent(int $courseId, string $studentUid): int {
+		// selectAlias() instead of select($expr, 'cnt'): select() would quote
+		// the second argument as a plain column reference (`cnt`).
 		$qb = $this->db->getQueryBuilder();
-		$qb->select($qb->createFunction('COUNT(*)'), 'cnt')
+		$qb->selectAlias($qb->createFunction('COUNT(*)'), 'cnt')
 			->from($this->getTableName())
 			->where($qb->expr()->eq('course_id', $qb->createNamedParameter($courseId, IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('student_uid', $qb->createNamedParameter($studentUid)))

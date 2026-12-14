@@ -93,8 +93,17 @@ class AssessmentReturnMapper extends QBMapper {
 	 * @return array<int, array{assessmentId: int, title: string, type: string, subject: string, dueDate: string, openCount: int}>
 	 */
 	public function findPendingDueByTeacher(string $teacherUid, string $today): array {
+		// Every column goes through selectAlias(): plain strings such as
+		// 'MIN(r.due_date) AS due_date' would be quoted as a whole column by
+		// QueryBuilder::select() (the dot inside the function breaks the
+		// alias.column quoting), producing invalid SQL.
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('a.id AS assessment_id', 'a.title AS title', 'a.type AS type', 'c.subject AS subject', 'MIN(r.due_date) AS due_date', 'COUNT(*) AS open_count')
+		$qb->selectAlias('a.id', 'assessment_id')
+			->selectAlias('a.title', 'title')
+			->selectAlias('a.type', 'type')
+			->selectAlias('c.subject', 'subject')
+			->selectAlias($qb->createFunction('MIN(r.due_date)'), 'due_date')
+			->selectAlias($qb->createFunction('COUNT(*)'), 'open_count')
 			->from($this->getTableName(), 'r')
 			->join('r', 'sm_assessments', 'a', $qb->expr()->eq('r.assessment_id', 'a.id'))
 			->join('a', 'sm_courses', 'c', $qb->expr()->eq('c.id', 'a.course_id'))

@@ -378,8 +378,14 @@ class HueFileService {
 				}
 				$folder = $subNode;
 			}
-			$file = $folder->getFile($fileNameOnly);
-			return (string)$file->getContent();
+			// OCP\Files\Folder has no getFile(); get() throws NotFoundException
+			// (handled below) and may return a non-file node, so the node type
+			// must be verified explicitly (mirrors the listing above).
+			$node = $folder->get($fileNameOnly);
+			if (!$node instanceof File) {
+				throw new RuntimeException('Material-Datei nicht gefunden.');
+			}
+			return (string)$node->getContent();
 		} catch (NotFoundException | NotPermittedException) {
 			throw new RuntimeException('Material-Datei nicht gefunden.');
 		}

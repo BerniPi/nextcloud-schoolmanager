@@ -73,15 +73,19 @@ class ParticipationEntryMapper extends QBMapper {
 	 * @return array<string, array{plus: int, tilde: int, minus: int}>
 	 */
 	public function countGroupedByStudent(int $courseId): array {
+		// selectAlias() is mandatory here: QueryBuilder::select() quotes every
+		// argument as a plain column and replaces the previous selection, so
+		// select($expr, 'plus') would reference a non-existent column `plus`
+		// (and drop the earlier selections) instead of aliasing the expression.
 		$qb = $this->db->getQueryBuilder();
 		$qb->select('student_uid')
-			->select($qb->createFunction(
+			->selectAlias($qb->createFunction(
 				"SUM(CASE WHEN value = " . $qb->createNamedParameter(ParticipationEntry::VALUE_PLUS) . " THEN 1 ELSE 0 END)"
 			), 'plus')
-			->select($qb->createFunction(
+			->selectAlias($qb->createFunction(
 				"SUM(CASE WHEN value = " . $qb->createNamedParameter(ParticipationEntry::VALUE_TILDE) . " THEN 1 ELSE 0 END)"
 			), 'tilde')
-			->select($qb->createFunction(
+			->selectAlias($qb->createFunction(
 				"SUM(CASE WHEN value = " . $qb->createNamedParameter(ParticipationEntry::VALUE_MINUS) . " THEN 1 ELSE 0 END)"
 			), 'minus')
 			->from($this->getTableName())
@@ -106,14 +110,15 @@ class ParticipationEntryMapper extends QBMapper {
 	 * @return array{plus: int, tilde: int, minus: int}
 	 */
 	private function countValues(callable $filter): array {
+		// Same selectAlias() requirement as countGroupedByStudent() above.
 		$qb = $this->db->getQueryBuilder();
-		$qb->select($qb->createFunction(
+		$qb->selectAlias($qb->createFunction(
 			"SUM(CASE WHEN value = " . $qb->createNamedParameter(ParticipationEntry::VALUE_PLUS) . " THEN 1 ELSE 0 END)"
 		), 'plus')
-			->select($qb->createFunction(
+			->selectAlias($qb->createFunction(
 				"SUM(CASE WHEN value = " . $qb->createNamedParameter(ParticipationEntry::VALUE_TILDE) . " THEN 1 ELSE 0 END)"
 			), 'tilde')
-			->select($qb->createFunction(
+			->selectAlias($qb->createFunction(
 				"SUM(CASE WHEN value = " . $qb->createNamedParameter(ParticipationEntry::VALUE_MINUS) . " THEN 1 ELSE 0 END)"
 			), 'minus')
 			->from($this->getTableName());

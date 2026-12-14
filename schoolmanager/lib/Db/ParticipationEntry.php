@@ -20,7 +20,6 @@ use OCP\AppFramework\Db\Entity;
  * @method int getYear()
  * @method void setYear(int $year)
  * @method string getValue()
- * @method void setValue(string $value)
  * @method string|null getComment()
  * @method void setComment(?string $comment)
  * @method int getCreatedAt()
@@ -46,6 +45,18 @@ class ParticipationEntry extends Entity {
 		$this->addType('weekNumber', 'integer');
 		$this->addType('year', 'integer');
 		$this->addType('createdAt', 'integer');
+	}
+
+	/**
+	 * Entity::setter() skips change-marking when the new value equals the
+	 * current property value. The `value` column is NOT NULL without a
+	 * database default and QBMapper::insert() only persists updated fields,
+	 * so a 'plus' entry (the entity default) would otherwise be dropped from
+	 * the INSERT statement. Force-marking the field keeps inserts reliable.
+	 */
+	public function setValue(string $value): void {
+		$this->setter('value', [$value]);
+		$this->markFieldUpdated('value');
 	}
 
 	public function toArray(): array {

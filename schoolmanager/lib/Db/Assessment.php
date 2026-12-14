@@ -14,7 +14,6 @@ use OCP\AppFramework\Db\Entity;
  * @method string getTitle()
  * @method void setTitle(string $title)
  * @method string getType()
- * @method void setType(string $type)
  * @method string getDate()
  * @method void setDate(string $date)
  * @method float getMaxPoints()
@@ -49,6 +48,18 @@ class Assessment extends Entity {
 		$this->addType('maxPoints', 'float');
 		$this->addType('isCounted', 'integer');
 		$this->addType('createdAt', 'integer');
+	}
+
+	/**
+	 * Entity::setter() skips change-marking when the new value equals the
+	 * current property value. The `type` column is NOT NULL without a database
+	 * default and QBMapper::insert() only persists updated fields, so a
+	 * Schularbeit (the entity default) would otherwise be dropped from the
+	 * INSERT statement. Force-marking the field keeps inserts reliable.
+	 */
+	public function setType(string $type): void {
+		$this->setter('type', [$type]);
+		$this->markFieldUpdated('type');
 	}
 
 	public function isCounted(): bool {
