@@ -27,6 +27,25 @@ export function assessmentTypeLabel(type: AssessmentType | null | undefined): st
   return ASSESSMENT_TYPE_LABELS[type] ?? type;
 }
 
+/**
+ * Badge class per assessment type (single source of truth for all views).
+ */
+export const ASSESSMENT_TYPE_BADGE_CLASS: Record<AssessmentType, string> = {
+  schularbeit: 'sm-badge-graded',
+  test: 'sm-badge-submitted',
+  wiederholung: 'sm-badge-open',
+};
+
+/**
+ * Badge class for a numeric grade (1–5): grades 4–5 read as negative,
+ * grade 3 as neutral, grades 1–2 as positive.
+ */
+export function gradeBadgeClass(grade: number): string {
+  if (grade >= 4) return 'sm-badge-missing';
+  if (grade >= 3) return 'sm-badge-late';
+  return 'sm-badge-graded';
+}
+
 export const PARTICIPATION_LABELS: Record<ParticipationValue, string> = {
   plus: '+',
   tilde: '~',

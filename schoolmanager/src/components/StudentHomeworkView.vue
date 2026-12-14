@@ -8,6 +8,7 @@ import {
   type RotationDeg,
 } from '../utils/document-scanner';
 import DocumentCropModal from './DocumentCropModal.vue';
+import StudentGradesModule from './modules/StudentGradesModule.vue';
 import {
   ALLOWED_EXTENSIONS,
   formatDueDate,
@@ -18,8 +19,7 @@ import {
   validateUploadFile,
 } from '../utils/hue';
 import { mergeImagesAndPdfsToPdf, type StagedPdfSource } from '../utils/pdf-builder';
-import { assessmentTypeLabel, formatDateDe, formatNumber, gradeLabel } from '../utils/grades';
-import type { AssessmentType, HueRound, StudentCourseGrades } from '../types';
+import type { HueRound, StudentCourseGrades } from '../types';
 
 const props = defineProps<{
   maxUploadMb: number;
@@ -158,18 +158,6 @@ async function loadMeineNoten() {
   } finally {
     loadingGrades.value = false;
   }
-}
-
-function assessmentTypeBadgeClass(type: AssessmentType): string {
-  if (type === 'schularbeit') return 'sm-badge-graded';
-  if (type === 'test') return 'sm-badge-submitted';
-  return 'sm-badge-open';
-}
-
-function gradeBadgeClass(grade: number): string {
-  if (grade >= 4) return 'sm-badge-missing';
-  if (grade >= 3) return 'sm-badge-late';
-  return 'sm-badge-graded';
 }
 
 const subjects = computed(() => {
@@ -1059,77 +1047,12 @@ function onDrop(round: HueRound, event: DragEvent) {
       </template>
 
       <!-- Noten-Ansicht: eigene bewertete Arbeiten + Endnote je Kurs -->
-      <template v-else>
-        <div v-if="gradesError" class="sm-alert sm-alert-error">{{ gradesError }}</div>
-
-        <div v-if="loadingGrades" class="sm-card sm-muted">Lade Noten …</div>
-
-        <div v-else-if="gradeCourses.length === 0" class="sm-card sm-muted">
-          Für dich liegen noch keine bewerteten Schularbeiten oder Tests vor.
-        </div>
-
-        <div v-for="gradeCourse in gradeCourses" :key="gradeCourse.courseId" class="sm-card">
-          <div class="sm-row-between" style="margin-bottom: 10px; flex-wrap: wrap; gap: 8px">
-            <div>
-              <h3 style="margin: 0; font-size: 17px">
-                {{ gradeCourse.className }} · {{ gradeCourse.subject }}
-              </h3>
-              <div class="sm-muted" style="font-size: 13px">Schuljahr {{ gradeCourse.schoolYear }}</div>
-            </div>
-            <span
-              v-if="gradeCourse.finalGrade"
-              class="sm-badge sm-badge-graded"
-              style="font-size: 14px; padding: 6px 12px"
-            >
-              Endnote {{ gradeCourse.finalGrade.semester }}. Halbjahr:
-              {{ gradeCourse.finalGrade.grade }} · {{ gradeLabel(gradeCourse.finalGrade.grade) }}
-            </span>
-          </div>
-
-          <div v-if="gradeCourse.assessments.length === 0" class="sm-muted" style="font-size: 13px">
-            Noch keine bewerteten Schularbeiten oder Tests in diesem Kurs.
-          </div>
-          <div v-else class="sm-table-wrap">
-            <table class="sm-table">
-              <thead>
-                <tr>
-                  <th>Arbeit</th>
-                  <th style="width: 130px">Art</th>
-                  <th style="width: 110px">Datum</th>
-                  <th style="width: 130px">Punkte</th>
-                  <th style="width: 150px">Note</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="grade in gradeCourse.assessments" :key="grade.assessmentId">
-                  <td style="font-weight: 600">{{ grade.title }}</td>
-                  <td>
-                    <span class="sm-badge" :class="assessmentTypeBadgeClass(grade.type)">
-                      {{ assessmentTypeLabel(grade.type) }}
-                    </span>
-                  </td>
-                  <td>{{ formatDateDe(grade.date) }}</td>
-                  <td>
-                    <span v-if="grade.isAbsent" class="sm-badge sm-badge-missing">Entschuldigt</span>
-                    <span v-else>{{ formatNumber(grade.points, 2) }} / {{ formatNumber(grade.maxPoints, 2) }}</span>
-                  </td>
-                  <td>
-                    <span
-                      v-if="grade.grade !== null"
-                      class="sm-badge"
-                      :class="gradeBadgeClass(grade.grade)"
-                      :title="gradeLabel(grade.grade)"
-                    >
-                      {{ grade.grade }} · {{ gradeLabel(grade.grade) }}
-                    </span>
-                    <span v-else class="sm-muted">–</span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </template>
+      <StudentGradesModule
+        v-else
+        :courses="gradeCourses"
+        :loading="loadingGrades"
+        :error="gradesError"
+      />
     </main>
 
     <DocumentCropModal
