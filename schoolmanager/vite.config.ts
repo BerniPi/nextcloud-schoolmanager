@@ -12,6 +12,8 @@ export default defineConfig({
     emptyOutDir: false,
     cssCodeSplit: false,
     lib: {
+      // Single IIFE entry; the teacher-only PDF renderer lives in its own
+      // bundle built via vite.config.pdf.ts (js/schoolmanager-pdf.js).
       entry: path.resolve(__dirname, 'src/main.ts'),
       name: 'SchoolManager',
       formats: ['iife'],

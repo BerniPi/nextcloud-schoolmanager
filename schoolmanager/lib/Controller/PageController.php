@@ -52,6 +52,12 @@ class PageController extends Controller {
 			'aiEnabled' => $this->aiReviewService->isReady(),
 		]);
 
-		return new TemplateResponse(Application::APP_ID, 'main');
+		return new TemplateResponse(Application::APP_ID, 'main', [
+			// Das Lehrkräfte-PDF-Bundle (js/schoolmanager-pdf.js, pdfjs-dist) wird
+			// nur für Lehrkräfte eingebunden; Schüler sollen es nicht laden.
+			// Der Frontend-Fallback (src/utils/pdf-loader.ts) greift, falls die
+			// Rolle im Template nicht wie erwartet durchgereicht wird.
+			'role' => $role,
+		]);
 	}
 }

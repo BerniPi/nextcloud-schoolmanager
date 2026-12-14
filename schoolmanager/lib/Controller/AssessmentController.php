@@ -18,6 +18,7 @@ use OCA\SchoolManager\Db\CourseMapper;
 use OCA\SchoolManager\Db\CourseStudentMapper;
 use OCA\SchoolManager\Service\GradeEvaluationService;
 use OCA\SchoolManager\Service\GradingService;
+use OCA\SchoolManager\Service\NotificationService;
 use OCA\SchoolManager\Service\RoleService;
 use OCA\SchoolManager\Service\StudentService;
 use OCP\AppFramework\Controller;
@@ -49,6 +50,7 @@ class AssessmentController extends Controller {
 		private readonly AssessmentReturnMapper $assessmentReturnMapper,
 		private readonly StudentService $studentService,
 		private readonly GradingService $gradingService,
+		private readonly NotificationService $notificationService,
 		private readonly GradeEvaluationService $gradeEvaluationService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
@@ -242,6 +244,7 @@ class AssessmentController extends Controller {
 			$existing->setAssessmentId($assessment->getId());
 			$existing->setStudentUid($studentUid);
 		}
+		$previousGrade = $existing->getGrade();
 		$existing->setPoints($points);
 		$existing->setGrade($grade);
 		$existing->setIsAbsent($isAbsent ? 1 : 0);
@@ -252,6 +255,15 @@ class AssessmentController extends Controller {
 			$this->assessmentResultMapper->update($existing);
 		} else {
 			$this->assessmentResultMapper->insert($existing);
+		}
+
+		// Benachrichtigt den Schüler nur, wenn sich die Note wirklich geändert
+		// hat – wiederholtes Speichern mit gleichem Wert soll nicht spammen.
+		if ($grade !== null && $grade !== $previousGrade) {
+			$course = $this->courseMapper->findById($assessment->getCourseId());
+			if ($course !== null) {
+				$this->notificationService->notifyAssessmentGraded($course, $assessment, $studentUid, $grade);
+			}
 		}
 
 		return new JSONResponse([

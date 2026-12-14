@@ -39,6 +39,7 @@ jobs:
       - name: Build-Artefakte vorhanden
         run: |
           test -f js/schoolmanager-main.js || (echo "js/schoolmanager-main.js fehlt" && exit 1)
+          test -f js/schoolmanager-pdf.js || (echo "js/schoolmanager-pdf.js fehlt" && exit 1)
           test -f css/schoolmanager-main.css || (echo "css/schoolmanager-main.css fehlt" && exit 1)
 
   php-syntax:

@@ -34,7 +34,7 @@ Vollständiger Hausübungs- und Abgabe-Workflow:
 - App-ID: `schoolmanager`, Namespace: `OCA\SchoolManager`, Quellcode in `schoolmanager/`.
 - Zielversion: Nextcloud Hub 26 Summer (Nextcloud 34), `min-version="30" max-version="35"`, PHP `>= 8.2`.
 - Backend: PHP (Nextcloud OCP-API, `IRootFolder` für direkte Ablage im Lehrer-Ordner `SchoolManager/...` sowie `IAppData`-Fallback für Alt-Dateien).
-- Frontend: Vue 3 + TypeScript + Vite (`schoolmanager/src/` → gebaut nach `schoolmanager/js/` und `schoolmanager/css/`).
+- Frontend: Vue 3 + TypeScript + Vite (`schoolmanager/src/` → gebaut nach `schoolmanager/js/` und `schoolmanager/css/`). Zwei Build-Durchläufe (`npm run build`): `js/schoolmanager-main.js` (alle Rollen) und `js/schoolmanager-pdf.js` (PDF-Renderer mit `pdfjs-dist`, nur Lehrkräfte – eingebunden via `templates/main.php` + `PageController`, Frontend-Fallback `src/utils/pdf-loader.ts`).
 - Komponentenstruktur: Fach-Module in `schoolmanager/src/components/modules/`, Dialoge in `schoolmanager/src/components/modals/` (inkl. gemeinsamem Schüler-Picker `StudentPicker.vue`), Haupt-Views in `schoolmanager/src/components/`.
 - Der Betreiber ist selbst Admin der Schul-Nextcloud; die App wird dort installiert.
 

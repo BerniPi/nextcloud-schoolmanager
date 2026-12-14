@@ -5,12 +5,19 @@ declare(strict_types=1);
 namespace OCA\SchoolManager\Notification;
 
 use OCA\SchoolManager\AppInfo\Application;
+use OCA\SchoolManager\Db\Assessment;
 use OCP\IURLGenerator;
 use OCP\Notification\INotification;
 use OCP\Notification\INotifier;
 use OCP\Notification\UnknownNotificationException;
 
 class Notifier implements INotifier {
+	private const ASSESSMENT_TYPE_LABELS = [
+		Assessment::TYPE_SCHULARBEIT => 'Schularbeit',
+		Assessment::TYPE_TEST => 'Test',
+		Assessment::TYPE_WIEDERHOLUNG => 'Wiederholung',
+	];
+
 	public function __construct(
 		private readonly IURLGenerator $urlGenerator,
 	) {
@@ -64,6 +71,17 @@ class Notifier implements INotifier {
 				$notification
 					->setParsedSubject($header)
 					->setParsedMessage(sprintf('Rückmeldung zu „%s“ liegt vor.', $title));
+				return $notification;
+
+			case 'assessment_graded':
+				$subject = (string)($params['subject'] ?? '');
+				$title = (string)($params['title'] ?? '');
+				$type = (string)($params['type'] ?? '');
+				$grade = (string)($params['grade'] ?? '');
+				$typeLabel = self::ASSESSMENT_TYPE_LABELS[$type] ?? $type;
+				$notification
+					->setParsedSubject(sprintf('%s bewertet (%s): Note %s', $typeLabel, $subject, $grade))
+					->setParsedMessage(sprintf('Deine Note für „%s“ wurde eingetragen.', $title));
 				return $notification;
 
 			default:

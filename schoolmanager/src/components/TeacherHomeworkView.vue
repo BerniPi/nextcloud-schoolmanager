@@ -2,7 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../api/client';
 import { formatDueDate, formatFileSize, formatTimestamp } from '../utils/hue';
-import { collectRoundMaterialsForAi, renderSubmissionFilesForAi } from '../utils/pdf-renderer';
+import { loadPdfRenderer } from '../utils/pdf-loader';
 import GradingSplitView from './GradingSplitView.vue';
 import MitarbeitModule from './modules/MitarbeitModule.vue';
 import TestsModule from './modules/TestsModule.vue';
@@ -367,8 +367,9 @@ async function runBatchAiReview() {
   let reviewedCount = 0;
 
   try {
+    const pdf = await loadPdfRenderer();
     const roundRef = activeRound.value;
-    const refs = await collectRoundMaterialsForAi(roundRef, {
+    const refs = await pdf.collectRoundMaterialsForAi(roundRef, {
       angabeUrl: api.angabeDownloadUrl(roundRef.id),
       solutionUrl: api.solutionDownloadUrl(roundRef.id),
       listMaterials: async () => (await api.getCourseMaterials(roundRef.courseId)).files,
@@ -383,7 +384,7 @@ async function runBatchAiReview() {
       const files = rowFilesForAi(row);
       if (files.length === 0 || !row.submissionId) continue;
 
-      const rendered = await renderSubmissionFilesForAi(files);
+      const rendered = await pdf.renderSubmissionFilesForAi(files);
       const res = await api.aiReviewSubmission(row.submissionId, {
         images: rendered.images,
         text: rendered.text,

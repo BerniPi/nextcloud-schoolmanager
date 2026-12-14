@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OCA\SchoolManager\Service;
 
 use OCA\SchoolManager\AppInfo\Application;
+use OCA\SchoolManager\Db\Assessment;
 use OCA\SchoolManager\Db\Course;
 use OCA\SchoolManager\Db\CourseStudentMapper;
 use OCA\SchoolManager\Db\HueRound;
@@ -71,6 +72,26 @@ class NotificationService {
 				'title' => $round->getTitle(),
 				'grade' => $grade !== null ? (string)$grade : '',
 				'maxPoints' => (string)$round->getMaxPoints(),
+			]);
+		$this->notificationManager->notify($notification);
+	}
+
+	public function notifyAssessmentGraded(Course $course, Assessment $assessment, string $studentKey, int $grade): void {
+		$ncUid = $this->studentService->resolveNotificationUid($studentKey);
+		if ($ncUid === null) {
+			return;
+		}
+		$notification = $this->notificationManager->createNotification();
+		$notification
+			->setApp(Application::APP_ID)
+			->setUser($ncUid)
+			->setDateTime(new \DateTime())
+			->setObject('assessment', (string)$assessment->getId())
+			->setSubject('assessment_graded', [
+				'subject' => $course->getSubject(),
+				'title' => $assessment->getTitle(),
+				'type' => $assessment->getType(),
+				'grade' => (string)$grade,
 			]);
 		$this->notificationManager->notify($notification);
 	}

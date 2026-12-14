@@ -10,7 +10,7 @@ import {
   isPdfFileName,
   isTextFileName,
 } from '../utils/hue';
-import { collectRoundMaterialsForAi, renderSubmissionFilesForAi } from '../utils/pdf-renderer';
+import { loadPdfRenderer } from '../utils/pdf-loader';
 import type { GradingPolicy, HueEvent, HueRound, SubmissionFile, TeacherSubmissionRow } from '../types';
 
 const props = defineProps<{
@@ -234,8 +234,9 @@ async function runAiReview() {
       url: fileUrl(f, false),
       fileName: f.fileName,
     }));
-    const rendered = await renderSubmissionFilesForAi(filePayload);
-    const refs = await collectRoundMaterialsForAi(props.round, {
+    const pdf = await loadPdfRenderer();
+    const rendered = await pdf.renderSubmissionFilesForAi(filePayload);
+    const refs = await pdf.collectRoundMaterialsForAi(props.round, {
       angabeUrl: api.angabeDownloadUrl(props.round.id),
       solutionUrl: api.solutionDownloadUrl(props.round.id),
       listMaterials: async () => (await api.getCourseMaterials(props.round.courseId)).files,
