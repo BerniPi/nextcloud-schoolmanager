@@ -40,6 +40,41 @@ return [
 		['name' => 'hue_round#returnSubmission', 'url' => '/api/v1/submissions/{id}/return', 'verb' => 'POST'],
 		['name' => 'hue_round#returnAll', 'url' => '/api/v1/rounds/{id}/return-all', 'verb' => 'POST'],
 
+		// Mitarbeit (weekly + / ~ / − per ISO week)
+		['name' => 'participation#index', 'url' => '/api/v1/courses/{id}/participation', 'verb' => 'GET'],
+		['name' => 'participation#set', 'url' => '/api/v1/courses/{id}/participation', 'verb' => 'POST'],
+
+		// Tests & Schularbeiten
+		['name' => 'assessment#index', 'url' => '/api/v1/courses/{id}/assessments', 'verb' => 'GET'],
+		['name' => 'assessment#create', 'url' => '/api/v1/courses/{id}/assessments', 'verb' => 'POST'],
+		['name' => 'assessment#roster', 'url' => '/api/v1/assessments/{id}', 'verb' => 'GET'],
+		['name' => 'assessment#update', 'url' => '/api/v1/assessments/{id}/update', 'verb' => 'POST'],
+		['name' => 'assessment#destroy', 'url' => '/api/v1/assessments/{id}', 'verb' => 'DELETE'],
+		['name' => 'assessment#grade', 'url' => '/api/v1/assessments/{id}/grade', 'verb' => 'POST'],
+		['name' => 'assessment#returnPaper', 'url' => '/api/v1/assessments/{id}/return', 'verb' => 'POST'],
+		['name' => 'assessment#returnAll', 'url' => '/api/v1/assessments/{id}/return-all', 'verb' => 'POST'],
+		['name' => 'assessment#signReturn', 'url' => '/api/v1/assessments/{id}/sign-return', 'verb' => 'POST'],
+
+		// Überprüfungen (point-based observations)
+		['name' => 'observation#index', 'url' => '/api/v1/courses/{id}/observations', 'verb' => 'GET'],
+		['name' => 'observation#create', 'url' => '/api/v1/courses/{id}/observations', 'verb' => 'POST'],
+		['name' => 'observation#update', 'url' => '/api/v1/observations/{id}/update', 'verb' => 'POST'],
+		['name' => 'observation#destroy', 'url' => '/api/v1/observations/{id}', 'verb' => 'DELETE'],
+		['name' => 'observation#score', 'url' => '/api/v1/observations/{id}/score', 'verb' => 'POST'],
+
+		// Noten & Frühwarnung
+		['name' => 'grade#evaluation', 'url' => '/api/v1/courses/{id}/grade-evaluation', 'verb' => 'GET'],
+		['name' => 'grade#updateWeights', 'url' => '/api/v1/courses/{id}/weights', 'verb' => 'PUT'],
+		['name' => 'grade#saveFinalGrade', 'url' => '/api/v1/courses/{id}/final-grades', 'verb' => 'POST'],
+		['name' => 'grade#issueEarlyWarning', 'url' => '/api/v1/courses/{id}/early-warnings', 'verb' => 'POST'],
+		['name' => 'grade#signEarlyWarning', 'url' => '/api/v1/early-warnings/{id}/sign', 'verb' => 'POST'],
+		['name' => 'grade#resolveEarlyWarning', 'url' => '/api/v1/early-warnings/{id}/resolve', 'verb' => 'POST'],
+		['name' => 'grade#deleteEarlyWarning', 'url' => '/api/v1/early-warnings/{id}', 'verb' => 'DELETE'],
+		['name' => 'grade#export', 'url' => '/api/v1/courses/{id}/grade-export', 'verb' => 'GET'],
+
+		// Schüler: eigene Noten
+		['name' => 'my_grades#meineNoten', 'url' => '/api/v1/meine-noten', 'verb' => 'GET'],
+
 		// Admin settings
 		['name' => 'settings#get', 'url' => '/api/v1/settings', 'verb' => 'GET'],
 		['name' => 'settings#update', 'url' => '/api/v1/settings', 'verb' => 'POST'],

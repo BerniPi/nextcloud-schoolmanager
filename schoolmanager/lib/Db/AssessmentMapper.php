@@ -1,0 +1,72 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OCA\SchoolManager\Db;
+
+use OCP\AppFramework\Db\DoesNotExistException;
+use OCP\AppFramework\Db\QBMapper;
+use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\IDBConnection;
+
+/**
+ * @template-extends QBMapper<Assessment>
+ */
+class AssessmentMapper extends QBMapper {
+	public function __construct(IDBConnection $db) {
+		parent::__construct($db, 'sm_assessments', Assessment::class);
+	}
+
+	public function findById(int $id): ?Assessment {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('*')
+			->from($this->getTableName())
+			->where($qb->expr()->eq('id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
+
+		try {
+			return $this->findEntity($qb);
+		} catch (DoesNotExistException $e) {
+			return null;
+		}
+	}
+
+	/**
+	 * @return Assessment[]
+	 */
+	public function findByCourseId(int $courseId): array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('*')
+			->from($this->getTableName())
+			->where($qb->expr()->eq('course_id', $qb->createNamedParameter($courseId, IQueryBuilder::PARAM_INT)))
+			->orderBy('date', 'DESC')
+			->addOrderBy('id', 'DESC');
+
+		return $this->findEntities($qb);
+	}
+
+	/**
+	 * @param int[] $ids
+	 * @return Assessment[]
+	 */
+	public function findByIds(array $ids): array {
+		if ($ids === []) {
+			return [];
+		}
+
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('*')
+			->from($this->getTableName())
+			->where($qb->expr()->in('id', $qb->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
+			->orderBy('date', 'DESC')
+			->addOrderBy('id', 'DESC');
+
+		return $this->findEntities($qb);
+	}
+
+	public function deleteByCourseId(int $courseId): void {
+		$qb = $this->db->getQueryBuilder();
+		$qb->delete($this->getTableName())
+			->where($qb->expr()->eq('course_id', $qb->createNamedParameter($courseId, IQueryBuilder::PARAM_INT)));
+		$qb->executeStatement();
+	}
+}

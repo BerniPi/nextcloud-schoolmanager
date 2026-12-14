@@ -56,6 +56,36 @@ class HueSubmissionMapper extends QBMapper {
 		}
 	}
 
+	/**
+	 * Graded submissions of all rounds of a course (for the grade suggestion).
+	 *
+	 * @return array<int, array{studentUid: string, grade: int, maxPoints: int}>
+	 */
+	public function findGradedByCourseId(int $courseId): array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('s.student_uid', 's.grade', 'r.max_points')
+			->from($this->getTableName(), 's')
+			->join('s', 'sm_hue_rounds', 'r', $qb->expr()->eq('s.round_id', 'r.id'))
+			->where($qb->expr()->eq('r.course_id', $qb->createNamedParameter($courseId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->isNotNull('s.grade'));
+
+		$result = $qb->executeQuery();
+		$rows = [];
+		while ($row = $result->fetch()) {
+			$maxPoints = (int)$row['max_points'];
+			if ($maxPoints <= 0) {
+				continue;
+			}
+			$rows[] = [
+				'studentUid' => (string)$row['student_uid'],
+				'grade' => (int)$row['grade'],
+				'maxPoints' => $maxPoints,
+			];
+		}
+		$result->closeCursor();
+		return $rows;
+	}
+
 	public function deleteByRoundId(int $roundId): void {
 		$qb = $this->db->getQueryBuilder();
 		$qb->delete($this->getTableName())

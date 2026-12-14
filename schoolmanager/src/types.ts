@@ -152,3 +152,224 @@ export interface CsvImportResult {
   totalActive: number;
   errors: string[];
 }
+
+// ---------------------------------------------------------------------------
+// Mitarbeit (wöchentlich + / ~ / − je ISO-Kalenderwoche)
+// ---------------------------------------------------------------------------
+
+export type ParticipationValue = 'plus' | 'tilde' | 'minus';
+
+export interface ParticipationTotals {
+  plus: number;
+  tilde: number;
+  minus: number;
+}
+
+export interface ParticipationWeekStudent {
+  studentUid: string;
+  displayName: string;
+  email: string | null;
+  value: ParticipationValue | null;
+  comment: string | null;
+  entryDate: string | null;
+  totals: ParticipationTotals;
+  score: number | null;
+}
+
+export interface ParticipationWeek {
+  courseId: number;
+  weekNumber: number;
+  weekYear: number;
+  weekStart: string;
+  weekEnd: string;
+  isCurrentWeek: boolean;
+  totals: ParticipationTotals;
+  courseScore: number | null;
+  students: ParticipationWeekStudent[];
+}
+
+// ---------------------------------------------------------------------------
+// Tests & Schularbeiten
+// ---------------------------------------------------------------------------
+
+export type AssessmentType = 'schularbeit' | 'test' | 'wiederholung';
+
+export interface GradeScaleThreshold {
+  grade: number;
+  minPercent: number;
+}
+
+export interface GradingScaleTemplate {
+  id: string;
+  name: string;
+  description: string;
+  scale: GradeScaleThreshold[];
+  isDefault: boolean;
+}
+
+export interface GradeInterval {
+  grade: number;
+  label: string;
+  minPercent: number;
+  minPoints: number;
+  description: string;
+}
+
+export interface AssessmentSummary {
+  id: number;
+  title: string;
+  type: AssessmentType;
+  date: string;
+  maxPoints: number;
+  gradingScale: GradeScaleThreshold[];
+  gradeIntervals: GradeInterval[];
+  isCounted: boolean;
+  note: string | null;
+  totalStudents: number;
+  gradedCount: number;
+  averagePoints: number | null;
+  averageGrade: number | null;
+  signedCount: number;
+  overdueCount: number;
+}
+
+export interface AssessmentRosterRow {
+  studentUid: string;
+  displayName: string;
+  email: string | null;
+  points: number | null;
+  grade: number | null;
+  isAbsent: boolean;
+  isMadeUp: boolean;
+  note: string | null;
+  returnId: number | null;
+  returnedDate: string | null;
+  dueDate: string | null;
+  isSigned: boolean;
+  signedDate: string | null;
+  isOverdue: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Überprüfungen (punktuelle Beobachtungen)
+// ---------------------------------------------------------------------------
+
+export interface ObservationStudentScore {
+  studentUid: string;
+  displayName: string;
+  points: number | null;
+  note: string | null;
+}
+
+export interface ObservationBase {
+  id: number;
+  courseId: number;
+  title: string;
+  date: string;
+  maxPoints: number;
+  description: string | null;
+  note: string | null;
+  createdAt: number;
+}
+
+export interface ObservationRow extends ObservationBase {
+  students: ObservationStudentScore[];
+}
+
+// ---------------------------------------------------------------------------
+// Noten & Frühwarnung
+// ---------------------------------------------------------------------------
+
+export interface CourseWeights {
+  weightSchularbeiten: number;
+  weightTests: number;
+  weightParticipation: number;
+  weightObservations: number;
+  weightHomework: number;
+}
+
+export interface GradeBreakdown {
+  schularbeitenAverage: number | null;
+  testsAverage: number | null;
+  participationScore: number | null;
+  observationsScore: number | null;
+  homeworkScore: number | null;
+  rawAverage: number | null;
+  calculatedAverage: number | null;
+  suggestedGrade: number | null;
+  activeWeight: number;
+  weightsUsed: Record<string, number>;
+}
+
+export interface EarlyWarningSuggestion {
+  shouldWarn: boolean;
+  reasons: string[];
+  suggestedSemester: number;
+}
+
+export interface CourseFinalGradeRow {
+  id: number;
+  courseId: number;
+  studentUid: string;
+  semester: number;
+  suggestedGrade: number | null;
+  manualGrade: number | null;
+  note: string | null;
+}
+
+export interface CourseStudentEvaluation {
+  studentUid: string;
+  displayName: string;
+  email: string | null;
+  breakdown: GradeBreakdown;
+  earlyWarningSuggestion: EarlyWarningSuggestion;
+  hasActiveEarlyWarning: boolean;
+  finalGrade: CourseFinalGradeRow | null;
+}
+
+export interface EarlyWarningRow {
+  id: number;
+  studentUid: string;
+  studentName: string;
+  semester: number;
+  issuedDate: string;
+  reason: string;
+  dueDate: string;
+  isSigned: boolean;
+  signedDate: string | null;
+  status: 'draft' | 'issued' | 'resolved' | string;
+  daysOverdue: number;
+  isOverdue: boolean;
+}
+
+export interface GradeEvaluation {
+  weights: CourseWeights;
+  firstSemesterEnd: string;
+  suggestedSemester: number;
+  students: CourseStudentEvaluation[];
+  earlyWarnings: EarlyWarningRow[];
+}
+
+// ---------------------------------------------------------------------------
+// Schüleransicht: eigene Noten
+// ---------------------------------------------------------------------------
+
+export interface StudentAssessmentGrade {
+  assessmentId: number;
+  title: string;
+  type: AssessmentType;
+  date: string;
+  maxPoints: number;
+  points: number | null;
+  grade: number | null;
+  isAbsent: boolean;
+}
+
+export interface StudentCourseGrades {
+  courseId: number;
+  className: string;
+  subject: string;
+  schoolYear: string;
+  assessments: StudentAssessmentGrade[];
+  finalGrade: { semester: number; grade: number } | null;
+}

@@ -4,6 +4,10 @@ import { api } from '../api/client';
 import { formatDueDate, formatFileSize, formatTimestamp, isDeadlineInPast, todayIsoDate } from '../utils/hue';
 import { collectRoundMaterialsForAi, renderSubmissionFilesForAi } from '../utils/pdf-renderer';
 import GradingSplitView from './GradingSplitView.vue';
+import MitarbeitModule from './modules/MitarbeitModule.vue';
+import TestsModule from './modules/TestsModule.vue';
+import UeberpruefungenModule from './modules/UeberpruefungenModule.vue';
+import NotenModule from './modules/NotenModule.vue';
 import type {
   ClassGroup,
   Course,
@@ -33,28 +37,12 @@ const emit = defineEmits<{
 type CourseModuleTab = 'hausuebungen' | 'mitarbeit' | 'tests' | 'ueberpruefungen' | 'noten';
 const activeModule = ref<CourseModuleTab>('hausuebungen');
 
-const moduleTabs: Array<{ id: CourseModuleTab; label: string; plannedDesc?: string }> = [
+const moduleTabs: Array<{ id: CourseModuleTab; label: string }> = [
   { id: 'hausuebungen', label: 'Hausübungen' },
-  {
-    id: 'mitarbeit',
-    label: 'Mitarbeit',
-    plannedDesc: 'Wöchentliche Mitarbeitserfassung (+ / ~ / −) je Schüler und ISO-Kalenderwoche.',
-  },
-  {
-    id: 'tests',
-    label: 'Tests & Schularbeiten',
-    plannedDesc: 'Punkte, Notenschlüssel, Klassenstatistik und Rücklauf-Fristen unterschriebener Arbeiten.',
-  },
-  {
-    id: 'ueberpruefungen',
-    label: 'Überprüfungen',
-    plannedDesc: 'Punktuelle Mitarbeitsüberprüfungen, mündliche Wiederholungen und Beobachtungen.',
-  },
-  {
-    id: 'noten',
-    label: 'Noten & Frühwarnung',
-    plannedDesc: 'Gewichteter Notenvorschlag, Semester-Endnoten, § 19 Abs. 4 SchUG Frühwarnungen und Exporte.',
-  },
+  { id: 'mitarbeit', label: 'Mitarbeit' },
+  { id: 'tests', label: 'Tests & Schularbeiten' },
+  { id: 'ueberpruefungen', label: 'Überprüfungen' },
+  { id: 'noten', label: 'Noten & Frühwarnung' },
 ];
 
 const error = ref<string | null>(null);
@@ -747,10 +735,6 @@ async function saveAiPrompts() {
     savingAiPrompts.value = false;
   }
 }
-
-const activeModuleMeta = computed(
-  () => moduleTabs.find((t) => t.id === activeModule.value),
-);
 </script>
 
 <template>
@@ -829,15 +813,26 @@ const activeModuleMeta = computed(
         </button>
       </div>
 
-      <!-- Planned Notenmanager modules -->
-      <div v-if="activeModule !== 'hausuebungen'" class="sm-card">
-        <h3 style="margin: 0 0 6px; font-size: 17px">{{ activeModuleMeta?.label }}</h3>
-        <p class="sm-muted" style="margin: 0 0 10px">{{ activeModuleMeta?.plannedDesc }}</p>
-        <span class="sm-badge sm-badge-open">Geplant für den nächsten Ausbauschritt</span>
-      </div>
+      <!-- Notenmanager-Module: Mitarbeit, Tests & Schularbeiten, Überprüfungen, Noten & Frühwarnung -->
+      <MitarbeitModule
+        v-if="activeModule === 'mitarbeit'"
+        :course="selectedCourse"
+      />
+      <TestsModule
+        v-else-if="activeModule === 'tests'"
+        :course="selectedCourse"
+      />
+      <UeberpruefungenModule
+        v-else-if="activeModule === 'ueberpruefungen'"
+        :course="selectedCourse"
+      />
+      <NotenModule
+        v-else-if="activeModule === 'noten'"
+        :course="selectedCourse"
+      />
 
-      <!-- Round detail view -->
-      <template v-else-if="activeRound">
+      <!-- Hausübungen: Round detail view -->
+      <template v-else-if="activeModule === 'hausuebungen' && activeRound">
         <div class="sm-card">
           <div class="sm-row-between" style="margin-bottom: 10px">
             <div>

@@ -3,7 +3,7 @@
 ## Ziel
 Portierung des `Notenmanager` (`D:\Coden\Notenmanager`) in eine vollwertige Nextcloud-App (`schoolmanager`).
 
-### Meilenstein 1 (aktueller Fokus – Priorität 1)
+### Meilenstein 1 (implementiert)
 Vollständiger Hausübungs- und Abgabe-Workflow:
 1. **Rollen & Klassen über Nextcloud-Gruppen**:
    - Konfigurierbare Lehrergruppe (Standard: `lehrer`) + Nextcloud-Admins = Lehrkräfte.
@@ -17,12 +17,18 @@ Vollständiger Hausübungs- und Abgabe-Workflow:
 7. **Nextcloud-Benachrichtigungen**: bei neuer HÜ-Runde (an Schüler), Abgabe (an Lehrkraft) und Bewertung (an Schüler).
 8. **HÜ-KI-API** (`/api/hue/*`, Auth über `x-hue-api-key`-Header): kompatibel zur KI-Bewertungsschnittstelle des Notenmanagers.
 
+### Meilenstein 2 (implementiert 14.12.2026 – Migration `Version0012Date20261214190000`)
+- **Mitarbeit**: wöchentliche `+/~/−`-Erfassung je ISO-Kalenderwoche (Toggle-Regel wie Notenmanager: gleicher Wert erneut → Eintrag entfällt; Kommentar-Änderung ohne Wertwechsel bleibt erhalten).
+- **Tests & Schularbeiten**: Punkte eintragen → Note automatisch per Notenschlüssel (4 eingebaute Vorlagen + eigene Prozentgrenzen, je Arbeit gespeichert); Rücklauf-Verwaltung mit Frist (Einzel + „alle mit Frist zurückstellen", Standard Arbeitstitel + 7 Tage), Status „unterschrieben" und Überfälligkeits-Badges.
+- **Überprüfungen**: punktuelle Mitarbeitsbeobachtungen (Titel, Datum, Maximalpunkte, Beschreibung) mit Punkten je Schüler.
+- **Noten & Frühwarnung**: gewichteter Notenvorschlag (Schularbeiten/Tests/Mitarbeit/Beobachtungen/HÜ; Normalisierung auf die Bereiche mit Daten; Notenschlüssel-Threshold 88/75/60/50 %), Semester-Endnoten (manuell, pro Semester), Frühwarnungen gem. § 19 Abs 4 SchUG (Vorschlagsgründe, ausstellen, signieren, auflösbar, löschbar), CSV-Export im WebUntis-Format (UTF-8-BOM, Semikolon, Spalten SchKz/Familienname/Vorname/E-Mail/Notenvorschlag/Endnote/Bemerkung).
+- **Schüleransicht**: Tab „Noten" – eigene bewertete Schularbeiten/Tests + Endnote je Kurs (keine internen Notizen, Beobachtungen oder Frühwarnungen – wie Notenmanager `/meine-noten`).
+- **Ausstehend für den Live-Test**: PHP-Syntax-Prüfung (`php -l`) und Migration noch nicht in der Docker-Test-Instanz ausgeführt (Docker auf dem Entwickler-PC derzeit nicht verfügbar). Frontend: `typecheck`, `test` (33), `build` grün. Deployment erst nach ausdrücklichem OK des Nutzers.
+
 ### Roadmap (weitere Meilensteine)
-- Mitarbeit (wöchentliche Bewertung `+/~/−`)
-- Tests & Schularbeiten (Notenschlüssel, Rücklauf-Fristen)
-- Beobachtungen, Stundeneinträge & Schülernotizen
-- Notenvorschlag & Frühwarnungen (§ 19 Abs 4 SchUG)
-- WebUntis-Stundenplan (ICS-Abo) & Exporte
+- Stundeneinträge & Schülernotizen
+- WebUntis-Stundenplan (ICS-Abo)
+- Nextcloud-Benachrichtigungen für die neuen Module (Bewertung, Frühwarnung)
 
 ## Technik
 - App-ID: `schoolmanager`, Namespace: `OCA\SchoolManager`, Quellcode in `schoolmanager/`.

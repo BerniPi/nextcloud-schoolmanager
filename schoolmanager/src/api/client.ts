@@ -1,13 +1,25 @@
 import type {
   AdminSettings,
   AppConfig,
+  AssessmentRosterRow,
+  AssessmentSummary,
+  AssessmentType,
   ClassGroup,
   Course,
   CourseMaterialFile,
+  CourseWeights,
   CsvImportResult,
+  GradeEvaluation,
+  GradeScaleThreshold,
   GradingPolicy,
+  GradingScaleTemplate,
   HueRound,
   ImportedStudent,
+  ObservationBase,
+  ObservationRow,
+  ParticipationValue,
+  ParticipationWeek,
+  StudentCourseGrades,
   StudentSubmission,
   TeacherSubmissionRow,
 } from '../types';
@@ -243,4 +255,194 @@ export const api = {
   },
   deleteStudent: (id: number) =>
     requestJson<{ ok: boolean }>(`/api/v1/students/${id}`, { method: 'DELETE' }),
+
+  // Mitarbeit (wöchentlich + / ~ / − je ISO-Kalenderwoche)
+  getParticipation: (courseId: number, date?: string) =>
+    requestJson<ParticipationWeek>(
+      `/api/v1/courses/${courseId}/participation${date ? `?date=${encodeURIComponent(date)}` : ''}`,
+    ),
+  setParticipation: (
+    courseId: number,
+    payload: { studentUid: string; date?: string; value: ParticipationValue | null; comment?: string },
+  ) =>
+    requestJson<ParticipationWeek>(`/api/v1/courses/${courseId}/participation`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Tests & Schularbeiten
+  getAssessments: (courseId: number) =>
+    requestJson<{
+      assessments: AssessmentSummary[];
+      gradingScaleTemplates: GradingScaleTemplate[];
+      defaultScale: GradeScaleThreshold[];
+      gradeLabels: Record<number, string>;
+    }>(`/api/v1/courses/${courseId}/assessments`),
+  createAssessment: (
+    courseId: number,
+    payload: {
+      title: string;
+      type: AssessmentType;
+      date: string;
+      maxPoints: number;
+      gradingScaleTemplate?: string;
+      gradingScale?: GradeScaleThreshold[];
+      note?: string;
+      isCounted?: boolean;
+    },
+  ) =>
+    requestJson<{ assessment: AssessmentSummary }>(`/api/v1/courses/${courseId}/assessments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getAssessmentRoster: (assessmentId: number) =>
+    requestJson<{
+      assessment: AssessmentSummary;
+      roster: AssessmentRosterRow[];
+      gradeLabels: Record<number, string>;
+    }>(`/api/v1/assessments/${assessmentId}`),
+  updateAssessment: (
+    assessmentId: number,
+    payload: {
+      title: string;
+      type: AssessmentType;
+      date: string;
+      maxPoints: number;
+      gradingScaleTemplate?: string;
+      gradingScale?: GradeScaleThreshold[];
+      note?: string;
+      isCounted?: boolean;
+    },
+  ) =>
+    requestJson<{ assessment: AssessmentSummary }>(`/api/v1/assessments/${assessmentId}/update`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteAssessment: (assessmentId: number) =>
+    requestJson<{ ok: boolean }>(`/api/v1/assessments/${assessmentId}`, { method: 'DELETE' }),
+  gradeAssessment: (
+    assessmentId: number,
+    payload: {
+      studentUid: string;
+      points: number | null;
+      isAbsent?: boolean;
+      isMadeUp?: boolean;
+      note?: string;
+    },
+  ) =>
+    requestJson<{ ok: boolean; roster: AssessmentRosterRow[]; grade: number | null }>(
+      `/api/v1/assessments/${assessmentId}/grade`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+  returnAssessmentPaper: (assessmentId: number, payload: { studentUid: string; dueDate: string }) =>
+    requestJson<{ ok: boolean; roster: AssessmentRosterRow[] }>(
+      `/api/v1/assessments/${assessmentId}/return`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+  returnAllAssessmentPapers: (assessmentId: number, dueDate?: string) =>
+    requestJson<{ ok: boolean; createdCount: number; roster: AssessmentRosterRow[] }>(
+      `/api/v1/assessments/${assessmentId}/return-all`,
+      {
+        method: 'POST',
+        body: JSON.stringify(dueDate ? { dueDate } : {}),
+      },
+    ),
+  signAssessmentReturn: (assessmentId: number, payload: { studentUid: string; signedDate?: string }) =>
+    requestJson<{ ok: boolean; roster: AssessmentRosterRow[] }>(
+      `/api/v1/assessments/${assessmentId}/sign-return`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  // Überprüfungen (punktuelle Beobachtungen)
+  getObservations: (courseId: number) =>
+    requestJson<{ observations: ObservationRow[]; gradeLabels: Record<number, string> }>(
+      `/api/v1/courses/${courseId}/observations`,
+    ),
+  createObservation: (
+    courseId: number,
+    payload: { title: string; date: string; maxPoints: number; description?: string; note?: string },
+  ) =>
+    requestJson<{ observation: ObservationBase }>(`/api/v1/courses/${courseId}/observations`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateObservation: (
+    observationId: number,
+    payload: { title: string; date: string; maxPoints: number; description?: string; note?: string },
+  ) =>
+    requestJson<{ observation: ObservationBase }>(`/api/v1/observations/${observationId}/update`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteObservation: (observationId: number) =>
+    requestJson<{ ok: boolean }>(`/api/v1/observations/${observationId}`, { method: 'DELETE' }),
+  scoreObservation: (
+    observationId: number,
+    payload: { studentUid: string; points: number | null; note?: string },
+  ) =>
+    requestJson<{ ok: boolean; score: { id: number; observationId: number; studentUid: string; points: number; note: string | null } }>(
+      `/api/v1/observations/${observationId}/score`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  // Noten & Frühwarnung
+  getGradeEvaluation: (courseId: number) =>
+    requestJson<{
+      evaluation: GradeEvaluation;
+      gradeLabels: Record<number, string>;
+      gradingScaleTemplates: GradingScaleTemplate[];
+    }>(`/api/v1/courses/${courseId}/grade-evaluation`),
+  updateCourseWeights: (courseId: number, weights: Partial<CourseWeights>) =>
+    requestJson<{ course: Course }>(`/api/v1/courses/${courseId}/weights`, {
+      method: 'PUT',
+      body: JSON.stringify(weights),
+    }),
+  saveFinalGrade: (
+    courseId: number,
+    payload: {
+      studentUid: string;
+      semester: number;
+      manualGrade: number | null;
+      suggestedGrade?: number | null;
+      note?: string | null;
+    },
+  ) =>
+    requestJson<{ ok: boolean; evaluation: GradeEvaluation }>(`/api/v1/courses/${courseId}/final-grades`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  issueEarlyWarning: (
+    courseId: number,
+    payload: { studentUid: string; reason: string; dueDate?: string; semester?: number },
+  ) =>
+    requestJson<{ ok: boolean; evaluation: GradeEvaluation }>(`/api/v1/courses/${courseId}/early-warnings`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  signEarlyWarning: (warningId: number, signedDate?: string) =>
+    requestJson<{ ok: boolean }>(`/api/v1/early-warnings/${warningId}/sign`, {
+      method: 'POST',
+      body: JSON.stringify(signedDate ? { signedDate } : {}),
+    }),
+  resolveEarlyWarning: (warningId: number) =>
+    requestJson<{ ok: boolean }>(`/api/v1/early-warnings/${warningId}/resolve`, { method: 'POST' }),
+  deleteEarlyWarning: (warningId: number) =>
+    requestJson<{ ok: boolean }>(`/api/v1/early-warnings/${warningId}`, { method: 'DELETE' }),
+  gradeExportUrl: (courseId: number) => appUrl(`/api/v1/courses/${courseId}/grade-export`),
+
+  // Schüler: eigene Noten
+  getMeineNoten: () =>
+    requestJson<{ courses: StudentCourseGrades[]; gradeLabels: Record<number, string> }>('/api/v1/meine-noten'),
 };

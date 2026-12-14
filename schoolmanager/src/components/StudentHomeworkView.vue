@@ -18,7 +18,8 @@ import {
   validateUploadFile,
 } from '../utils/hue';
 import { mergeImagesAndPdfsToPdf, type StagedPdfSource } from '../utils/pdf-builder';
-import type { HueRound } from '../types';
+import { assessmentTypeLabel, formatDateDe, formatNumber, gradeLabel } from '../utils/grades';
+import type { AssessmentType, HueRound, StudentCourseGrades } from '../types';
 
 const props = defineProps<{
   maxUploadMb: number;
@@ -50,6 +51,9 @@ function onVisibilityChange() {
     mergingRoundId.value === null
   ) {
     void loadRounds();
+    if (studentView.value === 'noten' && gradesLoaded) {
+      void loadMeineNoten();
+    }
   }
 }
 
@@ -123,6 +127,50 @@ async function loadRounds() {
 }
 
 loadRounds();
+
+// ---------------------------------------------------------------------------
+// Noten-Ansicht (eigene bewertete Arbeiten + Endnote je Kurs)
+// ---------------------------------------------------------------------------
+
+const studentView = ref<'hausuebungen' | 'noten'>('hausuebungen');
+const loadingGrades = ref(false);
+const gradesError = ref<string | null>(null);
+const gradeCourses = ref<StudentCourseGrades[]>([]);
+let gradesLoaded = false;
+
+function switchStudentView(view: 'hausuebungen' | 'noten') {
+  studentView.value = view;
+  sidebarOpen.value = false;
+  if (view === 'noten' && !gradesLoaded) {
+    void loadMeineNoten();
+  }
+}
+
+async function loadMeineNoten() {
+  loadingGrades.value = true;
+  gradesError.value = null;
+  try {
+    const res = await api.getMeineNoten();
+    gradeCourses.value = res.courses;
+    gradesLoaded = true;
+  } catch (e) {
+    gradesError.value = e instanceof Error ? e.message : 'Noten konnten nicht geladen werden.';
+  } finally {
+    loadingGrades.value = false;
+  }
+}
+
+function assessmentTypeBadgeClass(type: AssessmentType): string {
+  if (type === 'schularbeit') return 'sm-badge-graded';
+  if (type === 'test') return 'sm-badge-submitted';
+  return 'sm-badge-open';
+}
+
+function gradeBadgeClass(grade: number): string {
+  if (grade >= 4) return 'sm-badge-missing';
+  if (grade >= 3) return 'sm-badge-late';
+  return 'sm-badge-graded';
+}
 
 const subjects = computed(() => {
   const set = new Set(rounds.value.map((r) => r.courseSubject));
@@ -541,7 +589,7 @@ function onDrop(round: HueRound, event: DragEvent) {
         </button>
       </div>
 
-      <div class="sm-nav-section">
+      <div v-if="studentView === 'hausuebungen'" class="sm-nav-section">
         <div class="sm-nav-section-header">
           <span class="sm-nav-section-title">Hausübungen</span>
         </div>
@@ -583,7 +631,7 @@ function onDrop(round: HueRound, event: DragEvent) {
         </button>
       </div>
 
-      <div v-if="subjects.length > 0" class="sm-nav-section">
+      <div v-if="studentView === 'hausuebungen' && subjects.length > 0" class="sm-nav-section">
         <div class="sm-nav-section-header">
           <span class="sm-nav-section-title">Fächer</span>
         </div>
@@ -610,16 +658,41 @@ function onDrop(round: HueRound, event: DragEvent) {
 
     <main class="sm-main">
       <div class="sm-mobile-bar">
-        <button type="button" class="sm-btn sm-btn-sm" @click="sidebarOpen = !sidebarOpen">
+        <button
+          v-if="studentView === 'hausuebungen'"
+          type="button"
+          class="sm-btn sm-btn-sm"
+          @click="sidebarOpen = !sidebarOpen"
+        >
           ☰ Filter
         </button>
-        <strong>Hausübungen</strong>
+        <strong>{{ studentView === 'noten' ? 'Noten' : 'Hausübungen' }}</strong>
       </div>
 
-      <div v-if="error" class="sm-alert sm-alert-error">{{ error }}</div>
-      <div v-if="successMsg" class="sm-alert sm-alert-success">{{ successMsg }}</div>
+      <div class="sm-course-tabs">
+        <button
+          type="button"
+          class="sm-course-tab"
+          :class="{ active: studentView === 'hausuebungen' }"
+          @click="switchStudentView('hausuebungen')"
+        >
+          Hausübungen
+        </button>
+        <button
+          type="button"
+          class="sm-course-tab"
+          :class="{ active: studentView === 'noten' }"
+          @click="switchStudentView('noten')"
+        >
+          Noten
+        </button>
+      </div>
 
-      <div v-if="loading" class="sm-card sm-muted">Lade Hausübungen …</div>
+      <template v-if="studentView === 'hausuebungen'">
+        <div v-if="error" class="sm-alert sm-alert-error">{{ error }}</div>
+        <div v-if="successMsg" class="sm-alert sm-alert-success">{{ successMsg }}</div>
+
+        <div v-if="loading" class="sm-card sm-muted">Lade Hausübungen …</div>
 
       <div v-else-if="filteredRounds.length === 0" class="sm-card sm-muted">
         Keine Hausübungen in dieser Ansicht.
@@ -983,6 +1056,80 @@ function onDrop(round: HueRound, event: DragEvent) {
             </div>
         </template>
       </div>
+      </template>
+
+      <!-- Noten-Ansicht: eigene bewertete Arbeiten + Endnote je Kurs -->
+      <template v-else>
+        <div v-if="gradesError" class="sm-alert sm-alert-error">{{ gradesError }}</div>
+
+        <div v-if="loadingGrades" class="sm-card sm-muted">Lade Noten …</div>
+
+        <div v-else-if="gradeCourses.length === 0" class="sm-card sm-muted">
+          Für dich liegen noch keine bewerteten Schularbeiten oder Tests vor.
+        </div>
+
+        <div v-for="gradeCourse in gradeCourses" :key="gradeCourse.courseId" class="sm-card">
+          <div class="sm-row-between" style="margin-bottom: 10px; flex-wrap: wrap; gap: 8px">
+            <div>
+              <h3 style="margin: 0; font-size: 17px">
+                {{ gradeCourse.className }} · {{ gradeCourse.subject }}
+              </h3>
+              <div class="sm-muted" style="font-size: 13px">Schuljahr {{ gradeCourse.schoolYear }}</div>
+            </div>
+            <span
+              v-if="gradeCourse.finalGrade"
+              class="sm-badge sm-badge-graded"
+              style="font-size: 14px; padding: 6px 12px"
+            >
+              Endnote {{ gradeCourse.finalGrade.semester }}. Halbjahr:
+              {{ gradeCourse.finalGrade.grade }} · {{ gradeLabel(gradeCourse.finalGrade.grade) }}
+            </span>
+          </div>
+
+          <div v-if="gradeCourse.assessments.length === 0" class="sm-muted" style="font-size: 13px">
+            Noch keine bewerteten Schularbeiten oder Tests in diesem Kurs.
+          </div>
+          <div v-else class="sm-table-wrap">
+            <table class="sm-table">
+              <thead>
+                <tr>
+                  <th>Arbeit</th>
+                  <th style="width: 130px">Art</th>
+                  <th style="width: 110px">Datum</th>
+                  <th style="width: 130px">Punkte</th>
+                  <th style="width: 150px">Note</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="grade in gradeCourse.assessments" :key="grade.assessmentId">
+                  <td style="font-weight: 600">{{ grade.title }}</td>
+                  <td>
+                    <span class="sm-badge" :class="assessmentTypeBadgeClass(grade.type)">
+                      {{ assessmentTypeLabel(grade.type) }}
+                    </span>
+                  </td>
+                  <td>{{ formatDateDe(grade.date) }}</td>
+                  <td>
+                    <span v-if="grade.isAbsent" class="sm-badge sm-badge-missing">Entschuldigt</span>
+                    <span v-else>{{ formatNumber(grade.points, 2) }} / {{ formatNumber(grade.maxPoints, 2) }}</span>
+                  </td>
+                  <td>
+                    <span
+                      v-if="grade.grade !== null"
+                      class="sm-badge"
+                      :class="gradeBadgeClass(grade.grade)"
+                      :title="gradeLabel(grade.grade)"
+                    >
+                      {{ grade.grade }} · {{ gradeLabel(grade.grade) }}
+                    </span>
+                    <span v-else class="sm-muted">–</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </template>
     </main>
 
     <DocumentCropModal

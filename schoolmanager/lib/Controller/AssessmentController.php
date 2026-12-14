@@ -1,0 +1,492 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OCA\SchoolManager\Controller;
+
+use DateTimeImmutable;
+use DateTimeZone;
+use OCA\SchoolManager\AppInfo\Application;
+use OCA\SchoolManager\Db\Assessment;
+use OCA\SchoolManager\Db\AssessmentMapper;
+use OCA\SchoolManager\Db\AssessmentResult;
+use OCA\SchoolManager\Db\AssessmentResultMapper;
+use OCA\SchoolManager\Db\AssessmentReturn;
+use OCA\SchoolManager\Db\AssessmentReturnMapper;
+use OCA\SchoolManager\Db\Course;
+use OCA\SchoolManager\Db\CourseMapper;
+use OCA\SchoolManager\Db\CourseStudentMapper;
+use OCA\SchoolManager\Service\GradeEvaluationService;
+use OCA\SchoolManager\Service\GradingService;
+use OCA\SchoolManager\Service\RoleService;
+use OCA\SchoolManager\Service\StudentService;
+use OCP\AppFramework\Controller;
+use OCP\AppFramework\Http;
+use OCP\AppFramework\Http\Attribute\NoAdminRequired;
+use OCP\AppFramework\Http\JSONResponse;
+use OCP\IRequest;
+use OCP\IUserSession;
+
+/**
+ * Tests & Schularbeiten: anlegen, bewerten (automatische Note per Notenschlüssel),
+ * Rücklauf-Verwaltung (unterschriebene Arbeiten zurückverfolgen).
+ */
+class AssessmentController extends Controller {
+	private const TYPES = [
+		Assessment::TYPE_SCHULARBEIT,
+		Assessment::TYPE_TEST,
+		Assessment::TYPE_WIEDERHOLUNG,
+	];
+
+	public function __construct(
+		IRequest $request,
+		private readonly IUserSession $userSession,
+		private readonly RoleService $roleService,
+		private readonly CourseMapper $courseMapper,
+		private readonly CourseStudentMapper $courseStudentMapper,
+		private readonly AssessmentMapper $assessmentMapper,
+		private readonly AssessmentResultMapper $assessmentResultMapper,
+		private readonly AssessmentReturnMapper $assessmentReturnMapper,
+		private readonly StudentService $studentService,
+		private readonly GradingService $gradingService,
+		private readonly GradeEvaluationService $gradeEvaluationService,
+	) {
+		parent::__construct(Application::APP_ID, $request);
+	}
+
+	#[NoAdminRequired]
+	public function index(int $id): JSONResponse {
+		$course = $this->requireOwnCourse($id);
+		if ($course instanceof JSONResponse) {
+			return $course;
+		}
+
+		return new JSONResponse([
+			'assessments' => $this->gradeEvaluationService->getAssessmentSummaries($course),
+			'gradingScaleTemplates' => $this->gradingService->getBuiltinTemplates(),
+			'defaultScale' => GradingService::DEFAULT_AUSTRIAN_SCALE,
+			'gradeLabels' => GradingService::GRADE_LABELS,
+		]);
+	}
+
+	#[NoAdminRequired]
+	public function create(int $id): JSONResponse {
+		$course = $this->requireOwnCourse($id);
+		if ($course instanceof JSONResponse) {
+			return $course;
+		}
+
+		$title = trim((string)$this->request->getParam('title', ''));
+		$type = (string)$this->request->getParam('type', Assessment::TYPE_SCHULARBEIT);
+		$date = trim((string)$this->request->getParam('date', ''));
+		$maxPoints = $this->request->getParam('maxPoints', null);
+		$noteRaw = $this->request->getParam('note', null);
+		$isCounted = $this->request->getParam('isCounted', true);
+
+		if ($title === '' || mb_strlen($title) > 255) {
+			return new JSONResponse(['error' => 'Titel erforderlich (max. 255 Zeichen).'], Http::STATUS_BAD_REQUEST);
+		}
+		if (!in_array($type, self::TYPES, true)) {
+			return new JSONResponse(['error' => 'Ungültiger Arbeitstyp.'], Http::STATUS_BAD_REQUEST);
+		}
+		$parsedDate = $this->parseDate($date);
+		if ($parsedDate === null) {
+			return new JSONResponse(['error' => 'Gültiges Datum (Jahr-Monat-Tag) erforderlich.'], Http::STATUS_BAD_REQUEST);
+		}
+		if (!is_numeric($maxPoints) || (float)$maxPoints <= 0 || (float)$maxPoints > 1000) {
+			return new JSONResponse(['error' => 'Maximalpunkte müssen zwischen 0,1 und 1000 liegen.'], Http::STATUS_BAD_REQUEST);
+		}
+
+		$scaleResult = $this->resolveScale();
+		if (!$scaleResult['valid']) {
+			return new JSONResponse(['error' => $scaleResult['error']], Http::STATUS_BAD_REQUEST);
+		}
+
+		$assessment = new Assessment();
+		$assessment->setCourseId($course->getId());
+		$assessment->setTitle($title);
+		$assessment->setType($type);
+		$assessment->setDate($parsedDate);
+		$assessment->setMaxPoints((float)$maxPoints);
+		$assessment->setGradingScale(json_encode($scaleResult['scale'], JSON_THROW_ON_ERROR));
+		$assessment->setIsCounted($isCounted === false ? 0 : 1);
+		$assessment->setNote($this->cleanNote($noteRaw));
+		$assessment->setCreatedAt((int)(microtime(true) * 1000));
+
+		$saved = $this->assessmentMapper->insert($assessment);
+		$summary = $this->findSummary($saved);
+
+		return new JSONResponse(['assessment' => $summary], Http::STATUS_CREATED);
+	}
+
+	#[NoAdminRequired]
+	public function update(int $id): JSONResponse {
+		$assessment = $this->requireOwnAssessment($id);
+		if ($assessment instanceof JSONResponse) {
+			return $assessment;
+		}
+
+		$title = trim((string)$this->request->getParam('title', ''));
+		$type = (string)$this->request->getParam('type', $assessment->getType());
+		$date = trim((string)$this->request->getParam('date', $assessment->getDate()));
+		$maxPoints = $this->request->getParam('maxPoints', $assessment->getMaxPoints());
+		// Missing param keeps the existing note; an empty string clears it.
+		$noteRaw = $this->request->getParam('note', $assessment->getNote());
+		$isCounted = $this->request->getParam('isCounted', $assessment->isCounted());
+
+		if ($title === '' || mb_strlen($title) > 255) {
+			return new JSONResponse(['error' => 'Titel erforderlich (max. 255 Zeichen).'], Http::STATUS_BAD_REQUEST);
+		}
+		if (!in_array($type, self::TYPES, true)) {
+			return new JSONResponse(['error' => 'Ungültiger Arbeitstyp.'], Http::STATUS_BAD_REQUEST);
+		}
+		$parsedDate = $this->parseDate($date);
+		if ($parsedDate === null) {
+			return new JSONResponse(['error' => 'Gültiges Datum (Jahr-Monat-Tag) erforderlich.'], Http::STATUS_BAD_REQUEST);
+		}
+		if (!is_numeric($maxPoints) || (float)$maxPoints <= 0 || (float)$maxPoints > 1000) {
+			return new JSONResponse(['error' => 'Maximalpunkte müssen zwischen 0,1 und 1000 liegen.'], Http::STATUS_BAD_REQUEST);
+		}
+
+		$scaleResult = $this->resolveScale($assessment->getScaleThresholds());
+		if (!$scaleResult['valid']) {
+			return new JSONResponse(['error' => $scaleResult['error']], Http::STATUS_BAD_REQUEST);
+		}
+
+		$assessment->setTitle($title);
+		$assessment->setType($type);
+		$assessment->setDate($parsedDate);
+		$assessment->setMaxPoints((float)$maxPoints);
+		$assessment->setGradingScale(json_encode($scaleResult['scale'], JSON_THROW_ON_ERROR));
+		$assessment->setIsCounted($isCounted === false ? 0 : 1);
+		$assessment->setNote($this->cleanNote($noteRaw));
+
+		$this->assessmentMapper->update($assessment);
+		$summary = $this->findSummary($assessment);
+
+		return new JSONResponse(['assessment' => $summary]);
+	}
+
+	#[NoAdminRequired]
+	public function destroy(int $id): JSONResponse {
+		$assessment = $this->requireOwnAssessment($id);
+		if ($assessment instanceof JSONResponse) {
+			return $assessment;
+		}
+
+		$this->assessmentResultMapper->deleteByAssessmentId($assessment->getId());
+		$this->assessmentReturnMapper->deleteByAssessmentId($assessment->getId());
+		$this->assessmentMapper->delete($assessment);
+
+		return new JSONResponse(['ok' => true]);
+	}
+
+	#[NoAdminRequired]
+	public function roster(int $id): JSONResponse {
+		$assessment = $this->requireOwnAssessment($id);
+		if ($assessment instanceof JSONResponse) {
+			return $assessment;
+		}
+
+		$scale = $assessment->getScaleThresholds();
+		if ($scale === []) {
+			$scale = GradingService::DEFAULT_AUSTRIAN_SCALE;
+		}
+
+		return new JSONResponse([
+			'assessment' => $this->findSummary($assessment),
+			'roster' => $this->gradeEvaluationService->getAssessmentRoster($assessment),
+			'gradeLabels' => GradingService::GRADE_LABELS,
+		]);
+	}
+
+	#[NoAdminRequired]
+	public function grade(int $id): JSONResponse {
+		$assessment = $this->requireOwnAssessment($id);
+		if ($assessment instanceof JSONResponse) {
+			return $assessment;
+		}
+
+		$studentUid = trim((string)$this->request->getParam('studentUid', ''));
+		if ($studentUid === '' || !$this->courseStudentMapper->isStudentInCourse($assessment->getCourseId(), $studentUid)) {
+			return new JSONResponse(['error' => 'Schüler gehört nicht zu diesem Kurs.'], Http::STATUS_BAD_REQUEST);
+		}
+
+		$pointsRaw = $this->request->getParam('points', null);
+		$isAbsent = $this->request->getParam('isAbsent', false) === true;
+		$isMadeUp = $this->request->getParam('isMadeUp', false) === true;
+		$noteRaw = $this->request->getParam('note', null);
+
+		$points = null;
+		if (!$isAbsent && $pointsRaw !== null && $pointsRaw !== '') {
+			if (!is_numeric($pointsRaw) || (float)$pointsRaw < 0 || (float)$pointsRaw > $assessment->getMaxPoints()) {
+				return new JSONResponse([
+					'error' => 'Punkte müssen zwischen 0 und ' . $this->formatNumber($assessment->getMaxPoints()) . ' liegen.',
+				], Http::STATUS_BAD_REQUEST);
+			}
+			$points = round((float)$pointsRaw, 2);
+		}
+
+		$grade = null;
+		if (!$isAbsent && $points !== null) {
+			$scale = $assessment->getScaleThresholds();
+			if ($scale === []) {
+				$scale = GradingService::DEFAULT_AUSTRIAN_SCALE;
+			}
+			$grade = $this->gradingService->calculateGradeFromPoints($points, $assessment->getMaxPoints(), $scale);
+		}
+
+		$existing = $this->assessmentResultMapper->findByAssessmentStudent($assessment->getId(), $studentUid);
+		if ($existing === null) {
+			$existing = new AssessmentResult();
+			$existing->setAssessmentId($assessment->getId());
+			$existing->setStudentUid($studentUid);
+		}
+		$existing->setPoints($points);
+		$existing->setGrade($grade);
+		$existing->setIsAbsent($isAbsent ? 1 : 0);
+		$existing->setIsMadeUp($isMadeUp ? 1 : 0);
+		$existing->setNote($this->cleanNote($noteRaw));
+
+		if ($existing->getId() > 0) {
+			$this->assessmentResultMapper->update($existing);
+		} else {
+			$this->assessmentResultMapper->insert($existing);
+		}
+
+		return new JSONResponse([
+			'ok' => true,
+			'roster' => $this->gradeEvaluationService->getAssessmentRoster($assessment),
+			'grade' => $grade,
+		]);
+	}
+
+	#[NoAdminRequired]
+	public function returnPaper(int $id): JSONResponse {
+		$assessment = $this->requireOwnAssessment($id);
+		if ($assessment instanceof JSONResponse) {
+			return $assessment;
+		}
+
+		$studentUid = trim((string)$this->request->getParam('studentUid', ''));
+		$dueDate = trim((string)$this->request->getParam('dueDate', ''));
+		if ($studentUid === '' || !$this->courseStudentMapper->isStudentInCourse($assessment->getCourseId(), $studentUid)) {
+			return new JSONResponse(['error' => 'Schüler gehört nicht zu diesem Kurs.'], Http::STATUS_BAD_REQUEST);
+		}
+		$parsedDue = $this->parseDate($dueDate);
+		if ($parsedDue === null) {
+			return new JSONResponse(['error' => 'Gültiges Rücklauf-Fristdatum (Jahr-Monat-Tag) erforderlich.'], Http::STATUS_BAD_REQUEST);
+		}
+
+		$existing = $this->assessmentReturnMapper->findByAssessmentStudent($assessment->getId(), $studentUid);
+		if ($existing === null) {
+			$existing = new AssessmentReturn();
+			$existing->setAssessmentId($assessment->getId());
+			$existing->setStudentUid($studentUid);
+			$existing->setReturnedDate($this->todayVienna());
+		}
+		$existing->setDueDate($parsedDue);
+		$existing->setIsSigned(0);
+		$existing->setSignedDate(null);
+
+		if ($existing->getId() > 0) {
+			$this->assessmentReturnMapper->update($existing);
+		} else {
+			$this->assessmentReturnMapper->insert($existing);
+		}
+
+		return new JSONResponse([
+			'ok' => true,
+			'roster' => $this->gradeEvaluationService->getAssessmentRoster($assessment),
+		]);
+	}
+
+	#[NoAdminRequired]
+	public function returnAll(int $id): JSONResponse {
+		$assessment = $this->requireOwnAssessment($id);
+		if ($assessment instanceof JSONResponse) {
+			return $assessment;
+		}
+
+		$dueDateRaw = trim((string)$this->request->getParam('dueDate', ''));
+		$dueDate = $this->parseDate($dueDateRaw);
+		if ($dueDate === null) {
+			// Default: one week after the assessment date.
+			$dueDate = (new DateTimeImmutable($assessment->getDate(), new DateTimeZone('Europe/Vienna')))
+				->modify('+7 days')
+				->format('Y-m-d');
+		}
+
+		$existingUids = [];
+		foreach ($this->assessmentReturnMapper->findByAssessmentId($assessment->getId()) as $ret) {
+			$existingUids[$ret->getStudentUid()] = true;
+		}
+
+		$created = 0;
+		foreach ($this->courseStudentMapper->findStudentUidsByCourseId($assessment->getCourseId()) as $studentUid) {
+			if (isset($existingUids[$studentUid])) {
+				continue;
+			}
+			$entry = new AssessmentReturn();
+			$entry->setAssessmentId($assessment->getId());
+			$entry->setStudentUid($studentUid);
+			$entry->setDueDate($dueDate);
+			$entry->setIsSigned(0);
+			$entry->setSignedDate(null);
+			$this->assessmentReturnMapper->insert($entry);
+			$created++;
+		}
+
+		return new JSONResponse([
+			'ok' => true,
+			'createdCount' => $created,
+			'roster' => $this->gradeEvaluationService->getAssessmentRoster($assessment),
+		]);
+	}
+
+	#[NoAdminRequired]
+	public function signReturn(int $id): JSONResponse {
+		$assessment = $this->requireOwnAssessment($id);
+		if ($assessment instanceof JSONResponse) {
+			return $assessment;
+		}
+
+		$studentUid = trim((string)$this->request->getParam('studentUid', ''));
+		$signedDateRaw = trim((string)$this->request->getParam('signedDate', ''));
+		$signedDate = $this->parseDate($signedDateRaw) ?? $this->todayVienna();
+
+		$existing = $this->assessmentReturnMapper->findByAssessmentStudent($assessment->getId(), $studentUid);
+		if ($existing === null) {
+			return new JSONResponse(['error' => 'Für diesen Schüler wurde keine Rücklauf-Frist angelegt.'], Http::STATUS_BAD_REQUEST);
+		}
+
+		$existing->setIsSigned(1);
+		$existing->setSignedDate($signedDate);
+		$this->assessmentReturnMapper->update($existing);
+
+		return new JSONResponse([
+			'ok' => true,
+			'roster' => $this->gradeEvaluationService->getAssessmentRoster($assessment),
+		]);
+	}
+
+	/**
+	 * Resolve grading scale from request: template id wins, then explicit scale
+	 * array, then the provided fallback (existing scale or Austrian default).
+	 *
+	 * @param array<int, array{grade: int, minPercent: float}>|null $fallbackScale
+	 * @return array{valid: bool, error?: string, scale?: array<int, array{grade: int, minPercent: float}>}
+	 */
+	private function resolveScale(?array $fallbackScale = null): array {
+		$templateId = trim((string)($this->request->getParam('gradingScaleTemplate') ?? ''));
+		if ($templateId !== '') {
+			$template = $this->gradingService->getTemplate($templateId);
+			if ($template !== null) {
+				return ['valid' => true, 'scale' => $template['scale']];
+			}
+			return ['valid' => false, 'error' => 'Unbekannte Notenschlüssel-Vorlage.'];
+		}
+
+		$rawScale = $this->request->getParam('gradingScale', null);
+		if ($rawScale !== null && $rawScale !== '') {
+			$validation = $this->gradingService->validateScale($rawScale);
+			if (!$validation['valid']) {
+				return ['valid' => false, 'error' => $validation['error'] ?? 'Ungültiger Notenschlüssel.'];
+			}
+			return ['valid' => true, 'scale' => $validation['normalizedScale']];
+		}
+
+		return [
+			'valid' => true,
+			'scale' => $fallbackScale !== null && $fallbackScale !== [] ? $fallbackScale : GradingService::DEFAULT_AUSTRIAN_SCALE,
+		];
+	}
+
+	/**
+	 * @return Course|JSONResponse
+	 */
+	private function requireOwnCourse(int $id): Course|JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Tests und Schularbeiten verwalten.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$course = $this->courseMapper->findById($id);
+		if ($course === null || $course->getTeacherUid() !== $uid) {
+			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+		return $course;
+	}
+
+	/**
+	 * @return Assessment|JSONResponse
+	 */
+	private function requireOwnAssessment(int $id): Assessment|JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Tests und Schularbeiten verwalten.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$assessment = $this->assessmentMapper->findById($id);
+		if ($assessment === null) {
+			return new JSONResponse(['error' => 'Arbeit nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		$course = $this->courseMapper->findById($assessment->getCourseId());
+		if ($course === null || $course->getTeacherUid() !== $uid) {
+			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+		return $assessment;
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private function findSummary(Assessment $assessment): array {
+		$summaries = $this->gradeEvaluationService->getAssessmentSummariesByAssessmentIds([$assessment->getId()]);
+		return $summaries[0] ?? [
+			'id' => $assessment->getId(),
+			'title' => $assessment->getTitle(),
+			'type' => $assessment->getType(),
+			'date' => $assessment->getDate(),
+			'maxPoints' => $assessment->getMaxPoints(),
+			'gradingScale' => $assessment->getScaleThresholds(),
+			'gradeIntervals' => $this->gradingService->getGradeIntervals(
+				$assessment->getMaxPoints(),
+				$assessment->getScaleThresholds() !== [] ? $assessment->getScaleThresholds() : GradingService::DEFAULT_AUSTRIAN_SCALE,
+			),
+			'isCounted' => $assessment->isCounted(),
+			'note' => $assessment->getNote(),
+			'totalStudents' => 0,
+			'gradedCount' => 0,
+			'averagePoints' => null,
+			'averageGrade' => null,
+			'signedCount' => 0,
+			'overdueCount' => 0,
+		];
+	}
+
+	private function parseDate(string $raw): ?string {
+		if ($raw === '') {
+			return null;
+		}
+		$parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $raw);
+		if ($parsed === false) {
+			return null;
+		}
+		return $parsed->format('Y-m-d');
+	}
+
+	private function cleanNote(mixed $raw): ?string {
+		$note = is_string($raw) ? trim($raw) : '';
+		return $note !== '' ? mb_substr($note, 0, 2000) : null;
+	}
+
+	private function formatNumber(float $value): string {
+		return rtrim(rtrim(number_format($value, 2, ',', ''), '0'), ',');
+	}
+
+	private function todayVienna(): string {
+		return (new DateTimeImmutable('now', new DateTimeZone('Europe/Vienna')))->format('Y-m-d');
+	}
+}
