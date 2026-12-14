@@ -335,6 +335,7 @@ class HueApiController extends Controller {
 			'dueTime' => $round->getDueTime(),
 			'description' => $round->getDescription(),
 			'maxPoints' => $round->getMaxPoints(),
+			'allowLate' => $round->isAllowLate(),
 			'createdAt' => $round->getCreatedAt(),
 			'hasAngabe' => $round->getAngabeFilePath() !== null,
 			'stats' => [

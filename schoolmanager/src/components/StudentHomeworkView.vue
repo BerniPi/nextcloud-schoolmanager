@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import { api } from '../api/client';
+import type { RotationDeg } from '../utils/document-scanner';
 import {
   ALLOWED_EXTENSIONS,
   formatDueDate,
   formatFileSize,
   formatTimestamp,
   getStudentRoundStatus,
+  isUploadLocked,
   validateUploadFile,
 } from '../utils/hue';
+import { mergeImagesAndPdfsToPdf, type StagedPdfSource } from '../utils/pdf-builder';
 import type { HueRound } from '../types';
 
 const props = defineProps<{
@@ -22,8 +25,49 @@ const rounds = ref<HueRound[]>([]);
 const filter = ref<'open' | 'submitted' | 'graded' | 'all'>('open');
 const subjectFilter = ref<string>('all');
 const uploadingRoundId = ref<number | null>(null);
+const mergingRoundId = ref<number | null>(null);
 const draggingRoundId = ref<number | null>(null);
 const sidebarOpen = ref(false);
+const expandedRounds = ref<Record<number, boolean>>({});
+const applyDocFilter = ref(true);
+const autoPortrait = ref(true);
+
+interface StagedItem {
+  id: string;
+  kind: 'image' | 'pdf';
+  file: File;
+  previewUrl: string | null;
+  rotationDeg: RotationDeg;
+}
+
+const stagedByRound = ref<Record<number, StagedItem[]>>({});
+
+onBeforeUnmount(() => {
+  for (const items of Object.values(stagedByRound.value)) {
+    for (const item of items) {
+      if (item.previewUrl) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+    }
+  }
+});
+
+function isCompleted(round: HueRound): boolean {
+  return getStudentRoundStatus(round) === 'graded';
+}
+
+function isOpenForDropzone(round: HueRound): boolean {
+  const st = getStudentRoundStatus(round);
+  return st === 'open' || st === 'overdue';
+}
+
+function isExpanded(round: HueRound): boolean {
+  return !isCompleted(round) || !!expandedRounds.value[round.id];
+}
+
+function toggleExpand(roundId: number) {
+  expandedRounds.value[roundId] = !expandedRounds.value[roundId];
+}
 
 async function loadRounds() {
   loading.value = true;
@@ -156,10 +200,180 @@ function onInputChange(round: HueRound, event: Event) {
   void handleFilesUpload(round, files);
 }
 
+function isImageFile(file: File): boolean {
+  if (file.type.startsWith('image/')) return true;
+  const lower = file.name.toLowerCase();
+  return ['.png', '.jpg', '.jpeg', '.webp', '.gif'].some((ext) => lower.endsWith(ext));
+}
+
+function isPdfFile(file: File): boolean {
+  return file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+}
+
+function getStaged(roundId: number): StagedItem[] {
+  return stagedByRound.value[roundId] ?? [];
+}
+
+function isRoundBusy(roundId: number): boolean {
+  return uploadingRoundId.value === roundId || mergingRoundId.value === roundId;
+}
+
+function addFilesToRound(round: HueRound, fileList: FileList | File[] | null | undefined) {
+  const files = fileList ? Array.from(fileList) : [];
+  if (files.length === 0) return;
+
+  error.value = null;
+  successMsg.value = null;
+
+  const current = [...getStaged(round.id)];
+  const otherFiles: File[] = [];
+
+  for (const file of files) {
+    const validationError = validateUploadFile(file, props.maxUploadMb);
+    if (validationError) {
+      error.value = `${file.name}: ${validationError}`;
+      return;
+    }
+
+    if (isImageFile(file)) {
+      current.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+        kind: 'image',
+        file,
+        previewUrl: URL.createObjectURL(file),
+        rotationDeg: 0,
+      });
+    } else if (isPdfFile(file)) {
+      current.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+        kind: 'pdf',
+        file,
+        previewUrl: null,
+        rotationDeg: 0,
+      });
+    } else {
+      otherFiles.push(file);
+    }
+  }
+
+  stagedByRound.value = {
+    ...stagedByRound.value,
+    [round.id]: current,
+  };
+
+  if (otherFiles.length > 0) {
+    void handleFilesUpload(round, otherFiles);
+  }
+}
+
+function rotateStagedItem(roundId: number, itemId: string) {
+  const items = getStaged(roundId).map((item) => {
+    if (item.id !== itemId) return item;
+    const nextRot = ((item.rotationDeg + 90) % 360) as RotationDeg;
+    return { ...item, rotationDeg: nextRot };
+  });
+  stagedByRound.value = { ...stagedByRound.value, [roundId]: items };
+}
+
+function moveStagedItem(roundId: number, index: number, delta: -1 | 1) {
+  const items = [...getStaged(roundId)];
+  const targetIdx = index + delta;
+  if (targetIdx < 0 || targetIdx >= items.length) return;
+  const [moved] = items.splice(index, 1);
+  items.splice(targetIdx, 0, moved);
+  stagedByRound.value = { ...stagedByRound.value, [roundId]: items };
+}
+
+function removeStagedItem(roundId: number, itemId: string) {
+  const items = getStaged(roundId);
+  const target = items.find((i) => i.id === itemId);
+  if (target?.previewUrl) {
+    URL.revokeObjectURL(target.previewUrl);
+  }
+  stagedByRound.value = {
+    ...stagedByRound.value,
+    [roundId]: items.filter((i) => i.id !== itemId),
+  };
+}
+
+function clearStagedRound(roundId: number) {
+  for (const item of getStaged(roundId)) {
+    if (item.previewUrl) {
+      URL.revokeObjectURL(item.previewUrl);
+    }
+  }
+  const next = { ...stagedByRound.value };
+  delete next[roundId];
+  stagedByRound.value = next;
+}
+
+async function submitStagedPdf(round: HueRound) {
+  const items = getStaged(round.id);
+  if (items.length === 0) return;
+
+  error.value = null;
+  successMsg.value = null;
+  mergingRoundId.value = round.id;
+
+  try {
+    const sources: StagedPdfSource[] = items.map((item) =>
+      item.kind === 'image'
+        ? {
+            kind: 'image',
+            file: item.file,
+            rotationDeg: item.rotationDeg,
+            autoPortrait: autoPortrait.value,
+          }
+        : {
+            kind: 'pdf',
+            file: item.file,
+          },
+    );
+
+    const safeTitle = round.title.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'Hausuebung';
+    const mergedPdf = await mergeImagesAndPdfsToPdf(sources, {
+      applyDocFilter: applyDocFilter.value,
+      fileName: `${safeTitle}.pdf`,
+    });
+
+    const sizeError = validateUploadFile(mergedPdf, props.maxUploadMb);
+    if (sizeError) {
+      error.value = `Zusammengeführtes PDF: ${sizeError}`;
+      return;
+    }
+
+    mergingRoundId.value = null;
+    uploadingRoundId.value = round.id;
+
+    const res = await api.uploadSubmission(round.id, [mergedPdf]);
+    const idx = rounds.value.findIndex((r) => r.id === round.id);
+    if (idx !== -1) {
+      rounds.value[idx] = { ...rounds.value[idx], mySubmission: res.submission };
+    }
+    clearStagedRound(round.id);
+    if (filter.value === 'open' && res.submission.grade === null) {
+      filter.value = 'submitted';
+    }
+    successMsg.value = `PDF-Abgabe für „${round.title}“ hochgeladen (${items.length} ${items.length === 1 ? 'Datei' : 'Dateien'}).`;
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'PDF-Erstellung oder Upload fehlgeschlagen.';
+  } finally {
+    mergingRoundId.value = null;
+    uploadingRoundId.value = null;
+  }
+}
+
+function onOpenInputChange(round: HueRound, event: Event) {
+  const input = event.target as HTMLInputElement;
+  const files = input.files ? Array.from(input.files) : [];
+  input.value = '';
+  addFilesToRound(round, files);
+}
+
 function onDrop(round: HueRound, event: DragEvent) {
   event.preventDefault();
   draggingRoundId.value = null;
-  void handleFilesUpload(round, event.dataTransfer?.files);
+  addFilesToRound(round, event.dataTransfer?.files);
 }
 </script>
 
@@ -263,156 +477,350 @@ function onDrop(round: HueRound, event: DragEvent) {
       </div>
 
       <div v-for="round in filteredRounds" :key="round.id" class="sm-card">
-      <div class="sm-row-between" style="margin-bottom: 8px">
-        <div>
-          <span class="sm-muted">{{ round.courseSubject }} · {{ round.className }}</span>
-          <h3 style="margin: 2px 0 0; font-size: 17px">{{ round.title }}</h3>
-        </div>
-        <span class="sm-badge" :class="statusClass(round)">{{ statusLabel(round) }}</span>
-      </div>
-
-      <p class="sm-muted" style="margin: 0 0 10px">
-        Frist: <strong>{{ formatDueDate(round.dueDate, round.dueTime) }}</strong>
-      </p>
-
-      <p v-if="round.description" style="margin: 0 0 12px; white-space: pre-wrap">
-        {{ round.description }}
-      </p>
-
-      <div v-if="round.hasAngabe" style="margin-bottom: 12px">
-        <a
-          class="sm-btn sm-btn-sm"
-          :href="api.angabeDownloadUrl(round.id)"
-          target="_blank"
-          rel="noopener"
-        >
-          Angabe herunterladen ({{ round.angabeFileName || 'Datei' }})
-        </a>
-      </div>
-
-      <!-- Existing submission + feedback -->
-      <div
-        v-if="round.mySubmission?.fileName || (round.mySubmission?.files && round.mySubmission.files.length > 0)"
-        style="padding: 10px 12px; border-radius: 8px; background: var(--sm-bg-hover); margin-bottom: 12px"
-      >
-        <div style="margin-bottom: 6px">
-          <strong>Deine Abgabe:</strong>
-          <span class="sm-muted" style="margin-left: 6px">
-            Zuletzt hochgeladen am {{ formatTimestamp(round.mySubmission?.uploadedAt) }}
-            <span v-if="round.mySubmission?.late" style="color: var(--sm-warning); font-weight: 600">
-              · > 24 h nach Frist (−1 Punkt Abzug möglich)
-            </span>
-          </span>
-        </div>
-
         <div
-          v-if="round.mySubmission?.files && round.mySubmission.files.length > 0"
-          style="display: flex; flex-direction: column; gap: 6px"
+          class="sm-row-between"
+          :style="isCompleted(round) ? 'cursor: pointer; user-select: none' : ''"
+          @click="isCompleted(round) && toggleExpand(round.id)"
         >
+          <div>
+            <span class="sm-muted">{{ round.courseSubject }} · {{ round.className }}</span>
+            <h3 style="margin: 2px 0 0; font-size: 17px">{{ round.title }}</h3>
+          </div>
+          <div class="sm-flex-gap">
+            <span class="sm-badge" :class="statusClass(round)">{{ statusLabel(round) }}</span>
+            <svg
+              v-if="isCompleted(round)"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              :style="{ transform: isExpanded(round) ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }"
+              aria-hidden="true"
+            >
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </div>
+        </div>
+
+        <p class="sm-muted" :style="{ margin: isExpanded(round) ? '6px 0 10px' : '4px 0 0' }">
+          Frist: <strong>{{ formatDueDate(round.dueDate, round.dueTime) }}</strong>
+        </p>
+
+        <template v-if="isExpanded(round)">
+          <p v-if="round.description" style="margin: 0 0 12px; white-space: pre-wrap">
+            {{ round.description }}
+          </p>
+
+          <div v-if="round.hasAngabe" style="margin-bottom: 12px">
+            <a
+              class="sm-btn sm-btn-sm"
+              :href="api.angabeDownloadUrl(round.id)"
+              target="_blank"
+              rel="noopener"
+            >
+              Angabe herunterladen ({{ round.angabeFileName || 'Datei' }})
+            </a>
+          </div>
+
+          <!-- Existing submission + feedback -->
           <div
-            v-for="f in round.mySubmission.files"
-            :key="f.id || f.fileName"
-            class="sm-row-between"
-            style="gap: 8px"
+            v-if="round.mySubmission?.fileName || (round.mySubmission?.files && round.mySubmission.files.length > 0)"
+            style="padding: 10px 12px; border-radius: 8px; background: var(--sm-bg-hover); margin-bottom: 12px"
           >
-            <div>
-              <span>{{ f.fileName }}</span>
-              <span v-if="f.fileSize" class="sm-muted"> ({{ formatFileSize(f.fileSize) }})</span>
-            </div>
-            <div class="sm-flex-gap">
-              <a
+            <div class="sm-row-between" style="margin-bottom: 6px">
+              <div>
+                <strong>Deine Abgabe:</strong>
+                <span class="sm-muted" style="margin-left: 6px">
+                  Zuletzt hochgeladen am {{ formatTimestamp(round.mySubmission?.uploadedAt) }}
+                  <span v-if="round.mySubmission?.late" style="color: var(--sm-warning); font-weight: 600">
+                    · > 24 h nach Frist (−1 Punkt Abzug möglich)
+                  </span>
+                </span>
+              </div>
+
+              <label
+                v-if="!isCompleted(round) && !isUploadLocked(round)"
                 class="sm-btn sm-btn-sm"
-                :href="
-                  f.id > 0
-                    ? api.submissionFileDownloadUrl(f.id)
-                    : api.submissionDownloadUrl(round.mySubmission.submissionId!)
-                "
+              >
+                <span>{{ uploadingRoundId === round.id ? 'Lädt …' : '+ Weitere Datei' }}</span>
+                <input
+                  type="file"
+                  multiple
+                  :accept="ALLOWED_EXTENSIONS.join(',')"
+                  :disabled="uploadingRoundId === round.id"
+                  style="display: none"
+                  @change="onInputChange(round, $event)"
+                />
+              </label>
+            </div>
+
+            <div
+              v-if="round.mySubmission?.files && round.mySubmission.files.length > 0"
+              style="display: flex; flex-direction: column; gap: 6px"
+            >
+              <div
+                v-for="f in round.mySubmission.files"
+                :key="f.id || f.fileName"
+                class="sm-row-between"
+                style="gap: 8px"
+              >
+                <div>
+                  <span>{{ f.fileName }}</span>
+                  <span v-if="f.fileSize" class="sm-muted"> ({{ formatFileSize(f.fileSize) }})</span>
+                </div>
+                <div class="sm-flex-gap">
+                  <a
+                    class="sm-btn sm-btn-sm"
+                    :href="
+                      f.id > 0
+                        ? api.submissionFileDownloadUrl(f.id)
+                        : api.submissionDownloadUrl(round.mySubmission.submissionId!)
+                    "
+                    target="_blank"
+                    rel="noopener"
+                  >
+                    Öffnen
+                  </a>
+                  <button
+                    v-if="f.id > 0 && !isCompleted(round) && !isUploadLocked(round)"
+                    type="button"
+                    class="sm-btn sm-btn-danger sm-btn-sm"
+                    title="Datei entfernen"
+                    @click="removeFile(round, f.id, f.fileName)"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div v-else class="sm-row-between">
+              <div>
+                {{ round.mySubmission?.fileName }}
+                <span v-if="round.mySubmission?.fileSize" class="sm-muted">
+                  ({{ formatFileSize(round.mySubmission.fileSize) }})
+                </span>
+              </div>
+              <a
+                v-if="round.mySubmission?.submissionId"
+                class="sm-btn sm-btn-sm"
+                :href="api.submissionDownloadUrl(round.mySubmission.submissionId)"
                 target="_blank"
                 rel="noopener"
               >
                 Öffnen
               </a>
-              <button
-                v-if="f.id > 0"
-                type="button"
-                class="sm-btn sm-btn-danger sm-btn-sm"
-                title="Datei entfernen"
-                @click="removeFile(round, f.id, f.fileName)"
-              >
-                ✕
-              </button>
             </div>
           </div>
-        </div>
 
-        <div v-else class="sm-row-between">
-          <div>
-            {{ round.mySubmission?.fileName }}
-            <span v-if="round.mySubmission?.fileSize" class="sm-muted">
-              ({{ formatFileSize(round.mySubmission.fileSize) }})
-            </span>
-          </div>
-          <a
-            v-if="round.mySubmission?.submissionId"
-            class="sm-btn sm-btn-sm"
-            :href="api.submissionDownloadUrl(round.mySubmission.submissionId)"
-            target="_blank"
-            rel="noopener"
+          <div
+            v-if="round.mySubmission && (round.mySubmission.returnedAt != null || round.mySubmission.grade !== null)"
+            style="padding: 10px 12px; border-radius: 8px; border: 1px solid var(--sm-border-dark); margin-bottom: 12px"
           >
-            Öffnen
-          </a>
-        </div>
-      </div>
+            <div>
+              <strong v-if="round.maxPoints > 0 && round.mySubmission.grade !== null">
+                Bewertung: {{ round.mySubmission.grade }} / {{ round.maxPoints }} Punkte
+              </strong>
+              <strong v-else>Rückmeldung der Lehrkraft</strong>
+              <span v-if="round.mySubmission.returnedAt || round.mySubmission.gradedAt" class="sm-muted">
+                · {{ formatTimestamp(round.mySubmission.returnedAt || round.mySubmission.gradedAt) }}
+              </span>
+            </div>
+            <div v-if="round.mySubmission.comment" style="margin-top: 4px; white-space: pre-wrap">
+              {{ round.mySubmission.comment }}
+            </div>
+          </div>
 
-      <div
-        v-if="round.mySubmission && (round.mySubmission.returnedAt != null || round.mySubmission.grade !== null)"
-        style="padding: 10px 12px; border-radius: 8px; border: 1px solid var(--sm-border); margin-bottom: 12px"
-      >
-        <div>
-          <strong v-if="round.maxPoints > 0 && round.mySubmission.grade !== null">
-            Bewertung: {{ round.mySubmission.grade }} / {{ round.maxPoints }} Punkte
-          </strong>
-          <strong v-else>Rückmeldung der Lehrkraft</strong>
-          <span v-if="round.mySubmission.returnedAt || round.mySubmission.gradedAt" class="sm-muted">
-            · {{ formatTimestamp(round.mySubmission.returnedAt || round.mySubmission.gradedAt) }}
-          </span>
-        </div>
-        <div v-if="round.mySubmission.comment" style="margin-top: 4px; white-space: pre-wrap">
-          {{ round.mySubmission.comment }}
-        </div>
-      </div>
+          <!-- Upload dropzone only for open tasks -->
+          <template v-if="isOpenForDropzone(round)">
+            <div v-if="isUploadLocked(round)" class="sm-alert sm-alert-error" style="margin-bottom: 0">
+              Die Abgabefrist ist abgelaufen. Verspätete Abgaben sind für diese Hausübung nicht erlaubt.
+            </div>
+            <div
+              v-else
+              class="sm-dropzone"
+              :class="{ dragging: draggingRoundId === round.id }"
+              @dragover.prevent="draggingRoundId = round.id"
+              @dragleave="draggingRoundId = null"
+              @drop="onDrop(round, $event)"
+            >
+              <div style="margin-bottom: 10px; font-size: 14px">
+                Fotos oder PDFs hierher ziehen, fotografieren oder auswählen – werden zu 1 PDF zusammengefasst
+              </div>
+              <div class="sm-flex-gap" style="justify-content: center; flex-wrap: wrap">
+                <label class="sm-btn sm-btn-primary sm-btn-sm">
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    style="vertical-align: -2px; margin-right: 5px"
+                    aria-hidden="true"
+                  >
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                    <circle cx="12" cy="13" r="4" />
+                  </svg>
+                  <span>Mit Kamera fotografieren</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    :disabled="isRoundBusy(round.id)"
+                    style="display: none"
+                    @change="onOpenInputChange(round, $event)"
+                  />
+                </label>
 
-      <!-- Upload dropzone -->
-      <div
-        class="sm-dropzone"
-        :class="{ dragging: draggingRoundId === round.id }"
-        @dragover.prevent="draggingRoundId = round.id"
-        @dragleave="draggingRoundId = null"
-        @drop="onDrop(round, $event)"
-      >
-        <div style="margin-bottom: 8px; font-size: 14px">
-          {{
-            round.mySubmission?.fileName
-              ? 'Weitere Datei(en) hinzufügen (mehrere gleichzeitig möglich)'
-              : 'Datei(en) hierher ziehen oder auswählen (mehrere gleichzeitig möglich)'
-          }}
-        </div>
-        <label class="sm-btn sm-btn-primary sm-btn-sm">
-          <span>{{ uploadingRoundId === round.id ? 'Wird hochgeladen …' : 'Dateien auswählen / Foto' }}</span>
-          <input
-            type="file"
-            multiple
-            :accept="ALLOWED_EXTENSIONS.join(',')"
-            :disabled="uploadingRoundId === round.id"
-            style="display: none"
-            @change="onInputChange(round, $event)"
-          />
-        </label>
-        <div class="sm-muted" style="margin-top: 6px">
-          Erlaubt: PDF, Bilder, DOCX, ODT, TXT · max. {{ maxUploadMb }} MB
-        </div>
+                <label class="sm-btn sm-btn-sm">
+                  <span>Dateien auswählen</span>
+                  <input
+                    type="file"
+                    multiple
+                    :accept="ALLOWED_EXTENSIONS.join(',')"
+                    :disabled="isRoundBusy(round.id)"
+                    style="display: none"
+                    @change="onOpenInputChange(round, $event)"
+                  />
+                </label>
+              </div>
+              <div class="sm-muted" style="margin-top: 8px">
+                Erlaubt: PDF, Bilder (als PDF), DOCX, ODT, TXT · max. {{ maxUploadMb }} MB
+              </div>
+            </div>
+
+            <!-- Staged pages queue for PDF merge -->
+            <div
+              v-if="!isUploadLocked(round) && getStaged(round.id).length > 0"
+              style="margin-top: 12px; padding: 12px; border-radius: 8px; border: 1px solid var(--sm-border-dark); background: var(--sm-bg-hover)"
+            >
+              <div class="sm-row-between" style="margin-bottom: 10px">
+                <strong>Seiten für PDF-Abgabe ({{ getStaged(round.id).length }})</strong>
+                <button
+                  type="button"
+                  class="sm-btn sm-btn-sm"
+                  :disabled="isRoundBusy(round.id)"
+                  @click="clearStagedRound(round.id)"
+                >
+                  Liste leeren
+                </button>
+              </div>
+
+              <div style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px">
+                <div
+                  v-for="(item, idx) in getStaged(round.id)"
+                  :key="item.id"
+                  class="sm-row-between"
+                  style="gap: 10px; padding: 8px; border-radius: 6px; background: var(--sm-bg); border: 1px solid var(--sm-border)"
+                >
+                  <div class="sm-flex-gap" style="min-width: 0; flex: 1">
+                    <div
+                      v-if="item.kind === 'image' && item.previewUrl"
+                      style="width: 48px; height: 48px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 4px; background: #fff; border: 1px solid var(--sm-border)"
+                    >
+                      <img
+                        :src="item.previewUrl"
+                        :alt="item.file.name"
+                        :style="{
+                          maxWidth: '100%',
+                          maxHeight: '100%',
+                          objectFit: 'contain',
+                          transform: `rotate(${item.rotationDeg}deg)`,
+                          transition: 'transform 0.15s ease',
+                        }"
+                      />
+                    </div>
+                    <div
+                      v-else
+                      style="width: 48px; height: 48px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: 4px; background: var(--sm-bg-hover); border: 1px solid var(--sm-border); font-weight: 700; font-size: 11px"
+                    >
+                      PDF
+                    </div>
+                    <div style="min-width: 0">
+                      <div style="font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
+                        {{ idx + 1 }}. {{ item.file.name }}
+                      </div>
+                      <div class="sm-muted" style="font-size: 12px">
+                        {{ formatFileSize(item.file.size) }}
+                        <span v-if="item.kind === 'image' && item.rotationDeg !== 0"> · {{ item.rotationDeg }}° gedreht</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="sm-flex-gap" style="flex-shrink: 0">
+                    <button
+                      v-if="item.kind === 'image'"
+                      type="button"
+                      class="sm-btn sm-btn-sm"
+                      title="90° drehen"
+                      :disabled="isRoundBusy(round.id)"
+                      @click="rotateStagedItem(round.id, item.id)"
+                    >
+                      ↻ 90°
+                    </button>
+                    <button
+                      type="button"
+                      class="sm-btn sm-btn-sm"
+                      title="Nach oben"
+                      :disabled="idx === 0 || isRoundBusy(round.id)"
+                      @click="moveStagedItem(round.id, idx, -1)"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      class="sm-btn sm-btn-sm"
+                      title="Nach unten"
+                      :disabled="idx === getStaged(round.id).length - 1 || isRoundBusy(round.id)"
+                      @click="moveStagedItem(round.id, idx, 1)"
+                    >
+                      ↓
+                    </button>
+                    <button
+                      type="button"
+                      class="sm-btn sm-btn-danger sm-btn-sm"
+                      title="Entfernen"
+                      :disabled="isRoundBusy(round.id)"
+                      @click="removeStagedItem(round.id, item.id)"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div style="display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; font-size: 13px">
+                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer">
+                  <input v-model="applyDocFilter" type="checkbox" :disabled="isRoundBusy(round.id)" />
+                  <span>Dokumentfilter (Papier aufhellen &amp; Kontrast)</span>
+                </label>
+                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer">
+                  <input v-model="autoPortrait" type="checkbox" :disabled="isRoundBusy(round.id)" />
+                  <span>Querformat automatisch aufrecht drehen</span>
+                </label>
+              </div>
+
+              <button
+                type="button"
+                class="sm-btn sm-btn-primary"
+                :disabled="isRoundBusy(round.id)"
+                @click="submitStagedPdf(round)"
+              >
+                <template v-if="mergingRoundId === round.id">PDF wird erstellt …</template>
+                <template v-else-if="uploadingRoundId === round.id">Wird hochgeladen …</template>
+                <template v-else>Als 1 PDF abgeben ({{ getStaged(round.id).length }})</template>
+              </button>
+            </div>
+          </template>
+        </template>
       </div>
-    </div>
     </main>
   </div>
 </template>

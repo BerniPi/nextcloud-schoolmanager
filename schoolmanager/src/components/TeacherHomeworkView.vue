@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../api/client';
-import { formatDueDate, formatFileSize, formatTimestamp } from '../utils/hue';
+import { formatDueDate, formatFileSize, formatTimestamp, isDeadlineInPast, todayIsoDate } from '../utils/hue';
 import GradingSplitView from './GradingSplitView.vue';
 import type {
   ClassGroup,
@@ -82,11 +82,22 @@ const pickerGroupFilter = ref<string>('');
 const pickerSearch = ref<string>('');
 const pickerSelectedUids = ref<string[]>([]);
 
-// Round modal
+// Round modal (Create & Edit)
 const showRoundModal = ref(false);
-const newRound = reactive({ title: '', dueDate: '', dueTime: '', description: '', maxPoints: 2 });
+const editingRoundId = ref<number | null>(null);
+const editingRoundHasAngabe = ref(false);
+const editingRoundAngabeName = ref<string | null>(null);
+const removeExistingAngabe = ref(false);
+const newRound = reactive({
+  title: '',
+  dueDate: '',
+  dueTime: '',
+  description: '',
+  maxPoints: 2,
+  allowLate: true,
+});
 const angabeFile = ref<File | null>(null);
-const creatingRound = ref(false);
+const savingRound = ref(false);
 
 const selectedCourse = computed(
   () => props.courses.find((c) => c.id === props.selectedCourseId) ?? null,
@@ -306,34 +317,85 @@ async function saveCourseStudents() {
   }
 }
 
-async function createRound() {
+const todayDateStr = ref(todayIsoDate());
+const isNewRoundDueInPast = computed(
+  () => !editingRoundId.value && !!newRound.dueDate && isDeadlineInPast(newRound.dueDate, newRound.dueTime),
+);
+
+function openCreateRoundModal() {
+  todayDateStr.value = todayIsoDate();
+  editingRoundId.value = null;
+  editingRoundHasAngabe.value = false;
+  editingRoundAngabeName.value = null;
+  removeExistingAngabe.value = false;
+  newRound.title = '';
+  newRound.dueDate = '';
+  newRound.dueTime = '';
+  newRound.description = '';
+  newRound.maxPoints = 2;
+  newRound.allowLate = true;
+  angabeFile.value = null;
+  showRoundModal.value = true;
+}
+
+function openEditRoundModal(round: HueRound) {
+  editingRoundId.value = round.id;
+  editingRoundHasAngabe.value = round.hasAngabe;
+  editingRoundAngabeName.value = round.angabeFileName;
+  removeExistingAngabe.value = false;
+  newRound.title = round.title;
+  newRound.dueDate = round.dueDate;
+  newRound.dueTime = round.dueTime ?? '';
+  newRound.description = round.description ?? '';
+  newRound.maxPoints = round.maxPoints;
+  newRound.allowLate = round.allowLate !== false;
+  angabeFile.value = null;
+  showRoundModal.value = true;
+}
+
+async function saveRound() {
   if (!props.selectedCourseId || !newRound.title.trim() || !newRound.dueDate) return;
-  creatingRound.value = true;
+  if (isNewRoundDueInPast.value) {
+    error.value = 'Das Abgabedatum darf beim Erstellen nicht in der Vergangenheit liegen.';
+    return;
+  }
+  savingRound.value = true;
   error.value = null;
   try {
     const fd = new FormData();
-    fd.append('courseId', String(props.selectedCourseId));
+    if (!editingRoundId.value) {
+      fd.append('courseId', String(props.selectedCourseId));
+    }
     fd.append('title', newRound.title.trim());
     fd.append('dueDate', newRound.dueDate);
     fd.append('maxPoints', String(Math.max(0, Math.min(1000, Math.trunc(Number(newRound.maxPoints) || 0)))));
+    fd.append('allowLate', newRound.allowLate ? '1' : '0');
     if (newRound.dueTime) fd.append('dueTime', newRound.dueTime);
     if (newRound.description.trim()) fd.append('description', newRound.description.trim());
+    if (removeExistingAngabe.value) fd.append('removeAngabe', '1');
     if (angabeFile.value) fd.append('angabe', angabeFile.value);
 
-    const res = await api.createRound(fd);
-    rounds.value.unshift(res.round);
+    if (editingRoundId.value) {
+      const res = await api.updateRound(editingRoundId.value, fd);
+      const idx = rounds.value.findIndex((r) => r.id === res.round.id);
+      if (idx !== -1) {
+        rounds.value[idx] = res.round;
+      }
+      if (activeRound.value?.id === res.round.id) {
+        await openRound(res.round);
+      }
+      successMsg.value = `Hausübung „${res.round.title}“ aktualisiert.`;
+    } else {
+      const res = await api.createRound(fd);
+      rounds.value.unshift(res.round);
+      successMsg.value = `Hausübung „${res.round.title}“ erstellt.`;
+    }
     showRoundModal.value = false;
-    newRound.title = '';
-    newRound.dueDate = '';
-    newRound.dueTime = '';
-    newRound.description = '';
-    newRound.maxPoints = 2;
     angabeFile.value = null;
-    successMsg.value = `Hausübung „${res.round.title}“ erstellt.`;
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Hausübung konnte nicht erstellt werden.';
+    error.value = e instanceof Error ? e.message : 'Hausübung konnte nicht gespeichert werden.';
   } finally {
-    creatingRound.value = false;
+    savingRound.value = false;
   }
 }
 
@@ -534,7 +596,7 @@ const activeModuleMeta = computed(
           <button
             v-if="activeModule === 'hausuebungen' && !activeRound"
             class="sm-btn sm-btn-primary sm-btn-sm"
-            @click="showRoundModal = true"
+            @click="openCreateRoundModal"
           >
             + Neue Hausübung
           </button>
@@ -567,11 +629,18 @@ const activeModuleMeta = computed(
           <div class="sm-row-between" style="margin-bottom: 10px">
             <div>
               <button class="sm-btn sm-btn-sm" style="margin-bottom: 8px" @click="activeRound = null">
-                ← Zurück zur Übersicht
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="19" y1="12" x2="5" y2="12" />
+                  <polyline points="12 19 5 12 12 5" />
+                </svg>
+                <span>Zurück zur Übersicht</span>
               </button>
               <h3 style="margin: 0; font-size: 18px">{{ activeRound.title }}</h3>
               <div class="sm-muted">
                 Frist: {{ formatDueDate(activeRound.dueDate, activeRound.dueTime) }}
+                <span v-if="activeRound.allowLate === false" class="sm-badge sm-badge-late" style="margin-left: 6px">
+                  Keine verspätete Abgabe
+                </span>
               </div>
             </div>
 
@@ -599,6 +668,9 @@ const activeModuleMeta = computed(
               >
                 Angabe öffnen
               </a>
+              <button class="sm-btn sm-btn-sm" @click="openEditRoundModal(activeRound)">
+                Bearbeiten
+              </button>
               <button class="sm-btn sm-btn-danger sm-btn-sm" @click="deleteRound(activeRound)">
                 Hausübung löschen
               </button>
@@ -812,6 +884,9 @@ const activeModuleMeta = computed(
               <h3 style="margin: 0 0 4px; font-size: 17px">{{ round.title }}</h3>
               <div class="sm-muted">
                 Frist: {{ formatDueDate(round.dueDate, round.dueTime) }}
+                <span v-if="round.allowLate === false" class="sm-badge sm-badge-late" style="margin-left: 6px">
+                  Keine verspätete Abgabe
+                </span>
                 <span v-if="round.stats">
                   · Abgaben: <strong>{{ round.stats.uploaded }}/{{ round.stats.students }}</strong>
                   · Bewertet: <strong>{{ round.stats.graded }}/{{ round.stats.students }}</strong>
@@ -827,6 +902,9 @@ const activeModuleMeta = computed(
             <div class="sm-flex-gap">
               <button class="sm-btn sm-btn-primary sm-btn-sm" @click="openRound(round)">
                 Abgaben prüfen
+              </button>
+              <button class="sm-btn sm-btn-sm" @click="openEditRoundModal(round)">
+                Bearbeiten
               </button>
               <button class="sm-btn sm-btn-danger sm-btn-sm" @click="deleteRound(round)">
                 Löschen
@@ -1020,11 +1098,11 @@ const activeModuleMeta = computed(
       </div>
     </div>
 
-    <!-- Create Round Modal -->
+    <!-- Create / Edit Round Modal -->
     <div v-if="showRoundModal" class="sm-modal-backdrop" @click.self="showRoundModal = false">
       <div class="sm-modal">
-        <h2>Neue Hausübung stellen</h2>
-        <form @submit.prevent="createRound">
+        <h2>{{ editingRoundId ? 'Hausübung bearbeiten' : 'Neue Hausübung stellen' }}</h2>
+        <form @submit.prevent="saveRound">
           <div class="sm-field">
             <label>Titel</label>
             <input
@@ -1038,12 +1116,31 @@ const activeModuleMeta = computed(
           <div class="sm-flex-gap">
             <div class="sm-field" style="flex: 1">
               <label>Abgabedatum</label>
-              <input v-model="newRound.dueDate" type="date" class="sm-input" required />
+              <input
+                v-model="newRound.dueDate"
+                type="date"
+                class="sm-input"
+                :min="!editingRoundId ? todayDateStr : undefined"
+                required
+              />
             </div>
             <div class="sm-field" style="width: 140px">
               <label>Uhrzeit (optional)</label>
               <input v-model="newRound.dueTime" type="time" class="sm-input" />
             </div>
+          </div>
+          <div
+            v-if="isNewRoundDueInPast"
+            class="sm-alert sm-alert-error"
+            style="margin: -4px 0 12px; padding: 8px 10px; font-size: 13px"
+          >
+            Das gewählte Abgabedatum bzw. die Uhrzeit liegt in der Vergangenheit.
+          </div>
+          <div class="sm-field">
+            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer">
+              <input v-model="newRound.allowLate" type="checkbox" />
+              <span>Verspätete Abgabe nach Frist erlauben</span>
+            </label>
           </div>
           <div class="sm-field">
             <label>Maximalpunkte (0 = ohne Punkte)</label>
@@ -1085,12 +1182,25 @@ const activeModuleMeta = computed(
           </div>
           <div class="sm-field">
             <label>Angabe-Datei (optional)</label>
+            <div v-if="editingRoundId && editingRoundHasAngabe" style="margin-bottom: 6px; font-size: 13px">
+              <span class="sm-muted">Aktuell: {{ editingRoundAngabeName || 'Angabe-Datei' }}</span>
+              <label style="display: flex; align-items: center; gap: 6px; margin-top: 4px; font-weight: 400; cursor: pointer">
+                <input v-model="removeExistingAngabe" type="checkbox" />
+                <span>Bestehende Angabe entfernen</span>
+              </label>
+            </div>
             <input type="file" class="sm-input" @change="onAngabeChange" />
           </div>
           <div class="sm-flex-gap" style="justify-content: flex-end; margin-top: 16px">
             <button type="button" class="sm-btn" @click="showRoundModal = false">Abbrechen</button>
-            <button type="submit" class="sm-btn sm-btn-primary" :disabled="creatingRound">
-              {{ creatingRound ? 'Wird erstellt …' : 'Hausübung erstellen' }}
+            <button type="submit" class="sm-btn sm-btn-primary" :disabled="savingRound || isNewRoundDueInPast">
+              {{
+                savingRound
+                  ? 'Speichern …'
+                  : editingRoundId
+                    ? 'Änderungen speichern'
+                    : 'Hausübung erstellen'
+              }}
             </button>
           </div>
         </form>

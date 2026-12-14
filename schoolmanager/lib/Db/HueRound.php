@@ -23,6 +23,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setAngabeFileName(?string $angabeFileName)
  * @method int getMaxPoints()
  * @method void setMaxPoints(int $maxPoints)
+ * @method int getAllowLate()
+ * @method void setAllowLate(int $allowLate)
  * @method string getCreatedBy()
  * @method void setCreatedBy(string $createdBy)
  * @method int getCreatedAt()
@@ -37,6 +39,7 @@ class HueRound extends Entity {
 	protected ?string $angabeFilePath = null;
 	protected ?string $angabeFileName = null;
 	protected int $maxPoints = 2;
+	protected int $allowLate = 1;
 	protected string $createdBy = '';
 	protected int $createdAt = 0;
 
@@ -44,6 +47,11 @@ class HueRound extends Entity {
 		$this->addType('id', 'integer');
 		$this->addType('courseId', 'integer');
 		$this->addType('maxPoints', 'integer');
+		$this->addType('allowLate', 'integer');
 		$this->addType('createdAt', 'integer');
+	}
+
+	public function isAllowLate(): bool {
+		return $this->getAllowLate() === 1;
 	}
 }

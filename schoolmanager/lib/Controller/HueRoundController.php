@@ -136,6 +136,11 @@ class HueRoundController extends Controller {
 			$dueTime = $dueTimeRaw;
 		}
 
+		$deadlineMs = $this->gradingService->deadlineMs($dueDate, $dueTime);
+		if ($deadlineMs <= 0 || $deadlineMs < (int)(microtime(true) * 1000)) {
+			return new JSONResponse(['error' => 'Das Abgabedatum darf beim Erstellen nicht in der Vergangenheit liegen.'], Http::STATUS_BAD_REQUEST);
+		}
+
 		$round = new HueRound();
 		$round->setCourseId($course->getId());
 		$round->setTitle($title);
@@ -143,6 +148,7 @@ class HueRoundController extends Controller {
 		$round->setDueTime($dueTime);
 		$round->setDescription($descriptionRaw !== '' ? $descriptionRaw : null);
 		$round->setMaxPoints($maxPoints);
+		$round->setAllowLate($this->parseAllowLateParam($this->request->getParam('allowLate', true)) ? 1 : 0);
 		$round->setCreatedBy($uid);
 		$round->setCreatedAt((int)(microtime(true) * 1000));
 
@@ -198,9 +204,105 @@ class HueRoundController extends Controller {
 			return new JSONResponse(['error' => 'Runde nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
+		if ($this->isStudentUploadLocked($round)) {
+			return new JSONResponse(
+				['error' => 'Die Abgabefrist ist abgelaufen. Verspätete Abgaben sind für diese Hausübung nicht erlaubt.'],
+				Http::STATUS_FORBIDDEN
+			);
+		}
+
 		return new JSONResponse([
 			'round' => $this->serializeRoundForStudent($round, $course, $studentKey),
 			'gradingPolicy' => $this->gradingService->getGradingPolicy($round->getMaxPoints()),
+		]);
+	}
+
+	#[NoAdminRequired]
+	public function update(int $id): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Hausübungen bearbeiten.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$round = $this->roundMapper->findById($id);
+		if ($round === null) {
+			return new JSONResponse(['error' => 'Hausübung nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+		$course = $this->courseMapper->findById($round->getCourseId());
+		if ($course === null || $course->getTeacherUid() !== $uid) {
+			return new JSONResponse(['error' => 'Hausübung nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		$title = trim((string)$this->request->getParam('title', ''));
+		$dueDate = trim((string)$this->request->getParam('dueDate', ''));
+		$dueTimeRaw = trim((string)$this->request->getParam('dueTime', ''));
+		$descriptionRaw = trim((string)$this->request->getParam('description', ''));
+		$maxPointsRaw = $this->request->getParam('maxPoints', $round->getMaxPoints());
+
+		if ($title === '' || mb_strlen($title) > 255) {
+			return new JSONResponse(['error' => 'Titel erforderlich (max. 255 Zeichen).'], Http::STATUS_BAD_REQUEST);
+		}
+		if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dueDate)) {
+			return new JSONResponse(['error' => 'Fälligkeitsdatum im Format YYYY-MM-DD erforderlich.'], Http::STATUS_BAD_REQUEST);
+		}
+		if (!is_numeric($maxPointsRaw) || (string)(int)$maxPointsRaw !== (string)$maxPointsRaw) {
+			return new JSONResponse(['error' => 'Maximalpunkte müssen eine ganze Zahl sein.'], Http::STATUS_BAD_REQUEST);
+		}
+		$maxPoints = (int)$maxPointsRaw;
+		if ($maxPoints < 0 || $maxPoints > 1000) {
+			return new JSONResponse(['error' => 'Maximalpunkte müssen zwischen 0 und 1000 liegen.'], Http::STATUS_BAD_REQUEST);
+		}
+		$dueTime = null;
+		if ($dueTimeRaw !== '') {
+			if (!preg_match('/^\d{2}:\d{2}$/', $dueTimeRaw)) {
+				return new JSONResponse(['error' => 'Uhrzeit im Format HH:MM erforderlich.'], Http::STATUS_BAD_REQUEST);
+			}
+			$dueTime = $dueTimeRaw;
+		}
+
+		$deadlineMs = $this->gradingService->deadlineMs($dueDate, $dueTime);
+		if ($deadlineMs <= 0) {
+			return new JSONResponse(['error' => 'Ungültiges Fälligkeitsdatum.'], Http::STATUS_BAD_REQUEST);
+		}
+
+		$round->setTitle($title);
+		$round->setDueDate($dueDate);
+		$round->setDueTime($dueTime);
+		$round->setDescription($descriptionRaw !== '' ? $descriptionRaw : null);
+		$round->setMaxPoints($maxPoints);
+		if ($this->request->getParam('allowLate') !== null) {
+			$round->setAllowLate($this->parseAllowLateParam($this->request->getParam('allowLate')) ? 1 : 0);
+		}
+
+		$removeAngabe = $this->parseAllowLateParam($this->request->getParam('removeAngabe', false));
+		$uploadedFile = $this->request->getUploadedFile('angabe');
+		$hasNewAngabe = is_array($uploadedFile) && ($uploadedFile['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
+
+		if ($removeAngabe && !$hasNewAngabe) {
+			$this->fileService->deleteFile($round->getAngabeFilePath());
+			$round->setAngabeFilePath(null);
+			$round->setAngabeFileName(null);
+		}
+
+		if ($hasNewAngabe) {
+			try {
+				$oldPath = $round->getAngabeFilePath();
+				$stored = $this->fileService->storeAngabeForCourse($course, $round, $uploadedFile);
+				if ($oldPath !== null && $oldPath !== $stored['path']) {
+					$this->fileService->deleteFile($oldPath);
+				}
+				$round->setAngabeFilePath($stored['path']);
+				$round->setAngabeFileName($stored['name']);
+			} catch (RuntimeException $e) {
+				return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+			}
+		}
+
+		/** @var HueRound $updated */
+		$updated = $this->roundMapper->update($round);
+
+		return new JSONResponse([
+			'round' => $this->serializeRoundForTeacher($updated, $course),
 		]);
 	}
 
@@ -286,6 +388,13 @@ class HueRoundController extends Controller {
 		$studentKey = $this->studentService->resolveStudentKeyForUser($user);
 		if (!$this->courseStudentMapper->isStudentInCourse($course->getId(), $studentKey)) {
 			return new JSONResponse(['error' => 'Runde nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		if ($this->isStudentUploadLocked($round)) {
+			return new JSONResponse(
+				['error' => 'Die Abgabefrist ist abgelaufen. Verspätete Abgaben sind für diese Hausübung nicht erlaubt.'],
+				Http::STATUS_FORBIDDEN
+			);
 		}
 
 		$uploadedFiles = $this->collectUploadedFiles();
@@ -475,6 +584,13 @@ class HueRoundController extends Controller {
 			|| !$this->courseStudentMapper->isStudentInCourse($course->getId(), $studentKey)
 		) {
 			return new JSONResponse(['error' => 'Zugriff verweigert.'], Http::STATUS_NOT_FOUND);
+		}
+
+		if ($this->isStudentUploadLocked($round)) {
+			return new JSONResponse(
+				['error' => 'Die Abgabefrist ist abgelaufen. Abgegebene Dateien können nicht mehr entfernt werden.'],
+				Http::STATUS_FORBIDDEN
+			);
 		}
 
 		$this->fileService->deleteFile($file->getFilePath());
@@ -727,6 +843,25 @@ class HueRoundController extends Controller {
 		]);
 	}
 
+	private function isStudentUploadLocked(HueRound $round): bool {
+		if ($round->isAllowLate()) {
+			return false;
+		}
+		$nowMs = (int)(microtime(true) * 1000);
+		return $nowMs > $this->gradingService->deadlineMs($round->getDueDate(), $round->getDueTime());
+	}
+
+	private function parseAllowLateParam(mixed $val): bool {
+		if (is_bool($val)) {
+			return $val;
+		}
+		if (is_int($val)) {
+			return $val !== 0;
+		}
+		$str = strtolower(trim((string)$val));
+		return !in_array($str, ['0', 'false', 'no', 'off', ''], true);
+	}
+
 	private function canAccessCourse(string $uid, Course $course): bool {
 		if ($this->roleService->isTeacher($uid)) {
 			return $course->getTeacherUid() === $uid;
@@ -776,6 +911,7 @@ class HueRoundController extends Controller {
 			'dueTime' => $round->getDueTime(),
 			'description' => $round->getDescription(),
 			'maxPoints' => $round->getMaxPoints(),
+			'allowLate' => $round->isAllowLate(),
 			'createdAt' => $round->getCreatedAt(),
 			'hasAngabe' => $round->getAngabeFilePath() !== null,
 			'angabeFileName' => $round->getAngabeFileName(),
@@ -803,6 +939,7 @@ class HueRoundController extends Controller {
 			'dueTime' => $round->getDueTime(),
 			'description' => $round->getDescription(),
 			'maxPoints' => $round->getMaxPoints(),
+			'allowLate' => $round->isAllowLate(),
 			'createdAt' => $round->getCreatedAt(),
 			'hasAngabe' => $round->getAngabeFilePath() !== null,
 			'angabeFileName' => $round->getAngabeFileName(),

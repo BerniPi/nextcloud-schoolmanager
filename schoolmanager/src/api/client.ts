@@ -103,6 +103,11 @@ export const api = {
       method: 'POST',
       body: formData,
     }),
+  updateRound: (roundId: number, formData: FormData) =>
+    requestJson<{ round: HueRound }>(`/api/v1/rounds/${roundId}/update`, {
+      method: 'POST',
+      body: formData,
+    }),
   getRoundDetails: (roundId: number) =>
     requestJson<{ round: HueRound; submissions: TeacherSubmissionRow[]; gradingPolicy: GradingPolicy }>(
       `/api/v1/rounds/${roundId}`,

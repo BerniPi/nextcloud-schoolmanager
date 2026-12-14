@@ -6,11 +6,14 @@ import {
   formatFileSize,
   getStudentRoundStatus,
   isAllowedFileName,
+  isDeadlineInPast,
   isImageFileName,
   isPdfFileName,
   isSubmissionLate,
   isTextFileName,
+  isUploadLocked,
   LATE_GRACE_MS,
+  todayIsoDate,
   validateUploadFile,
 } from './hue';
 
@@ -131,5 +134,21 @@ describe('hue utils', () => {
     const dl = deadlineMs('2026-12-15', '18:00');
     expect(formatDeadlineDelta(dl - 2 * 3600 * 1000, '2026-12-15', '18:00')).toBe('2 Std. vor Frist');
     expect(formatDeadlineDelta(dl + 30 * 3600 * 1000, '2026-12-15', '18:00')).toBe('30 Std. nach Frist');
+
+    expect(isUploadLocked({ dueDate: '2026-12-15', dueTime: '18:00', allowLate: true }, dl + 1000)).toBe(false);
+    expect(isUploadLocked({ dueDate: '2026-12-15', dueTime: '18:00', allowLate: false }, dl - 1000)).toBe(false);
+    expect(isUploadLocked({ dueDate: '2026-12-15', dueTime: '18:00', allowLate: false }, dl + 1000)).toBe(true);
+  });
+
+  it('detects past deadlines and formats local todayIsoDate', () => {
+    const refNow = new Date(2026, 11, 14, 11, 5, 0, 0).getTime();
+    expect(isDeadlineInPast('', null, refNow)).toBe(false);
+    expect(isDeadlineInPast('2026-12-13', null, refNow)).toBe(true);
+    expect(isDeadlineInPast('2026-12-15', null, refNow)).toBe(false);
+    expect(isDeadlineInPast('2026-12-14', '10:00', refNow)).toBe(true);
+    expect(isDeadlineInPast('2026-12-14', '12:00', refNow)).toBe(false);
+    expect(isDeadlineInPast('2026-12-14', null, refNow)).toBe(false);
+
+    expect(todayIsoDate(new Date(2026, 0, 5, 8, 0, 0, 0))).toBe('2026-01-05');
   });
 });

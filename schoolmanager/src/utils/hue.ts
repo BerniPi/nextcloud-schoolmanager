@@ -93,6 +93,14 @@ export function validateUploadFile(file: { name: string; size: number }, maxUplo
   return null;
 }
 
+export function isUploadLocked(
+  round: Pick<HueRound, 'dueDate' | 'dueTime' | 'allowLate'>,
+  nowMs: number = Date.now(),
+): boolean {
+  if (round.allowLate !== false) return false;
+  return nowMs > deadlineMs(round.dueDate, round.dueTime);
+}
+
 export function isImageFileName(name: string): boolean {
   return /\.(png|jpe?g|webp|gif)$/i.test(name);
 }
@@ -122,4 +130,20 @@ export function formatDeadlineDelta(
   }
   const absDays = Math.round(absHours / 24);
   return diffMs <= 0 ? `${absDays} Tage vor Frist` : `${absDays} Tage nach Frist`;
+}
+
+export function isDeadlineInPast(
+  dueDate: string,
+  dueTime?: string | null,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return false;
+  return deadlineMs(dueDate, dueTime) < nowMs;
+}
+
+export function todayIsoDate(now: Date = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }

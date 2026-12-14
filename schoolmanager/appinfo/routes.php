@@ -23,6 +23,7 @@ return [
 		['name' => 'hue_round#index', 'url' => '/api/v1/rounds', 'verb' => 'GET'],
 		['name' => 'hue_round#create', 'url' => '/api/v1/rounds', 'verb' => 'POST'],
 		['name' => 'hue_round#show', 'url' => '/api/v1/rounds/{id}', 'verb' => 'GET'],
+		['name' => 'hue_round#update', 'url' => '/api/v1/rounds/{id}/update', 'verb' => 'POST'],
 		['name' => 'hue_round#destroy', 'url' => '/api/v1/rounds/{id}', 'verb' => 'DELETE'],
 		['name' => 'hue_round#downloadAngabe', 'url' => '/api/v1/rounds/{id}/angabe', 'verb' => 'GET'],
 		['name' => 'hue_round#upload', 'url' => '/api/v1/rounds/{id}/upload', 'verb' => 'POST'],

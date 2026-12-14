@@ -89,6 +89,7 @@ export interface HueRound {
   dueTime: string | null;
   description: string | null;
   maxPoints: number;
+  allowLate: boolean;
   createdAt: number;
   hasAngabe: boolean;
   angabeFileName: string | null;

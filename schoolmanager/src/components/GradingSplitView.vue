@@ -382,9 +382,12 @@ async function save(options: { advanceAfter?: boolean; returnAfter?: boolean; ex
             class="sm-btn sm-btn-sm"
             :disabled="currentIndex <= 0"
             title="Vorheriger Schüler"
+            aria-label="Vorheriger Schüler"
             @click="goPrev"
           >
-            ◀
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
           </button>
           <select v-model="currentUid" class="sm-select" style="flex: 1; min-width: 0">
             <option v-for="s in submissions" :key="s.studentUid" :value="s.studentUid">
@@ -396,9 +399,12 @@ async function save(options: { advanceAfter?: boolean; returnAfter?: boolean; ex
             class="sm-btn sm-btn-sm"
             :disabled="currentIndex < 0 || currentIndex >= submissions.length - 1"
             title="Nächster Schüler"
+            aria-label="Nächster Schüler"
             @click="goNext"
           >
-            ▶
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="9 18 15 12 9 6" />
+            </svg>
           </button>
         </div>
 
@@ -529,7 +535,13 @@ async function save(options: { advanceAfter?: boolean; returnAfter?: boolean; ex
               :disabled="saving || (maxPoints > 0 && draftGrade === null)"
               @click="save({ advanceAfter: true })"
             >
-              {{ currentIndex < submissions.length - 1 ? 'Nächster ▶' : 'Speichern' }}
+              <template v-if="currentIndex < submissions.length - 1">
+                <span>Nächster</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="9 18 15 12 9 6" />
+                </svg>
+              </template>
+              <span v-else>Speichern</span>
             </button>
           </div>
         </div>

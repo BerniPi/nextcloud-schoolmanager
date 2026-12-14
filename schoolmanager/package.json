@@ -1,6 +1,6 @@
 {
   "name": "schoolmanager-nextcloud",
-  "version": "0.2.1",
+  "version": "0.2.3",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "pdf-lib": "^1.17.1",
     "vue": "^3.5.13"
   },
   "devDependencies": {
