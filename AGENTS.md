@@ -35,6 +35,7 @@ Vollständiger Hausübungs- und Abgabe-Workflow:
 - Zielversion: Nextcloud Hub 26 Summer (Nextcloud 34), `min-version="30" max-version="35"`, PHP `>= 8.2`.
 - Backend: PHP (Nextcloud OCP-API, `IRootFolder` für direkte Ablage im Lehrer-Ordner `SchoolManager/...` sowie `IAppData`-Fallback für Alt-Dateien).
 - Frontend: Vue 3 + TypeScript + Vite (`schoolmanager/src/` → gebaut nach `schoolmanager/js/` und `schoolmanager/css/`).
+- Komponentenstruktur: Fach-Module in `schoolmanager/src/components/modules/`, Dialoge in `schoolmanager/src/components/modals/` (inkl. gemeinsamem Schüler-Picker `StudentPicker.vue`), Haupt-Views in `schoolmanager/src/components/`.
 - Der Betreiber ist selbst Admin der Schul-Nextcloud; die App wird dort installiert.
 
 ## Entwicklungsumgebung

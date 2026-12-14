@@ -1,20 +1,22 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../api/client';
-import { formatDueDate, formatFileSize, formatTimestamp, isDeadlineInPast, todayIsoDate } from '../utils/hue';
+import { formatDueDate, formatFileSize, formatTimestamp } from '../utils/hue';
 import { collectRoundMaterialsForAi, renderSubmissionFilesForAi } from '../utils/pdf-renderer';
 import GradingSplitView from './GradingSplitView.vue';
 import MitarbeitModule from './modules/MitarbeitModule.vue';
 import TestsModule from './modules/TestsModule.vue';
 import UeberpruefungenModule from './modules/UeberpruefungenModule.vue';
 import NotenModule from './modules/NotenModule.vue';
+import AiRulesModal from './modals/AiRulesModal.vue';
+import CourseModal from './modals/CourseModal.vue';
+import EditStudentsModal from './modals/EditStudentsModal.vue';
+import RoundModal from './modals/RoundModal.vue';
 import type {
   ClassGroup,
   Course,
-  CourseMaterialFile,
   GradingPolicy,
   HueRound,
-  StudentOption,
   SubmissionFile,
   TeacherSubmissionRow,
 } from '../types';
@@ -60,56 +62,15 @@ const submissionSearch = ref('');
 
 const draftGrades = reactive<Record<string, { grade: number | null; comment: string; saving: boolean }>>({});
 
-// Course modal (with flexible student picker)
-const showCourseModal = ref(false);
-const newCourse = reactive({ className: '', subject: '', schoolYear: '2026/27' });
-const creatingCourse = ref(false);
+// Course-/Schüler-Modals (Inhalte in modals/CourseModal.vue + modals/EditStudentsModal.vue)
+const courseModalRef = ref<InstanceType<typeof CourseModal> | null>(null);
+const editStudentsModalRef = ref<InstanceType<typeof EditStudentsModal> | null>(null);
 
-// Edit students modal
-const showEditStudentsModal = ref(false);
-const savingStudents = ref(false);
+// Round-Modal (Create & Edit) – Inhalt in modals/RoundModal.vue
+const roundModalRef = ref<InstanceType<typeof RoundModal> | null>(null);
 
-// Shared student picker state
-const pickerGroupFilter = ref<string>('');
-const pickerSearch = ref<string>('');
-const pickerSelectedUids = ref<string[]>([]);
-
-// Round modal (Create & Edit)
-const showRoundModal = ref(false);
-const editingRoundId = ref<number | null>(null);
-const editingRoundHasAngabe = ref(false);
-const editingRoundAngabeName = ref<string | null>(null);
-const removeExistingAngabe = ref(false);
-const editingRoundHasSolution = ref(false);
-const editingRoundSolutionName = ref<string | null>(null);
-const removeExistingSolution = ref(false);
-const newRound = reactive({
-  title: '',
-  dueDate: '',
-  dueTime: '',
-  description: '',
-  solutionNotes: '',
-  bookFileName: '',
-  bookPages: '',
-  solutionBookFileName: '',
-  solutionBookPages: '',
-  maxPoints: 2,
-  allowLate: true,
-});
-const angabeFile = ref<File | null>(null);
-const solutionFile = ref<File | null>(null);
-const savingRound = ref(false);
-const courseMaterials = ref<CourseMaterialFile[]>([]);
-const courseMaterialFolder = ref('');
-const loadingMaterials = ref(false);
-
-// Teacher & Course AI Rules modal
-const showAiPromptModal = ref(false);
-const loadingAiPrompts = ref(false);
-const savingAiPrompts = ref(false);
-const courseAiPromptDraft = ref('');
-const teacherAiPromptDraft = ref('');
-const schoolDefaultAiPrompt = ref('');
+// Teacher & Course AI Rules modal (Inhalt in modals/AiRulesModal.vue)
+const aiRulesModalRef = ref<InstanceType<typeof AiRulesModal> | null>(null);
 
 const selectedCourse = computed(
   () => props.courses.find((c) => c.id === props.selectedCourseId) ?? null,
@@ -138,47 +99,6 @@ const filteredSubmissions = computed(() => {
   });
 });
 
-const allStudentsMap = computed(() => {
-  const map = new Map<string, StudentOption & { groupNames: string[] }>();
-  for (const g of props.groups) {
-    for (const s of g.students) {
-      const existing = map.get(s.uid);
-      if (existing) {
-        if (!existing.groupNames.includes(g.displayName)) {
-          existing.groupNames.push(g.displayName);
-        }
-      } else {
-        map.set(s.uid, { ...s, groupNames: [g.displayName] });
-      }
-    }
-  }
-  return map;
-});
-
-const visiblePickerStudents = computed(() => {
-  const q = pickerSearch.value.trim().toLowerCase();
-  if (pickerGroupFilter.value === '' && q === '') {
-    return [];
-  }
-
-  let list: Array<StudentOption & { groupNames: string[] }> = [];
-  if (pickerGroupFilter.value === 'all' || (pickerGroupFilter.value === '' && q !== '')) {
-    list = Array.from(allStudentsMap.value.values());
-  } else {
-    const group = props.groups.find((g) => g.id === pickerGroupFilter.value);
-    if (group) {
-      list = group.students.map((s) => allStudentsMap.value.get(s.uid) ?? { ...s, groupNames: [group.displayName] });
-    }
-  }
-
-  if (q !== '') {
-    list = list.filter(
-      (s) => s.displayName.toLowerCase().includes(q) || s.uid.toLowerCase().includes(q),
-    );
-  }
-  return list.sort((a, b) => a.displayName.localeCompare(b.displayName, 'de'));
-});
-
 watch(splitViewStudentUid, (val) => {
   emit('splitViewChange', val !== null);
 });
@@ -194,56 +114,15 @@ watch(
   { immediate: true },
 );
 
-function isUidSelected(uid: string): boolean {
-  return pickerSelectedUids.value.includes(uid);
-}
-
-function toggleUid(uid: string) {
-  if (isUidSelected(uid)) {
-    pickerSelectedUids.value = pickerSelectedUids.value.filter((u) => u !== uid);
-  } else {
-    pickerSelectedUids.value = [...pickerSelectedUids.value, uid];
-  }
-}
-
-function selectAllVisible() {
-  const set = new Set(pickerSelectedUids.value);
-  for (const s of visiblePickerStudents.value) {
-    set.add(s.uid);
-  }
-  pickerSelectedUids.value = Array.from(set);
-}
-
-function deselectAllVisible() {
-  const visibleSet = new Set(visiblePickerStudents.value.map((s) => s.uid));
-  pickerSelectedUids.value = pickerSelectedUids.value.filter((u) => !visibleSet.has(u));
-}
-
-function chooseGroupFilter(groupId: string) {
-  pickerGroupFilter.value = groupId;
-  if (showCourseModal.value && groupId !== 'all' && !newCourse.className.trim()) {
-    const g = props.groups.find((gr) => gr.id === groupId);
-    if (g) newCourse.className = g.displayName;
-  }
-}
-
 function openCreateCourseModal() {
-  newCourse.className = '';
-  newCourse.subject = '';
-  pickerSearch.value = '';
-  pickerGroupFilter.value = '';
-  pickerSelectedUids.value = [];
-  showCourseModal.value = true;
+  courseModalRef.value?.open();
 }
 
 defineExpose({ openCreateCourseModal });
 
 function openEditStudentsModal() {
   if (!selectedCourse.value) return;
-  pickerSearch.value = '';
-  pickerGroupFilter.value = 'all';
-  pickerSelectedUids.value = [...(selectedCourse.value.studentUids ?? [])];
-  showEditStudentsModal.value = true;
+  editStudentsModalRef.value?.open(selectedCourse.value);
 }
 
 async function loadRounds() {
@@ -263,28 +142,9 @@ async function loadRounds() {
   }
 }
 
-async function createCourse() {
-  if (!newCourse.className.trim() || !newCourse.subject.trim() || pickerSelectedUids.value.length === 0) {
-    error.value = 'Bitte Bezeichnung, Fach und mindestens einen Schüler angeben.';
-    return;
-  }
-  creatingCourse.value = true;
-  error.value = null;
-  try {
-    const res = await api.createCourse({
-      className: newCourse.className.trim(),
-      subject: newCourse.subject.trim(),
-      schoolYear: newCourse.schoolYear.trim() || '2026/27',
-      studentUids: pickerSelectedUids.value,
-    });
-    showCourseModal.value = false;
-    emit('courseCreated', res.course);
-    successMsg.value = `Kurs „${res.course.groupDisplayName} ${res.course.subject}“ (${res.course.studentCount} Schüler) angelegt.`;
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Kurs konnte nicht angelegt werden.';
-  } finally {
-    creatingCourse.value = false;
-  }
+function handleCourseCreated(course: Course) {
+  emit('courseCreated', course);
+  successMsg.value = `Kurs „${course.groupDisplayName} ${course.subject}“ (${course.studentCount} Schüler) angelegt.`;
 }
 
 async function deleteSelectedCourse() {
@@ -306,161 +166,40 @@ async function deleteSelectedCourse() {
   }
 }
 
-async function saveCourseStudents() {
-  if (!selectedCourse.value || pickerSelectedUids.value.length === 0) {
-    error.value = 'Bitte mindestens einen Schüler auswählen.';
-    return;
+async function handleCourseStudentsSaved(course: Course) {
+  emit('courseUpdated', course);
+  await loadRounds();
+  if (activeRound.value) {
+    await openRound(activeRound.value);
   }
-  savingStudents.value = true;
-  error.value = null;
-  try {
-    const res = await api.updateCourseStudents(selectedCourse.value.id, pickerSelectedUids.value);
-    emit('courseUpdated', res.course);
-    showEditStudentsModal.value = false;
-    await loadRounds();
-    if (activeRound.value) {
-      await openRound(activeRound.value);
-    }
-    successMsg.value = `Schülerliste aktualisiert (${res.course.studentCount} Schüler).`;
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Schülerliste konnte nicht gespeichert werden.';
-  } finally {
-    savingStudents.value = false;
-  }
-}
-
-const todayDateStr = ref(todayIsoDate());
-const isNewRoundDueInPast = computed(
-  () => !editingRoundId.value && !!newRound.dueDate && isDeadlineInPast(newRound.dueDate, newRound.dueTime),
-);
-
-async function loadCourseMaterials() {
-  if (!props.selectedCourseId) {
-    courseMaterials.value = [];
-    courseMaterialFolder.value = '';
-    return;
-  }
-  loadingMaterials.value = true;
-  try {
-    const res = await api.getCourseMaterials(props.selectedCourseId);
-    courseMaterials.value = res.files;
-    courseMaterialFolder.value = res.folderPath;
-  } catch {
-    courseMaterials.value = [];
-  } finally {
-    loadingMaterials.value = false;
-  }
+  successMsg.value = `Schülerliste aktualisiert (${course.studentCount} Schüler).`;
 }
 
 function openCreateRoundModal() {
-  todayDateStr.value = todayIsoDate();
-  editingRoundId.value = null;
-  editingRoundHasAngabe.value = false;
-  editingRoundAngabeName.value = null;
-  removeExistingAngabe.value = false;
-  editingRoundHasSolution.value = false;
-  editingRoundSolutionName.value = null;
-  removeExistingSolution.value = false;
-  newRound.title = '';
-  newRound.dueDate = '';
-  newRound.dueTime = '';
-  newRound.description = '';
-  newRound.solutionNotes = '';
-  newRound.bookFileName = '';
-  newRound.bookPages = '';
-  newRound.solutionBookFileName = '';
-  newRound.solutionBookPages = '';
-  newRound.maxPoints = 2;
-  newRound.allowLate = true;
-  angabeFile.value = null;
-  solutionFile.value = null;
-  showRoundModal.value = true;
-  void loadCourseMaterials();
+  roundModalRef.value?.openCreate();
 }
 
 function openEditRoundModal(round: HueRound) {
-  editingRoundId.value = round.id;
-  editingRoundHasAngabe.value = round.hasAngabe;
-  editingRoundAngabeName.value = round.angabeFileName;
-  removeExistingAngabe.value = false;
-  editingRoundHasSolution.value = !!round.hasSolution;
-  editingRoundSolutionName.value = round.solutionFileName ?? null;
-  removeExistingSolution.value = false;
-  newRound.title = round.title;
-  newRound.dueDate = round.dueDate;
-  newRound.dueTime = round.dueTime ?? '';
-  newRound.description = round.description ?? '';
-  newRound.solutionNotes = round.solutionNotes ?? '';
-  newRound.bookFileName = round.bookFileName ?? '';
-  newRound.bookPages = round.bookPages ?? '';
-  newRound.solutionBookFileName = round.solutionBookFileName ?? '';
-  newRound.solutionBookPages = round.solutionBookPages ?? '';
-  newRound.maxPoints = round.maxPoints;
-  newRound.allowLate = round.allowLate !== false;
-  angabeFile.value = null;
-  solutionFile.value = null;
-  showRoundModal.value = true;
-  void loadCourseMaterials();
+  roundModalRef.value?.openEdit(round);
 }
 
-async function saveRound() {
-  if (!props.selectedCourseId || !newRound.title.trim() || !newRound.dueDate) return;
-  if (isNewRoundDueInPast.value) {
-    error.value = 'Das Abgabedatum darf beim Erstellen nicht in der Vergangenheit liegen.';
+// Wendet das Ergebnis aus modals/RoundModal.vue auf die Rundenliste an.
+async function handleRoundSaved(payload: { round: HueRound; created: boolean }) {
+  const { round, created } = payload;
+  error.value = null;
+  if (created) {
+    rounds.value.unshift(round);
+    successMsg.value = `Hausübung „${round.title}“ erstellt.`;
     return;
   }
-  savingRound.value = true;
-  error.value = null;
-  try {
-    const fd = new FormData();
-    if (!editingRoundId.value) {
-      fd.append('courseId', String(props.selectedCourseId));
-    }
-    fd.append('title', newRound.title.trim());
-    fd.append('dueDate', newRound.dueDate);
-    fd.append('maxPoints', String(Math.max(0, Math.min(1000, Math.trunc(Number(newRound.maxPoints) || 0)))));
-    fd.append('allowLate', newRound.allowLate ? '1' : '0');
-    if (newRound.dueTime) fd.append('dueTime', newRound.dueTime);
-    if (newRound.description.trim()) fd.append('description', newRound.description.trim());
-    if (editingRoundId.value || newRound.solutionNotes.trim()) {
-      fd.append('solutionNotes', newRound.solutionNotes.trim());
-    }
-    if (editingRoundId.value || newRound.bookFileName) {
-      fd.append('bookFileName', newRound.bookFileName);
-      fd.append('bookPages', newRound.bookPages.trim());
-    }
-    if (editingRoundId.value || newRound.solutionBookFileName) {
-      fd.append('solutionBookFileName', newRound.solutionBookFileName);
-      fd.append('solutionBookPages', newRound.solutionBookPages.trim());
-    }
-    if (removeExistingAngabe.value) fd.append('removeAngabe', '1');
-    if (angabeFile.value) fd.append('angabe', angabeFile.value);
-    if (removeExistingSolution.value) fd.append('removeSolution', '1');
-    if (solutionFile.value) fd.append('solution', solutionFile.value);
-
-    if (editingRoundId.value) {
-      const res = await api.updateRound(editingRoundId.value, fd);
-      const idx = rounds.value.findIndex((r) => r.id === res.round.id);
-      if (idx !== -1) {
-        rounds.value[idx] = res.round;
-      }
-      if (activeRound.value?.id === res.round.id) {
-        await openRound(res.round);
-      }
-      successMsg.value = `Hausübung „${res.round.title}“ aktualisiert.`;
-    } else {
-      const res = await api.createRound(fd);
-      rounds.value.unshift(res.round);
-      successMsg.value = `Hausübung „${res.round.title}“ erstellt.`;
-    }
-    showRoundModal.value = false;
-    angabeFile.value = null;
-    solutionFile.value = null;
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Hausübung konnte nicht gespeichert werden.';
-  } finally {
-    savingRound.value = false;
+  const idx = rounds.value.findIndex((r) => r.id === round.id);
+  if (idx !== -1) {
+    rounds.value[idx] = round;
   }
+  if (activeRound.value?.id === round.id) {
+    await openRound(round);
+  }
+  successMsg.value = `Hausübung „${round.title}“ aktualisiert.`;
 }
 
 async function openRound(round: HueRound) {
@@ -689,51 +428,14 @@ function handleSplitGraded(updated: TeacherSubmissionRow) {
   void loadRounds();
 }
 
-function onAngabeChange(event: Event) {
-  const input = event.target as HTMLInputElement;
-  angabeFile.value = input.files?.[0] ?? null;
-}
-
-function onSolutionChange(event: Event) {
-  const input = event.target as HTMLInputElement;
-  solutionFile.value = input.files?.[0] ?? null;
-}
-
-async function openAiPromptModal() {
+function openAiPromptModal() {
   if (!selectedCourse.value) return;
-  courseAiPromptDraft.value = selectedCourse.value.aiPrompt ?? '';
-  teacherAiPromptDraft.value = '';
-  schoolDefaultAiPrompt.value = '';
-  showAiPromptModal.value = true;
-  loadingAiPrompts.value = true;
-  try {
-    const res = await api.getTeacherAiPrompt();
-    teacherAiPromptDraft.value = res.teacherPrompt;
-    schoolDefaultAiPrompt.value = res.defaultPrompt;
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : 'KI-Regeln konnten nicht geladen werden.';
-  } finally {
-    loadingAiPrompts.value = false;
-  }
+  aiRulesModalRef.value?.open(selectedCourse.value);
 }
 
-async function saveAiPrompts() {
-  if (!selectedCourse.value) return;
-  savingAiPrompts.value = true;
-  error.value = null;
-  try {
-    const [courseRes] = await Promise.all([
-      api.updateCourseAiPrompt(selectedCourse.value.id, courseAiPromptDraft.value),
-      api.updateTeacherAiPrompt(teacherAiPromptDraft.value),
-    ]);
-    emit('courseUpdated', courseRes.course);
-    showAiPromptModal.value = false;
-    successMsg.value = 'KI-Korrekturregeln gespeichert.';
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : 'KI-Regeln konnten nicht gespeichert werden.';
-  } finally {
-    savingAiPrompts.value = false;
-  }
+function handleAiRulesSaved(course: Course) {
+  emit('courseUpdated', course);
+  successMsg.value = 'KI-Korrekturregeln gespeichert.';
 }
 </script>
 
@@ -1152,419 +854,14 @@ async function saveAiPrompts() {
       </template>
     </template>
 
-    <!-- Create Course Modal -->
-    <div v-if="showCourseModal" class="sm-modal-backdrop" @click.self="showCourseModal = false">
-      <div class="sm-modal" style="max-width: 620px">
-        <h2>Neuen Kurs anlegen</h2>
-        <form @submit.prevent="createCourse">
-          <div class="sm-flex-gap">
-            <div class="sm-field" style="flex: 1">
-              <label>Klasse / Unterrichtsgruppe</label>
-              <input
-                v-model="newCourse.className"
-                type="text"
-                class="sm-input"
-                placeholder="z. B. 3B, 3B Gr. 1, 7A/7B WPF"
-                required
-              />
-            </div>
-            <div class="sm-field" style="flex: 1">
-              <label>Fach</label>
-              <input v-model="newCourse.subject" type="text" class="sm-input" placeholder="z. B. Mathematik" required />
-            </div>
-            <div class="sm-field" style="width: 110px">
-              <label>Schuljahr</label>
-              <input v-model="newCourse.schoolYear" type="text" class="sm-input" placeholder="2026/27" required />
-            </div>
-          </div>
-
-          <div class="sm-field">
-            <label>Schüler auswählen ({{ pickerSelectedUids.length }} ausgewählt)</label>
-            <div class="sm-tabs" style="margin-bottom: 8px">
-              <button
-                type="button"
-                class="sm-tab"
-                :class="{ active: pickerGroupFilter === 'all' }"
-                @click="chooseGroupFilter('all')"
-              >
-                Alle Klassen
-              </button>
-              <button
-                v-for="g in groups"
-                :key="g.id"
-                type="button"
-                class="sm-tab"
-                :class="{ active: pickerGroupFilter === g.id }"
-                @click="chooseGroupFilter(g.id)"
-              >
-                {{ g.displayName }} ({{ g.studentCount }})
-              </button>
-            </div>
-
-            <div class="sm-flex-gap" style="margin-bottom: 8px">
-              <input
-                v-model="pickerSearch"
-                type="search"
-                class="sm-input"
-                style="flex: 1"
-                placeholder="Schüler suchen …"
-              />
-              <button type="button" class="sm-btn sm-btn-sm" @click="selectAllVisible">
-                Alle auswählen
-              </button>
-              <button type="button" class="sm-btn sm-btn-sm" @click="deselectAllVisible">
-                Auswahl aufheben
-              </button>
-            </div>
-
-            <div
-              style="max-height: 220px; overflow-y: auto; border: 1px solid var(--sm-border-dark); border-radius: 8px; padding: 6px"
-            >
-              <div v-if="pickerGroupFilter === '' && pickerSearch.trim() === ''" class="sm-muted" style="padding: 8px">
-                Bitte oben eine Klasse wählen oder einen Namen suchen.
-              </div>
-              <div v-else-if="visiblePickerStudents.length === 0" class="sm-muted" style="padding: 8px">
-                Keine Schüler in dieser Auswahl gefunden. Bitte zuerst im Tab „Schülerliste“ eine CSV-Datei importieren.
-              </div>
-              <label
-                v-for="st in visiblePickerStudents"
-                :key="st.uid"
-                style="display: flex; align-items: center; gap: 8px; padding: 5px 6px; cursor: pointer; font-weight: 400; margin: 0"
-              >
-                <input
-                  type="checkbox"
-                  :checked="isUidSelected(st.uid)"
-                  @change="toggleUid(st.uid)"
-                />
-                <span style="flex: 1">{{ st.displayName }}</span>
-                <span class="sm-muted">{{ st.groupNames.join(', ') }}</span>
-              </label>
-            </div>
-          </div>
-
-          <div class="sm-flex-gap" style="justify-content: flex-end; margin-top: 16px">
-            <button type="button" class="sm-btn" @click="showCourseModal = false">Abbrechen</button>
-            <button
-              type="submit"
-              class="sm-btn sm-btn-primary"
-              :disabled="creatingCourse || pickerSelectedUids.length === 0"
-            >
-              {{ creatingCourse ? 'Speichern …' : 'Kurs anlegen' }}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-
-    <!-- Edit Course Students Modal -->
-    <div v-if="showEditStudentsModal && selectedCourse" class="sm-modal-backdrop" @click.self="showEditStudentsModal = false">
-      <div class="sm-modal" style="max-width: 620px">
-        <h2>Schüler in {{ selectedCourse.groupDisplayName }} · {{ selectedCourse.subject }}</h2>
-        <div class="sm-field">
-          <label>Schülerliste ({{ pickerSelectedUids.length }} ausgewählt)</label>
-          <div class="sm-tabs" style="margin-bottom: 8px">
-            <button
-              type="button"
-              class="sm-tab"
-              :class="{ active: pickerGroupFilter === 'all' }"
-              @click="pickerGroupFilter = 'all'"
-            >
-              Alle Klassen
-            </button>
-            <button
-              v-for="g in groups"
-              :key="g.id"
-              type="button"
-              class="sm-tab"
-              :class="{ active: pickerGroupFilter === g.id }"
-              @click="pickerGroupFilter = g.id"
-            >
-              {{ g.displayName }} ({{ g.studentCount }})
-            </button>
-          </div>
-
-          <div class="sm-flex-gap" style="margin-bottom: 8px">
-            <input
-              v-model="pickerSearch"
-              type="search"
-              class="sm-input"
-              style="flex: 1"
-              placeholder="Schüler suchen …"
-            />
-            <button type="button" class="sm-btn sm-btn-sm" @click="selectAllVisible">
-              Alle auswählen
-            </button>
-            <button type="button" class="sm-btn sm-btn-sm" @click="deselectAllVisible">
-              Auswahl aufheben
-            </button>
-          </div>
-
-          <div
-            style="max-height: 260px; overflow-y: auto; border: 1px solid var(--sm-border-dark); border-radius: 8px; padding: 6px"
-          >
-            <div v-if="visiblePickerStudents.length === 0" class="sm-muted" style="padding: 8px">
-              Keine Schüler in dieser Auswahl gefunden.
-            </div>
-            <label
-              v-for="st in visiblePickerStudents"
-              :key="st.uid"
-              style="display: flex; align-items: center; gap: 8px; padding: 5px 6px; cursor: pointer; font-weight: 400; margin: 0"
-            >
-              <input
-                type="checkbox"
-                :checked="isUidSelected(st.uid)"
-                @change="toggleUid(st.uid)"
-              />
-              <span style="flex: 1">{{ st.displayName }}</span>
-              <span class="sm-muted">{{ st.groupNames.join(', ') }}</span>
-            </label>
-          </div>
-        </div>
-
-        <div class="sm-flex-gap" style="justify-content: flex-end; margin-top: 16px">
-          <button type="button" class="sm-btn" @click="showEditStudentsModal = false">Abbrechen</button>
-          <button
-            type="button"
-            class="sm-btn sm-btn-primary"
-            :disabled="savingStudents || pickerSelectedUids.length === 0"
-            @click="saveCourseStudents"
-          >
-            {{ savingStudents ? 'Speichern …' : 'Schülerliste speichern' }}
-          </button>
-        </div>
-      </div>
-    </div>
+    <!-- Course-/Schüler-Modals -->
+    <CourseModal ref="courseModalRef" :groups="groups" @created="handleCourseCreated" />
+    <EditStudentsModal ref="editStudentsModalRef" :groups="groups" @saved="handleCourseStudentsSaved" />
 
     <!-- Create / Edit Round Modal -->
-    <div v-if="showRoundModal" class="sm-modal-backdrop" @click.self="showRoundModal = false">
-      <div class="sm-modal">
-        <h2>{{ editingRoundId ? 'Hausübung bearbeiten' : 'Neue Hausübung stellen' }}</h2>
-        <form @submit.prevent="saveRound">
-          <div class="sm-field">
-            <label>Titel</label>
-            <input
-              v-model="newRound.title"
-              type="text"
-              class="sm-input"
-              placeholder="z. B. Hausübung bis 18.12."
-              required
-            />
-          </div>
-          <div class="sm-flex-gap">
-            <div class="sm-field" style="flex: 1">
-              <label>Abgabedatum</label>
-              <input
-                v-model="newRound.dueDate"
-                type="date"
-                class="sm-input"
-                :min="!editingRoundId ? todayDateStr : undefined"
-                required
-              />
-            </div>
-            <div class="sm-field" style="width: 140px">
-              <label>Uhrzeit (optional)</label>
-              <input v-model="newRound.dueTime" type="time" class="sm-input" />
-            </div>
-          </div>
-          <div
-            v-if="isNewRoundDueInPast"
-            class="sm-alert sm-alert-error"
-            style="margin: -4px 0 12px; padding: 8px 10px; font-size: 13px"
-          >
-            Das gewählte Abgabedatum bzw. die Uhrzeit liegt in der Vergangenheit.
-          </div>
-          <div class="sm-field">
-            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer">
-              <input v-model="newRound.allowLate" type="checkbox" />
-              <span>Verspätete Abgabe nach Frist erlauben</span>
-            </label>
-          </div>
-          <div class="sm-field">
-            <label>Maximalpunkte (0 = ohne Punkte)</label>
-            <div class="sm-flex-gap">
-              <button
-                v-for="preset in [
-                  { label: 'Ohne Punkte', value: 0 },
-                  { label: '2', value: 2 },
-                  { label: '5', value: 5 },
-                  { label: '10', value: 10 },
-                ]"
-                :key="preset.value"
-                type="button"
-                class="sm-tab"
-                :class="{ active: newRound.maxPoints === preset.value }"
-                @click="newRound.maxPoints = preset.value"
-              >
-                {{ preset.label }}
-              </button>
-              <input
-                v-model.number="newRound.maxPoints"
-                type="number"
-                min="0"
-                max="1000"
-                class="sm-input"
-                style="width: 90px"
-                aria-label="Maximalpunkte"
-              />
-            </div>
-          </div>
-          <div class="sm-field">
-            <label>Aufgabenbeschreibung</label>
-            <textarea
-              v-model="newRound.description"
-              class="sm-textarea"
-              rows="3"
-              placeholder="z. B. Buch S. 45: 1192a, 1194a, 1196"
-            ></textarea>
-          </div>
-          <div class="sm-field">
-            <label>Angabe-Datei (optional)</label>
-            <div v-if="editingRoundId && editingRoundHasAngabe" style="margin-bottom: 6px; font-size: 13px">
-              <span class="sm-muted">Aktuell: {{ editingRoundAngabeName || 'Angabe-Datei' }}</span>
-              <label style="display: flex; align-items: center; gap: 6px; margin-top: 4px; font-weight: 400; cursor: pointer">
-                <input v-model="removeExistingAngabe" type="checkbox" />
-                <span>Bestehende Angabe entfernen</span>
-              </label>
-            </div>
-            <input type="file" class="sm-input" @change="onAngabeChange" />
-          </div>
-          <div class="sm-field">
-            <label>Musterlösung / KI-Hinweise (nur für Lehrkraft &amp; KI sichtbar)</label>
-            <textarea
-              v-model="newRound.solutionNotes"
-              class="sm-textarea"
-              rows="2"
-              placeholder="z. B. Erwartete Ergebnisse, Lösungsweg oder Bewertungskriterien …"
-              style="margin-bottom: 8px"
-            ></textarea>
-            <div v-if="editingRoundId && editingRoundHasSolution" style="margin-bottom: 6px; font-size: 13px">
-              <span class="sm-muted">Aktuell: {{ editingRoundSolutionName || 'Musterlösung' }}</span>
-              <label style="display: flex; align-items: center; gap: 6px; margin-top: 4px; font-weight: 400; cursor: pointer">
-                <input v-model="removeExistingSolution" type="checkbox" />
-                <span>Bestehende Musterlösung entfernen</span>
-              </label>
-            </div>
-            <input type="file" class="sm-input" @change="onSolutionChange" />
-          </div>
-          <div class="sm-field" style="padding: 10px; border-radius: 8px; background: var(--sm-bg-hover); border: 1px solid var(--sm-border)">
-            <div class="sm-row-between" style="margin-bottom: 6px">
-              <label style="margin: 0">Schulbuch &amp; Lösungsbuch aus Nextcloud-Ordner</label>
-              <button type="button" class="sm-btn sm-btn-sm" :disabled="loadingMaterials" @click="loadCourseMaterials">
-                {{ loadingMaterials ? 'Lädt …' : 'Aktualisieren' }}
-              </button>
-            </div>
-            <div class="sm-muted" style="font-size: 12px; margin-bottom: 8px">
-              Ordner in deinen Nextcloud-Dateien: <code>{{ courseMaterialFolder || 'SchoolManager/.../_Material' }}</code><br />
-              Wenn du nichts auswählst (oder die Seiten leer lässt), sucht die KI anhand der Aufgabennummern/Beschreibung automatisch im Ordner.
-            </div>
-            <div v-if="courseMaterials.length === 0 && !loadingMaterials" class="sm-muted" style="font-size: 12px">
-              Noch keine PDFs in diesem Ordner abgelegt.
-            </div>
-            <template v-else>
-              <div class="sm-flex-gap" style="margin-bottom: 8px">
-                <div style="flex: 1; min-width: 0">
-                  <label style="font-size: 12px">Schulbuch (Angabe)</label>
-                  <select v-model="newRound.bookFileName" class="sm-select">
-                    <option value="">– keines –</option>
-                    <option v-for="m in courseMaterials" :key="m.name" :value="m.name">
-                      {{ m.name }}
-                    </option>
-                  </select>
-                </div>
-                <div style="width: 130px">
-                  <label style="font-size: 12px">PDF-Seiten</label>
-                  <input
-                    v-model="newRound.bookPages"
-                    type="text"
-                    class="sm-input"
-                    placeholder="z. B. 45-46"
-                    :disabled="!newRound.bookFileName"
-                  />
-                </div>
-              </div>
-              <div class="sm-flex-gap">
-                <div style="flex: 1; min-width: 0">
-                  <label style="font-size: 12px">Lösungsbuch (nur KI)</label>
-                  <select v-model="newRound.solutionBookFileName" class="sm-select">
-                    <option value="">– keines –</option>
-                    <option v-for="m in courseMaterials" :key="m.name" :value="m.name">
-                      {{ m.name }}
-                    </option>
-                  </select>
-                </div>
-                <div style="width: 130px">
-                  <label style="font-size: 12px">PDF-Seiten</label>
-                  <input
-                    v-model="newRound.solutionBookPages"
-                    type="text"
-                    class="sm-input"
-                    placeholder="z. B. 18"
-                    :disabled="!newRound.solutionBookFileName"
-                  />
-                </div>
-              </div>
-            </template>
-          </div>
-          <div class="sm-flex-gap" style="justify-content: flex-end; margin-top: 16px">
-            <button type="button" class="sm-btn" @click="showRoundModal = false">Abbrechen</button>
-            <button type="submit" class="sm-btn sm-btn-primary" :disabled="savingRound || isNewRoundDueInPast">
-              {{
-                savingRound
-                  ? 'Speichern …'
-                  : editingRoundId
-                    ? 'Änderungen speichern'
-                    : 'Hausübung erstellen'
-              }}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+    <RoundModal ref="roundModalRef" :course="selectedCourse" @saved="handleRoundSaved" />
 
     <!-- Teacher & Course AI Rules Modal -->
-    <div v-if="showAiPromptModal && selectedCourse" class="sm-modal-backdrop" @click.self="showAiPromptModal = false">
-      <div class="sm-modal" style="max-width: 640px">
-        <h2>KI-Korrekturregeln</h2>
-        <p class="sm-muted" style="margin: 0 0 12px; font-size: 13px">
-          Reihenfolge: <strong>1. Kurs-Regeln</strong> (falls ausgefüllt) → <strong>2. Deine Standard-Regeln</strong> → <strong>3. Schul-Standard</strong>.
-          Das JSON-Ausgabeformat wird automatisch ergänzt.
-        </p>
-
-        <div v-if="loadingAiPrompts" class="sm-muted">Lade Regeln …</div>
-        <form v-else @submit.prevent="saveAiPrompts">
-          <div class="sm-field">
-            <label>Regeln nur für diesen Kurs ({{ selectedCourse.groupDisplayName }} · {{ selectedCourse.subject }})</label>
-            <textarea
-              v-model="courseAiPromptDraft"
-              class="sm-textarea"
-              rows="4"
-              placeholder="Leer lassen, um deine Standard-Regeln zu verwenden. z. B. In Mathematik zählt der Rechenweg; bei fehlendem Lösungsweg max. 1 Punkt."
-            ></textarea>
-          </div>
-
-          <div class="sm-field">
-            <label>Meine Standard-Regeln (für alle meine Kurse ohne eigene Kurs-Regel)</label>
-            <textarea
-              v-model="teacherAiPromptDraft"
-              class="sm-textarea"
-              rows="4"
-              placeholder="Leer lassen, um den Schul-Standard zu verwenden …"
-            ></textarea>
-          </div>
-
-          <details v-if="schoolDefaultAiPrompt" style="margin-bottom: 14px; font-size: 12px">
-            <summary class="sm-muted" style="cursor: pointer">Aktueller Schul-Standard-Prompt anzeigen</summary>
-            <pre style="white-space: pre-wrap; margin: 6px 0 0; padding: 8px; border-radius: 6px; background: var(--sm-bg-hover)">{{ schoolDefaultAiPrompt }}</pre>
-          </details>
-
-          <div class="sm-flex-gap" style="justify-content: flex-end">
-            <button type="button" class="sm-btn" @click="showAiPromptModal = false">Abbrechen</button>
-            <button type="submit" class="sm-btn sm-btn-primary" :disabled="savingAiPrompts">
-              {{ savingAiPrompts ? 'Speichern …' : 'KI-Regeln speichern' }}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+    <AiRulesModal ref="aiRulesModalRef" @saved="handleAiRulesSaved" />
   </div>
 </template>
