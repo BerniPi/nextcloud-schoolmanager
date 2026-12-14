@@ -2,12 +2,17 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../api/client';
 import { formatDueDate, formatFileSize, formatTimestamp } from '../utils/hue';
+import { parseThreshold } from '../utils/assessment-grade';
+import { focusNeighbourPoints, pointsNavigationStep } from '../utils/points-navigation';
+import { createSaveQueue, hasBadInput } from '../utils/save-queue';
 import { loadPdfRenderer } from '../utils/pdf-loader';
 import GradingSplitView from './GradingSplitView.vue';
 import MitarbeitModule from './modules/MitarbeitModule.vue';
 import TestsModule from './modules/TestsModule.vue';
 import UeberpruefungenModule from './modules/UeberpruefungenModule.vue';
 import NotenModule from './modules/NotenModule.vue';
+import SaveStatus from './modules/SaveStatus.vue';
+import GradeTypesModal from './modals/GradeTypesModal.vue';
 import AiRulesModal from './modals/AiRulesModal.vue';
 import CourseModal from './modals/CourseModal.vue';
 import EditStudentsModal from './modals/EditStudentsModal.vue';
@@ -39,13 +44,21 @@ const emit = defineEmits<{
 type CourseModuleTab = 'hausuebungen' | 'mitarbeit' | 'tests' | 'ueberpruefungen' | 'noten';
 const activeModule = ref<CourseModuleTab>('hausuebungen');
 
-const moduleTabs: Array<{ id: CourseModuleTab; label: string }> = [
-  { id: 'hausuebungen', label: 'Hausübungen' },
-  { id: 'mitarbeit', label: 'Mitarbeit' },
-  { id: 'tests', label: 'Tests & Schularbeiten' },
-  { id: 'ueberpruefungen', label: 'Überprüfungen' },
-  { id: 'noten', label: 'Noten & Frühwarnung' },
-];
+// Nur die für den Kurs angehakten Notenarten anzeigen.
+const moduleTabs = computed(() => {
+  const types = selectedCourse.value?.gradeTypes ?? [];
+  const tabs: Array<{ id: CourseModuleTab; label: string }> = [];
+  if (types.includes('hausuebungen')) tabs.push({ id: 'hausuebungen', label: 'Hausübungen' });
+  if (types.includes('mitarbeit')) tabs.push({ id: 'mitarbeit', label: 'Mitarbeit' });
+  const tests = types.includes('tests');
+  const schularbeiten = types.includes('schularbeiten');
+  if (tests || schularbeiten) {
+    tabs.push({ id: 'tests', label: tests && schularbeiten ? 'Tests & Schularbeiten' : tests ? 'Tests' : 'Schularbeiten' });
+  }
+  if (types.includes('ueberpruefungen')) tabs.push({ id: 'ueberpruefungen', label: 'Überprüfungen' });
+  tabs.push({ id: 'noten', label: 'Noten & Frühwarnung' });
+  return tabs;
+});
 
 const error = ref<string | null>(null);
 const successMsg = ref<string | null>(null);
@@ -60,13 +73,15 @@ const splitViewStudentUid = ref<string | null>(null);
 const submissionTab = ref<'to_return' | 'returned'>('to_return');
 const submissionSearch = ref('');
 
-const draftGrades = reactive<Record<string, { grade: number | null; comment: string; saving: boolean }>>({});
+const draftGrades = reactive<Record<string, { grade: number | string | null; comment: string }>>({});
+const queue = createSaveQueue();
 
 // Course-/Schüler-Modals (Inhalte in modals/CourseModal.vue + modals/EditStudentsModal.vue)
 const courseModalRef = ref<InstanceType<typeof CourseModal> | null>(null);
 const editStudentsModalRef = ref<InstanceType<typeof EditStudentsModal> | null>(null);
 
 // Round-Modal (Create & Edit) – Inhalt in modals/RoundModal.vue
+const gradeTypesModalRef = ref<InstanceType<typeof GradeTypesModal> | null>(null);
 const roundModalRef = ref<InstanceType<typeof RoundModal> | null>(null);
 
 // Teacher & Course AI Rules modal (Inhalt in modals/AiRulesModal.vue)
@@ -98,6 +113,16 @@ const filteredSubmissions = computed(() => {
     return true;
   });
 });
+
+watch(
+  moduleTabs,
+  (tabs) => {
+    // Ohne Kurs (z. B. während des Ladens) den gewählten Tab behalten.
+    if (!selectedCourse.value) return;
+    if (!tabs.some((tab) => tab.id === activeModule.value)) activeModule.value = tabs[0].id;
+  },
+  { immediate: true },
+);
 
 watch(splitViewStudentUid, (val) => {
   emit('splitViewChange', val !== null);
@@ -175,6 +200,11 @@ async function handleCourseStudentsSaved(course: Course) {
   successMsg.value = `Schülerliste aktualisiert (${course.studentCount} Schüler).`;
 }
 
+function handleGradeTypesSaved(course: Course) {
+  emit('courseUpdated', course);
+  successMsg.value = 'Notenarten gespeichert.';
+}
+
 function openCreateRoundModal() {
   roundModalRef.value?.openCreate();
 }
@@ -203,6 +233,8 @@ async function handleRoundSaved(payload: { round: HueRound; created: boolean }) 
 }
 
 async function openRound(round: HueRound) {
+  await queue.idle();
+  queue.reset();
   loadingDetails.value = true;
   splitViewStudentUid.value = null;
   submissionSearch.value = '';
@@ -218,7 +250,6 @@ async function openRound(round: HueRound) {
       draftGrades[row.studentUid] = {
         grade: row.grade,
         comment: row.comment ?? '',
-        saving: false,
       };
     }
   } catch (e) {
@@ -244,44 +275,118 @@ async function deleteRound(round: HueRound) {
   }
 }
 
-async function saveGrade(row: TeacherSubmissionRow, explicitGrade?: number) {
-  if (!activeRound.value) return;
-  const maxPts = activeRound.value.maxPoints;
+async function closeRound() {
+  await queue.idle();
+  const count = queue.state.errors.size;
+  if (count > 0 && !confirm(`${count} ${count === 1 ? 'Eingabe ist' : 'Eingaben sind'} nicht gespeichert. Trotzdem zurück?`)) return;
+  queue.reset();
+  activeRound.value = null;
+}
+
+// Statistik der Runden erst aktualisieren, wenn alles gespeichert ist.
+watch(
+  () => queue.state.pending,
+  (pending) => {
+    if (pending === 0) void loadRounds();
+  },
+);
+
+function gradeChanged(row: TeacherSubmissionRow): boolean {
   const draft = draftGrades[row.studentUid];
-  const grade = maxPts === 0 ? null : (explicitGrade ?? draft?.grade);
-  if (maxPts > 0 && (grade === null || grade === undefined)) return;
+  if (!draft) return false;
+  const pointsChanged = (activeRound.value?.maxPoints ?? 0) > 0 && parseThreshold(draft.grade) !== row.grade;
+  return pointsChanged || draft.comment.trim() !== (row.comment ?? '');
+}
 
-  draft.grade = grade;
-  draft.saving = true;
-  error.value = null;
+function gradeError(row: TeacherSubmissionRow): string | null {
+  const max = activeRound.value?.maxPoints ?? 0;
+  if (max === 0) return null;
+  const points = parseThreshold(draftGrades[row.studentUid]?.grade);
+  if (points === null) return row.grade !== null ? `${row.displayName}: Bitte Punkte eingeben.` : null;
+  if (Number.isInteger(points) && points >= 0 && points <= max) return null;
+  return `${row.displayName}: Punkte müssen eine ganze Zahl zwischen 0 und ${max} sein.`;
+}
 
+/** Kommentare ohne Punkte kann der Server nicht speichern; sie gehen mit den Punkten mit. */
+function commentWaitsForPoints(row: TeacherSubmissionRow): boolean {
+  const draft = draftGrades[row.studentUid];
+  return (
+    !!draft && (activeRound.value?.maxPoints ?? 0) > 0 && row.grade === null &&
+    parseThreshold(draft.grade) === null && draft.comment.trim() !== ''
+  );
+}
+
+/** Speichert geänderte Werte eines Schülers; false bei ungültiger Eingabe. */
+function saveGrade(row: TeacherSubmissionRow, options: { event?: Event; force?: boolean } = {}): boolean {
+  const round = activeRound.value;
+  if (!round) return true;
+  const key = row.studentUid;
+  const invalid = hasBadInput(options.event) ? `${row.displayName}: Punkte sind keine gültige Zahl.` : gradeError(row);
+  if (invalid) {
+    queue.fail(key, invalid);
+    return false;
+  }
+  const missingPoints = round.maxPoints > 0 && parseThreshold(draftGrades[key]?.grade) === null;
+  if (missingPoints || (!options.force && !gradeChanged(row))) {
+    queue.clear(key);
+    return true;
+  }
+  void queue.enqueue(key, () => sendGrade(round, key, options.force === true));
+  return true;
+}
+
+function selectPoints(row: TeacherSubmissionRow, points: number) {
+  draftGrades[row.studentUid].grade = points;
+  saveGrade(row);
+}
+
+async function sendGrade(round: HueRound, studentUid: string, force: boolean) {
+  const row = submissions.value.find((s) => s.studentUid === studentUid);
+  const draft = draftGrades[studentUid];
+  if (activeRound.value?.id !== round.id || !row || !draft || (!force && !gradeChanged(row))) return;
+  const invalid = gradeError(row);
+  if (invalid) throw new Error(invalid);
+
+  const sent = { grade: draft.grade, comment: draft.comment };
+  const grade = round.maxPoints === 0 ? null : parseThreshold(sent.grade);
   try {
-    const res = row.submissionId
-      ? await api.gradeSubmission(row.submissionId, grade, draft.comment)
-      : await api.gradeStudent(activeRound.value.id, row.studentUid, grade, draft.comment);
+    const { submission } = row.submissionId
+      ? await api.gradeSubmission(row.submissionId, grade, sent.comment)
+      : await api.gradeStudent(round.id, studentUid, grade, sent.comment);
+    if (activeRound.value?.id !== round.id) return;
 
-    const idx = submissions.value.findIndex((s) => s.studentUid === row.studentUid);
+    const idx = submissions.value.findIndex((s) => s.studentUid === studentUid);
     if (idx !== -1) {
       submissions.value[idx] = {
         ...submissions.value[idx],
-        submissionId: res.submission.submissionId,
-        grade: res.submission.grade,
-        comment: res.submission.comment,
-        gradedAt: res.submission.gradedAt,
-        returnedAt: res.submission.returnedAt,
-        events: res.submission.events ?? submissions.value[idx].events,
+        submissionId: submission.submissionId,
+        grade: submission.grade,
+        comment: submission.comment,
+        gradedAt: submission.gradedAt,
+        returnedAt: submission.returnedAt,
+        events: submission.events ?? submissions.value[idx].events,
       };
     }
-    await loadRounds();
+    // Seither geänderte Felder nicht überschreiben.
+    if (draft.grade === sent.grade) draft.grade = submission.grade;
+    if (draft.comment === sent.comment) draft.comment = submission.comment ?? '';
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Bewertung konnte nicht gespeichert werden.';
-  } finally {
-    draft.saving = false;
+    throw new Error(`${row.displayName}: ${e instanceof Error ? e.message : 'Bewertung konnte nicht gespeichert werden.'}`);
   }
 }
 
+function onPointsKeydown(event: KeyboardEvent, row: TeacherSubmissionRow) {
+  const step = pointsNavigationStep(event);
+  if (step === null) return;
+  event.preventDefault();
+  // Bei ungültigen Punkten im Feld bleiben.
+  if (saveGrade(row, { event })) focusNeighbourPoints(event.currentTarget as HTMLInputElement, step);
+}
+
 async function returnSingle(row: TeacherSubmissionRow) {
-  if (!row.submissionId) return;
+  await queue.idle();
+  // Nie mit einer noch nicht gespeicherten Bewertung zurückgeben.
+  if (!row.submissionId || queue.state.errors.has(row.studentUid)) return;
   error.value = null;
   try {
     const res = await api.returnSubmission(row.submissionId);
@@ -301,7 +406,12 @@ async function returnSingle(row: TeacherSubmissionRow) {
 }
 
 async function returnAllInRound() {
+  await queue.idle();
   if (!activeRound.value || pendingReturnCount.value === 0) return;
+  if (queue.state.errors.size > 0) {
+    error.value = 'Bitte zuerst die nicht gespeicherten Eingaben korrigieren.';
+    return;
+  }
   error.value = null;
   try {
     const res = await api.returnAllSubmissions(activeRound.value.id);
@@ -313,7 +423,8 @@ async function returnAllInRound() {
   }
 }
 
-function openSplitView(studentUid?: string) {
+async function openSplitView(studentUid?: string) {
+  await queue.idle();
   if (studentUid) {
     splitViewStudentUid.value = studentUid;
     return;
@@ -357,6 +468,7 @@ function rowFilesForAi(row: TeacherSubmissionRow): Array<{ url: string; fileName
 
 async function runBatchAiReview() {
   if (!activeRound.value || batchAiRunning.value) return;
+  await queue.idle();
   const targets = ungradedSubmittedRows.value;
   if (targets.length === 0) return;
 
@@ -400,7 +512,6 @@ async function runBatchAiReview() {
       draftGrades[row.studentUid] = {
         grade: res.submission.grade,
         comment: res.submission.comment ?? '',
-        saving: false,
       };
       reviewedCount++;
     }
@@ -424,7 +535,6 @@ function handleSplitGraded(updated: TeacherSubmissionRow) {
   draftGrades[updated.studentUid] = {
     grade: updated.grade,
     comment: updated.comment ?? '',
-    saving: false,
   };
   void loadRounds();
 }
@@ -487,6 +597,9 @@ function handleAiRulesSaved(course: Course) {
           <button v-if="aiEnabled" type="button" class="sm-btn sm-btn-sm" @click="openAiPromptModal">
             KI-Regeln
           </button>
+          <button type="button" class="sm-btn sm-btn-sm" @click="gradeTypesModalRef?.open(selectedCourse)">
+            Notenarten
+          </button>
           <button class="sm-btn sm-btn-sm" @click="openEditStudentsModal">
             Schüler ({{ selectedCourse.studentCount }})
           </button>
@@ -539,7 +652,7 @@ function handleAiRulesSaved(course: Course) {
         <div class="sm-card">
           <div class="sm-row-between" style="margin-bottom: 10px">
             <div>
-              <button class="sm-btn sm-btn-sm" style="margin-bottom: 8px" @click="activeRound = null">
+              <button class="sm-btn sm-btn-sm" style="margin-bottom: 8px" @click="closeRound">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <line x1="19" y1="12" x2="5" y2="12" />
                   <polyline points="12 19 5 12 12 5" />
@@ -661,6 +774,7 @@ function handleAiRulesSaved(course: Course) {
               />
             </div>
 
+            <SaveStatus :queue="queue" />
             <div class="sm-table-wrap">
             <table class="sm-table">
               <thead>
@@ -740,8 +854,7 @@ function handleAiRulesSaved(course: Course) {
                         type="button"
                         class="sm-grade-pill"
                         :class="{ selected: draftGrades[row.studentUid]?.grade === pts }"
-                        :disabled="draftGrades[row.studentUid]?.saving"
-                        @click="saveGrade(row, pts)"
+                        @click="selectPoints(row, pts)"
                       >
                         {{ pts }}
                       </button>
@@ -754,7 +867,10 @@ function handleAiRulesSaved(course: Course) {
                         :max="activeRound.maxPoints"
                         class="sm-input"
                         style="width: 72px"
-                        @keydown.enter.prevent="saveGrade(row)"
+                        :aria-label="`Punkte für ${row.displayName}`"
+                        data-points
+                        @keydown="onPointsKeydown($event, row)"
+                        @blur="saveGrade(row, { event: $event })"
                       />
                       <span class="sm-muted">/ {{ activeRound.maxPoints }}</span>
                     </div>
@@ -767,19 +883,21 @@ function handleAiRulesSaved(course: Course) {
                       placeholder="Kommentar …"
                       maxlength="1000"
                       @keydown.enter.prevent="saveGrade(row)"
+                      @blur="saveGrade(row)"
                     />
+                    <div v-if="commentWaitsForPoints(row)" class="sm-muted" style="font-size: 12px">
+                      Wird zusammen mit den Punkten gespeichert.
+                    </div>
                   </td>
                   <td>
                     <div class="sm-flex-gap" style="flex-wrap: nowrap">
                       <button
+                        v-if="activeRound.maxPoints === 0 && row.gradedAt === null"
+                        type="button"
                         class="sm-btn sm-btn-sm"
-                        :disabled="
-                          (activeRound.maxPoints > 0 && draftGrades[row.studentUid]?.grade === null) ||
-                          draftGrades[row.studentUid]?.saving
-                        "
-                        @click="saveGrade(row)"
+                        @click="saveGrade(row, { force: true })"
                       >
-                        {{ draftGrades[row.studentUid]?.saving ? '…' : 'Speichern' }}
+                        Als geprüft markieren
                       </button>
                       <button
                         v-if="(row.gradedAt !== null || row.grade !== null) && !row.returnedAt && row.submissionId"
@@ -857,6 +975,7 @@ function handleAiRulesSaved(course: Course) {
 
     <!-- Course-/Schüler-Modals -->
     <CourseModal ref="courseModalRef" :groups="groups" @created="handleCourseCreated" />
+    <GradeTypesModal ref="gradeTypesModalRef" @saved="handleGradeTypesSaved" />
     <EditStudentsModal ref="editStudentsModalRef" :groups="groups" @saved="handleCourseStudentsSaved" />
 
     <!-- Create / Edit Round Modal -->

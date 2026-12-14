@@ -3,12 +3,13 @@ import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
 import { parseThreshold } from '../../utils/assessment-grade';
 import { formatDateDe, formatNumber, gradeLabel } from '../../utils/grades';
-import type { Course, CourseStudentEvaluation, CourseWeights, EarlyWarningRow, EvaluationHomework, GradeEvaluation } from '../../types';
+import { createSaveQueue, hasBadInput } from '../../utils/save-queue';
+import SaveStatus from './SaveStatus.vue';
+import type { GradeType, Course, CourseStudentEvaluation, CourseWeights, EarlyWarningRow, EvaluationHomework, GradeEvaluation } from '../../types';
 
 interface FinalGradeDraft {
   manualGrade: string;
   note: string;
-  saving: boolean;
 }
 
 const props = defineProps<{
@@ -32,8 +33,26 @@ const weightsDraft = reactive<Record<keyof CourseWeights, string | number>>({
 // Eingeklappt; der Zustand bleibt beim Neuladen nach dem Speichern erhalten.
 const warningsOpen = ref(false);
 const weightsOpen = ref(false);
-const savingWeights = ref(false);
-const weightsDirty = ref(false);
+const queue = createSaveQueue();
+
+interface WeightField {
+  key: keyof CourseWeights;
+  type: GradeType;
+  label: string;
+}
+const WEIGHT_FIELDS: WeightField[] = [
+  { key: 'weightSchularbeiten', type: 'schularbeiten', label: 'Schularbeiten' },
+  { key: 'weightTests', type: 'tests', label: 'Tests' },
+  { key: 'weightParticipation', type: 'mitarbeit', label: 'Mitarbeit' },
+  { key: 'weightObservations', type: 'ueberpruefungen', label: 'Überprüfungen' },
+  { key: 'weightHomework', type: 'hausuebungen', label: 'Hausübungen' },
+];
+const weightFields = computed(() => WEIGHT_FIELDS.filter((f) => hasType(f.type)));
+
+/** Nur die für den Kurs angehakten Notenarten anzeigen. */
+function hasType(type: GradeType): boolean {
+  return props.course.gradeTypes.includes(type);
+}
 
 const finalGradeDrafts = reactive<Record<string, FinalGradeDraft>>({});
 
@@ -48,7 +67,7 @@ const warningModal = reactive({
 const issuingWarning = ref(false);
 
 watch(
-  () => props.course.id,
+  () => [props.course.id, props.course.gradeTypes.join()],
   () => {
     void load();
   },
@@ -56,6 +75,8 @@ watch(
 );
 
 async function load() {
+  await queue.idle();
+  queue.reset();
   loading.value = true;
   error.value = null;
   try {
@@ -78,83 +99,77 @@ function syncWeightsDraft(ev: GradeEvaluation) {
   weightsDraft.weightParticipation = String(ev.weights.weightParticipation);
   weightsDraft.weightObservations = String(ev.weights.weightObservations);
   weightsDraft.weightHomework = String(ev.weights.weightHomework);
-  weightsDirty.value = false;
+}
+
+function savedFinalGrade(student: CourseStudentEvaluation): FinalGradeDraft {
+  const grade = student.finalGrade?.manualGrade;
+  return {
+    manualGrade: grade !== null && grade !== undefined ? String(grade) : '',
+    note: student.finalGrade?.note ?? '',
+  };
 }
 
 function initFinalGradeDrafts(ev: GradeEvaluation) {
   for (const student of ev.students) {
-    finalGradeDrafts[student.studentUid] = {
-      manualGrade: student.finalGrade?.manualGrade !== null && student.finalGrade?.manualGrade !== undefined
-        ? String(student.finalGrade.manualGrade)
-        : '',
-      note: student.finalGrade?.note ?? '',
-      saving: false,
-    };
+    finalGradeDrafts[student.studentUid] = savedFinalGrade(student);
   }
 }
 
-async function saveWeights() {
+function saveWeight(field: WeightField, event: Event) {
   if (!evaluation.value) return;
-  const weights = {
-    weightSchularbeiten: parseThreshold(weightsDraft.weightSchularbeiten),
-    weightTests: parseThreshold(weightsDraft.weightTests),
-    weightParticipation: parseThreshold(weightsDraft.weightParticipation),
-    weightObservations: parseThreshold(weightsDraft.weightObservations),
-    weightHomework: parseThreshold(weightsDraft.weightHomework),
-  };
-  for (const [key, value] of Object.entries(weights)) {
-    if (value === null || value < 0 || value > 100) {
-      error.value = `Ungültige Gewichtung für „${key}“ (erlaubt: 0–100).`;
-      return;
-    }
+  const value = hasBadInput(event) ? null : parseThreshold(weightsDraft[field.key]);
+  if (value === null || value < 0 || value > 100) {
+    queue.fail(field.key, `Gewichtung ${field.label}: Bitte einen Wert von 0 bis 100 angeben.`);
+    return;
   }
-
-  savingWeights.value = true;
-  error.value = null;
-  try {
-    await api.updateCourseWeights(props.course.id, weights as Record<string, number>);
-    await load();
-    successMsg.value = 'Gewichtungen gespeichert.';
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Gewichtungen konnten nicht gespeichert werden.';
-  } finally {
-    savingWeights.value = false;
+  if (value === evaluation.value.weights[field.key]) {
+    queue.clear(field.key);
+    return;
   }
+  const courseId = props.course.id;
+  void queue.enqueue(field.key, async () => {
+    if (props.course.id === courseId && evaluation.value?.weights[field.key] === value) return;
+    await api.updateCourseWeights(courseId, { [field.key]: value });
+    // Nur die Auswertung erneuern: Eingaben und Fokus bleiben erhalten.
+    const res = await api.getGradeEvaluation(courseId);
+    if (props.course.id === courseId) evaluation.value = res.evaluation;
+  });
 }
 
-async function saveFinalGrade(student: CourseStudentEvaluation) {
+function finalGradeChanged(student: CourseStudentEvaluation): boolean {
   const draft = finalGradeDrafts[student.studentUid];
-  if (!draft || !evaluation.value) return;
+  const saved = savedFinalGrade(student);
+  return !!draft && (draft.manualGrade !== saved.manualGrade || draft.note.trim() !== saved.note);
+}
 
-  let manualGrade: number | null = null;
-  const raw = draft.manualGrade.trim();
-  if (raw !== '') {
-    const parsed = Number(raw);
-    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 5) {
-      error.value = 'Endnote muss eine ganze Zahl zwischen 1 und 5 sein.';
-      return;
+function saveFinalGrade(student: CourseStudentEvaluation) {
+  const key = student.studentUid;
+  if (!finalGradeChanged(student)) {
+    queue.clear(key);
+    return;
+  }
+  const courseId = props.course.id;
+  const semester = evaluation.value?.suggestedSemester ?? 1;
+  void queue.enqueue(key, async () => {
+    // load() wartet auf die Warteschlange, die Auswertung gehört also noch zu diesem Kurs.
+    const current = evaluation.value?.students.find((s) => s.studentUid === key);
+    if (!current || !finalGradeChanged(current)) return;
+    const draft = finalGradeDrafts[key];
+    const sent = { ...draft };
+    try {
+      const res = await api.saveFinalGrade(courseId, {
+        studentUid: key,
+        semester,
+        manualGrade: sent.manualGrade === '' ? null : Number(sent.manualGrade),
+        suggestedGrade: current.breakdown.suggestedGrade,
+        note: sent.note.trim() || null,
+      });
+      evaluation.value = res.evaluation;
+      if (draft.note === sent.note) draft.note = sent.note.trim();
+    } catch (e) {
+      throw new Error(`${current.displayName}: ${e instanceof Error ? e.message : 'Endnote konnte nicht gespeichert werden.'}`);
     }
-    manualGrade = parsed;
-  }
-
-  draft.saving = true;
-  error.value = null;
-  try {
-    const res = await api.saveFinalGrade(props.course.id, {
-      studentUid: student.studentUid,
-      semester: evaluation.value.suggestedSemester,
-      manualGrade,
-      suggestedGrade: student.breakdown.suggestedGrade,
-      note: draft.note.trim() || null,
-    });
-    evaluation.value = res.evaluation;
-    initFinalGradeDrafts(res.evaluation);
-    successMsg.value = `Endnote für ${student.displayName} gespeichert.`;
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Endnote konnte nicht gespeichert werden.';
-  } finally {
-    draft.saving = false;
-  }
+  });
 }
 
 function openWarningModal(student: CourseStudentEvaluation) {
@@ -257,14 +272,8 @@ const activeWarnings = computed(
 );
 
 const weightsSum = computed(() => {
-  const values = [
-    parseThreshold(weightsDraft.weightSchularbeiten),
-    parseThreshold(weightsDraft.weightTests),
-    parseThreshold(weightsDraft.weightParticipation),
-    parseThreshold(weightsDraft.weightObservations),
-    parseThreshold(weightsDraft.weightHomework),
-  ];
-  return values.every((v) => v !== null) ? values.reduce((sum, v) => sum + (v ?? 0), 0) : null;
+  const values = weightFields.value.map((field) => parseThreshold(weightsDraft[field.key]));
+  return values.every((v) => v !== null) ? values.reduce<number>((sum, v) => sum + (v ?? 0), 0) : null;
 });
 </script>
 
@@ -292,6 +301,8 @@ const weightsSum = computed(() => {
     <div v-if="loading" class="sm-card sm-muted">Lade Noten …</div>
 
     <template v-else-if="evaluation">
+      <SaveStatus :queue="queue" />
+
       <!-- Notentabelle -->
       <div class="sm-card">
         <h3 style="margin: 0 0 8px; font-size: 16px">Notenvorschlag &amp; Endnoten (Semester {{ evaluation.suggestedSemester }})</h3>
@@ -303,27 +314,26 @@ const weightsSum = computed(() => {
             <thead>
               <tr>
                 <th>Schüler</th>
-                <th title="Durchschnitt der bewerteten, zählenden Schularbeiten">SA Ø</th>
-                <th title="Durchschnitt der bewerteten Tests/Wiederholungen">Test Ø</th>
-                <th title="Mitarbeit-Score 1–5 (3,0 = neutral)">Mitarbeit</th>
-                <th title="Beobachtungen über Notenschlüssel">Beobacht.</th>
-                <th title="Hausübungen über Notenschlüssel (bewertete Runden)">HÜ</th>
+                <th v-if="hasType('schularbeiten')" title="Durchschnitt der bewerteten, zählenden Schularbeiten">SA Ø</th>
+                <th v-if="hasType('tests')" title="Durchschnitt der bewerteten Tests/Wiederholungen">Test Ø</th>
+                <th v-if="hasType('mitarbeit')" title="Mitarbeit-Score 1–5 (3,0 = neutral)">Mitarbeit</th>
+                <th v-if="hasType('ueberpruefungen')" title="Überprüfungen über Notenschlüssel">Überpr.</th>
+                <th v-if="hasType('hausuebungen')" title="Hausübungen über Notenschlüssel (bewertete Runden)">HÜ</th>
                 <th title="Gewichteter rechnerischer Schnitt">Berechnet</th>
                 <th title="Gerundeter Notenvorschlag (1–5)">Vorschlag</th>
                 <th>Frühwarnung</th>
                 <th style="width: 90px">Endnote</th>
                 <th style="min-width: 180px">Bemerkung</th>
-                <th></th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="student in evaluation.students" :key="student.studentUid">
                 <td style="font-weight: 600">{{ student.displayName }}</td>
-                <td>{{ formatNumber(student.breakdown.schularbeitenAverage, 2) }}</td>
-                <td>{{ formatNumber(student.breakdown.testsAverage, 2) }}</td>
-                <td>{{ formatNumber(student.breakdown.participationScore, 2) }}</td>
-                <td>{{ student.breakdown.observationsScore ?? '–' }}</td>
-                <td>
+                <td v-if="hasType('schularbeiten')">{{ formatNumber(student.breakdown.schularbeitenAverage, 2) }}</td>
+                <td v-if="hasType('tests')">{{ formatNumber(student.breakdown.testsAverage, 2) }}</td>
+                <td v-if="hasType('mitarbeit')">{{ formatNumber(student.breakdown.participationScore, 2) }}</td>
+                <td v-if="hasType('ueberpruefungen')">{{ student.breakdown.observationsScore ?? '–' }}</td>
+                <td v-if="hasType('hausuebungen')">
                   {{ student.breakdown.homeworkScore ?? '–' }}
                   <details v-if="student.homework.length > 0" style="font-size: 12px">
                     <summary class="sm-muted" style="cursor: pointer; white-space: nowrap">
@@ -370,6 +380,7 @@ const weightsSum = computed(() => {
                     v-model="finalGradeDrafts[student.studentUid].manualGrade"
                     class="sm-select"
                     :aria-label="`Endnote für ${student.displayName}`"
+                    @change="saveFinalGrade(student)"
                   >
                     <option value="">–</option>
                     <option v-for="g in [1, 2, 3, 4, 5]" :key="g" :value="String(g)">
@@ -385,17 +396,9 @@ const weightsSum = computed(() => {
                     placeholder="Bemerkung …"
                     maxlength="2000"
                     :aria-label="`Bemerkung für ${student.displayName}`"
+                    @keydown.enter.prevent="saveFinalGrade(student)"
+                    @blur="saveFinalGrade(student)"
                   />
-                </td>
-                <td>
-                  <button
-                    type="button"
-                    class="sm-btn sm-btn-sm"
-                    :disabled="finalGradeDrafts[student.studentUid]?.saving"
-                    @click="saveFinalGrade(student)"
-                  >
-                    {{ finalGradeDrafts[student.studentUid]?.saving ? '…' : 'Speichern' }}
-                  </button>
                 </td>
               </tr>
             </tbody>
@@ -482,25 +485,19 @@ const weightsSum = computed(() => {
         </summary>
         <div style="height: 10px"></div>
         <div class="sm-flex-gap" style="flex-wrap: wrap; margin-bottom: 10px">
-          <div class="sm-field" style="width: 150px">
-            <label>Schularbeiten (%)</label>
-            <input v-model="weightsDraft.weightSchularbeiten" type="number" min="0" max="100" step="1" class="sm-input" @input="weightsDirty = true" />
-          </div>
-          <div class="sm-field" style="width: 150px">
-            <label>Tests (%)</label>
-            <input v-model="weightsDraft.weightTests" type="number" min="0" max="100" step="1" class="sm-input" @input="weightsDirty = true" />
-          </div>
-          <div class="sm-field" style="width: 150px">
-            <label>Mitarbeit (%)</label>
-            <input v-model="weightsDraft.weightParticipation" type="number" min="0" max="100" step="1" class="sm-input" @input="weightsDirty = true" />
-          </div>
-          <div class="sm-field" style="width: 150px">
-            <label>Beobachtungen (%)</label>
-            <input v-model="weightsDraft.weightObservations" type="number" min="0" max="100" step="1" class="sm-input" @input="weightsDirty = true" />
-          </div>
-          <div class="sm-field" style="width: 150px">
-            <label>Hausübungen (%)</label>
-            <input v-model="weightsDraft.weightHomework" type="number" min="0" max="100" step="1" class="sm-input" @input="weightsDirty = true" />
+          <div v-for="field in weightFields" :key="field.key" class="sm-field" style="width: 150px">
+            <label>{{ field.label }} (%)</label>
+            <input
+              v-model="weightsDraft[field.key]"
+              type="number"
+              min="0"
+              max="100"
+              step="1"
+              class="sm-input"
+              :aria-label="`Gewichtung ${field.label} in Prozent`"
+              @keydown.enter.prevent="saveWeight(field, $event)"
+              @blur="saveWeight(field, $event)"
+            />
           </div>
         </div>
         <div class="sm-row-between">
@@ -508,9 +505,6 @@ const weightsSum = computed(() => {
             Summe: {{ weightsSum !== null ? `${formatNumber(weightsSum, 0)} %` : '–' }} – die Gewichtung wird auf die
             Bereiche normalisiert, für die tatsächlich Daten vorliegen. Eine 0 schaltet einen Bereich aus.
           </p>
-          <button type="button" class="sm-btn sm-btn-primary sm-btn-sm" :disabled="savingWeights || !weightsDirty" @click="saveWeights">
-            {{ savingWeights ? 'Speichern …' : 'Gewichtung speichern' }}
-          </button>
         </div>
       </details>
     </template>

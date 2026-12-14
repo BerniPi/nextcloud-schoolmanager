@@ -6,11 +6,13 @@
 // Anlegen/Bearbeiten-Modal; sie löst nach einer Modal-Bearbeitung der aktiven
 // Arbeit eine Roster-Neuladung über die exponierte reload()-Methode aus.
 // ---------------------------------------------------------------------------
-import { computed, reactive, ref, watch } from 'vue';
+import { reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
 import { gradeFromPoints, isPointScale, parseThreshold } from '../../utils/assessment-grade';
 import { ASSESSMENT_TYPE_BADGE_CLASS, assessmentTypeLabel, formatDateDe, formatNumber, gradeBadgeClass, gradeLabel } from '../../utils/grades';
 import { focusNeighbourPoints, pointsNavigationStep } from '../../utils/points-navigation';
+import { createSaveQueue, hasBadInput } from '../../utils/save-queue';
+import SaveStatus from './SaveStatus.vue';
 import type { AssessmentRosterRow, AssessmentSummary } from '../../types';
 
 interface GradeDraft {
@@ -19,10 +21,6 @@ interface GradeDraft {
   isAbsent: boolean;
   isMadeUp: boolean;
   note: string;
-  saving: boolean;
-  /** Während des Speicherns erneut gespeichert → danach nochmals senden. */
-  saveAgain?: boolean;
-  failed?: boolean;
 }
 
 const props = defineProps<{
@@ -43,6 +41,7 @@ const roster = ref<AssessmentRosterRow[]>([]);
 const gradingDrafts = reactive<Record<string, GradeDraft>>({});
 const dueDrafts = reactive<Record<string, string>>({});
 const bulkDueDate = ref('');
+const queue = createSaveQueue();
 
 watch(
   () => props.assessment.id,
@@ -53,6 +52,8 @@ watch(
 );
 
 async function loadRoster() {
+  await queue.idle();
+  queue.reset();
   loadingRoster.value = true;
   error.value = null;
   try {
@@ -64,7 +65,6 @@ async function loadRoster() {
         isAbsent: row.isAbsent,
         isMadeUp: row.isMadeUp,
         note: row.note ?? '',
-        saving: false,
       };
       dueDrafts[row.studentUid] = row.dueDate ?? '';
     }
@@ -105,88 +105,72 @@ function rowChanged(row: AssessmentRosterRow): boolean {
   );
 }
 
-function closeRoster() {
-  const count = changedRows.value.length;
-  if (count > 0 && !confirm(`${count} ${count === 1 ? 'Bewertung ist' : 'Bewertungen sind'} noch nicht gespeichert. Trotzdem zurück?`)) return;
+async function closeRoster() {
+  await queue.idle();
+  const count = queue.state.errors.size;
+  if (count > 0 && !confirm(`${count} ${count === 1 ? 'Eingabe ist' : 'Eingaben sind'} nicht gespeichert. Trotzdem zurück?`)) return;
   emit('close');
 }
 
-const changedRows = computed(() => roster.value.filter(rowChanged));
-const savingAll = ref(false);
+// Übersicht (Anzahl bewertet, Durchschnitt) erst aktualisieren, wenn alles gespeichert ist.
+watch(
+  () => queue.state.pending,
+  (pending) => {
+    if (pending === 0) emit('refresh');
+  },
+  { flush: 'sync' },
+);
 
-async function saveAllGrades() {
-  if (savingAll.value) return;
-  savingAll.value = true;
-  successMsg.value = null;
-  const errors: string[] = [];
-  let saved = 0;
-  // Nacheinander, damit der Server nicht mit einer ganzen Klasse gleichzeitig belastet wird.
-  for (const row of changedRows.value) {
-    if (await saveGrade(row, true)) saved++;
-    else if (error.value) errors.push(error.value);
-  }
-  savingAll.value = false;
-  if (saved > 0) {
-    emit('refresh');
-    successMsg.value = `${saved} ${saved === 1 ? 'Bewertung' : 'Bewertungen'} gespeichert.`;
-  }
-  error.value = errors.length > 0 ? `Nicht gespeichert – ${errors.join(' ')}` : null;
+function pointsError(row: AssessmentRosterRow): string | null {
+  const draft = gradingDrafts[row.studentUid];
+  const points = !draft || draft.isAbsent ? null : parseThreshold(draft.points);
+  if (points === null || (points >= 0 && points <= props.assessment.maxPoints)) return null;
+  return `${row.displayName}: Punkte müssen zwischen 0 und ${formatNumber(props.assessment.maxPoints, 2)} liegen.`;
 }
 
-/** Returns false if the grade could not be saved (see `error`). */
-async function saveGrade(row: AssessmentRosterRow, inBulk = false): Promise<boolean> {
-  const draft = gradingDrafts[row.studentUid];
-  if (!draft) return true;
-  if (draft.saving) {
-    draft.saveAgain = true;
-    return true;
-  }
-
-  const points = draft.isAbsent ? null : parseThreshold(draft.points);
-  if (points !== null && (points < 0 || points > props.assessment.maxPoints)) {
-    draft.failed = true;
-    error.value = `${row.displayName}: Punkte müssen zwischen 0 und ${formatNumber(props.assessment.maxPoints, 2)} liegen.`;
+/** Speichert geänderte Werte eines Schülers; false bei ungültiger Eingabe. */
+function saveGrade(row: AssessmentRosterRow, event?: Event): boolean {
+  const key = row.studentUid;
+  const invalid = hasBadInput(event) ? `${row.displayName}: Punkte sind keine gültige Zahl.` : pointsError(row);
+  if (invalid) {
+    queue.fail(key, invalid);
     return false;
   }
+  if (!rowChanged(row)) {
+    queue.clear(key);
+    return true;
+  }
+  const assessmentId = props.assessment.id;
+  void queue.enqueue(key, () => sendGrade(assessmentId, key));
+  return true;
+}
+
+async function sendGrade(assessmentId: number, studentUid: string) {
+  const row = roster.value.find((r) => r.studentUid === studentUid);
+  const draft = gradingDrafts[studentUid];
+  if (!row || !draft || props.assessment.id !== assessmentId || !rowChanged(row)) return;
+  const invalid = pointsError(row);
+  if (invalid) throw new Error(invalid);
 
   const sent = { points: draft.points, isAbsent: draft.isAbsent, isMadeUp: draft.isMadeUp, note: draft.note };
-  draft.saving = true;
-  draft.failed = false;
-  error.value = null;
   try {
-    const res = await api.gradeAssessment(props.assessment.id, {
-      studentUid: row.studentUid,
-      points,
+    const res = await api.gradeAssessment(assessmentId, {
+      studentUid,
+      points: sent.isAbsent ? null : parseThreshold(sent.points),
       isAbsent: sent.isAbsent,
       isMadeUp: sent.isMadeUp,
       note: sent.note,
     });
-    // Nur diesen Schüler übernehmen: Eingaben bei anderen und seither geänderte
-    // Felder dürfen nicht überschrieben werden.
-    const updated = res.roster.find((r) => r.studentUid === row.studentUid);
-    if (updated) {
-      roster.value = roster.value.map((r) => (r.studentUid === updated.studentUid ? updated : r));
-      if (draft.points === sent.points) draft.points = updated.points;
-      if (draft.isAbsent === sent.isAbsent) draft.isAbsent = updated.isAbsent;
-      if (draft.isMadeUp === sent.isMadeUp) draft.isMadeUp = updated.isMadeUp;
-      if (draft.note === sent.note) draft.note = updated.note ?? '';
-    }
-    if (!inBulk) {
-      emit('refresh');
-      successMsg.value = `Bewertung für ${row.displayName} gespeichert.`;
-    }
-    return true;
+    roster.value = res.roster;
+    const updated = res.roster.find((r) => r.studentUid === studentUid);
+    if (!updated) return;
+    // Seither geänderte Felder nicht überschreiben.
+    if (draft.points === sent.points) draft.points = updated.points;
+    if (draft.isAbsent === sent.isAbsent) draft.isAbsent = updated.isAbsent;
+    if (draft.isMadeUp === sent.isMadeUp) draft.isMadeUp = updated.isMadeUp;
+    if (draft.note === sent.note) draft.note = updated.note ?? '';
   } catch (e) {
-    draft.failed = true;
-    error.value = `${row.displayName}: ${e instanceof Error ? e.message : 'Bewertung konnte nicht gespeichert werden.'}`;
-    return false;
-  } finally {
-    draft.saving = false;
-    if (draft.saveAgain) {
-      draft.saveAgain = false;
-      const current = roster.value.find((r) => r.studentUid === row.studentUid);
-      if (current && rowChanged(current)) void saveGrade(current);
-    }
+    throw new Error(`${row.displayName}: ${e instanceof Error ? e.message : 'Bewertung konnte nicht gespeichert werden.'}`);
   }
 }
 
@@ -194,50 +178,45 @@ function onPointsKeydown(event: KeyboardEvent, row: AssessmentRosterRow) {
   const step = pointsNavigationStep(event);
   if (step === null) return;
   event.preventDefault();
-  if (rowChanged(row)) {
-    void saveGrade(row);
-    // Ungültige Punkte: im Feld bleiben.
-    const draft = gradingDrafts[row.studentUid];
-    if (draft?.failed && !draft.saving) return;
-  }
-  focusNeighbourPoints(event.currentTarget as HTMLInputElement, step);
+  // Bei ungültigen Punkten im Feld bleiben.
+  if (saveGrade(row, event)) focusNeighbourPoints(event.currentTarget as HTMLInputElement, step);
 }
 
-async function saveDue(row: AssessmentRosterRow) {
+function saveDue(row: AssessmentRosterRow, event: Event) {
+  const key = `due:${row.studentUid}`;
   const dueDate = (dueDrafts[row.studentUid] ?? '').trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
-    error.value = 'Bitte ein gültiges Rücklauf-Fristdatum angeben.';
+  if (hasBadInput(event) || (dueDate !== '' && !/^2\d{3}-\d{2}-\d{2}$/.test(dueDate))) {
+    queue.fail(key, `${row.displayName}: Bitte ein gültiges Rücklauf-Fristdatum angeben.`);
     return;
   }
-  error.value = null;
-  try {
-    const res = await api.returnAssessmentPaper(props.assessment.id, {
-      studentUid: row.studentUid,
-      dueDate,
-    });
-    roster.value = res.roster;
-    successMsg.value = `Rücklauf-Frist für ${row.displayName} gesetzt (${formatDateDe(dueDate)}).`;
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Rücklauf-Frist konnte nicht gesetzt werden.';
+  if (dueDate === '') dueDrafts[row.studentUid] = row.dueDate ?? '';
+  if (dueDate === '' || dueDate === row.dueDate) {
+    queue.clear(key);
+    return;
   }
+  const assessmentId = props.assessment.id;
+  void queue.enqueue(key, async () => {
+    const res = await api.returnAssessmentPaper(assessmentId, { studentUid: row.studentUid, dueDate });
+    roster.value = res.roster;
+  });
 }
 
-async function signReturn(row: AssessmentRosterRow) {
-  error.value = null;
-  try {
-    const res = await api.signAssessmentReturn(props.assessment.id, { studentUid: row.studentUid });
+function signReturn(row: AssessmentRosterRow) {
+  const assessmentId = props.assessment.id;
+  void queue.enqueue(`sign:${row.studentUid}`, async () => {
+    const res = await api.signAssessmentReturn(assessmentId, { studentUid: row.studentUid });
     roster.value = res.roster;
     successMsg.value = `${row.displayName}: Arbeit als unterschrieben zurückverfolgt.`;
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Rücklauf konnte nicht bestätigt werden.';
-  }
+  });
 }
 
 async function returnAllPapers() {
+  await queue.idle();
   error.value = null;
   try {
     const res = await api.returnAllAssessmentPapers(props.assessment.id, bulkDueDate.value || undefined);
     roster.value = res.roster;
+    for (const row of res.roster) dueDrafts[row.studentUid] = row.dueDate ?? '';
     if (res.createdCount > 0) {
       successMsg.value = `Rücklauf für ${res.createdCount} Schüler angelegt (Frist: ${formatDateDe(bulkDueDate.value) || 'Standard'}).`;
     } else {
@@ -331,19 +310,10 @@ defineExpose({ reload: loadRoster });
       <div v-else-if="roster.length === 0" class="sm-muted">Keine Schüler in diesem Kurs.</div>
 
       <div v-else class="sm-table-wrap">
-        <div class="sm-row-between" style="margin-bottom: 8px">
-          <p class="sm-muted" style="margin: 0; font-size: 13px">
-            Enter oder ↓ speichert die Punkte und springt zum nächsten Schüler, ↑ zum vorigen.
-          </p>
-          <button
-            type="button"
-            class="sm-btn sm-btn-primary sm-btn-sm"
-            :disabled="savingAll || changedRows.length === 0"
-            @click="saveAllGrades"
-          >
-            {{ savingAll ? 'Speichern …' : changedRows.length > 0 ? `Alle speichern (${changedRows.length})` : 'Alle speichern' }}
-          </button>
-        </div>
+        <p class="sm-muted" style="margin: 0 0 4px; font-size: 13px">
+          Enter oder ↓ springt zum nächsten Schüler, ↑ zum vorigen. Schüler werden über neue Noten sofort benachrichtigt.
+        </p>
+        <SaveStatus :queue="queue" />
         <table class="sm-table">
           <thead>
             <tr>
@@ -374,8 +344,9 @@ defineExpose({ reload: loadRoster });
                   :aria-label="`Punkte für ${row.displayName}`"
                   data-points
                   @keydown="onPointsKeydown($event, row)"
+                  @blur="saveGrade(row, $event)"
                 />
-                <div v-if="gradingDrafts[row.studentUid]?.failed" style="color: var(--color-error-text, #b00020); font-size: 12px">
+                <div v-if="queue.state.errors.has(row.studentUid)" style="color: var(--color-error-text, #b00020); font-size: 12px">
                   Nicht gespeichert
                 </div>
               </td>
@@ -399,6 +370,7 @@ defineExpose({ reload: loadRoster });
                 <input
                   v-model="gradingDrafts[row.studentUid].isAbsent"
                   type="checkbox"
+                  @change="saveGrade(row)"
                   :aria-label="`Abwesend für ${row.displayName}`"
                 />
               </td>
@@ -406,6 +378,7 @@ defineExpose({ reload: loadRoster });
                 <input
                   v-model="gradingDrafts[row.studentUid].isMadeUp"
                   type="checkbox"
+                  @change="saveGrade(row)"
                   :aria-label="`Nacharbeit für ${row.displayName}`"
                 />
               </td>
@@ -416,7 +389,8 @@ defineExpose({ reload: loadRoster });
                   class="sm-input"
                   placeholder="Kommentar …"
                   maxlength="2000"
-                  @keydown.enter.prevent="rowChanged(row) && saveGrade(row)"
+                  @keydown.enter.prevent="saveGrade(row)"
+                  @blur="saveGrade(row)"
                 />
               </td>
               <td>
@@ -424,7 +398,9 @@ defineExpose({ reload: loadRoster });
                   v-model="dueDrafts[row.studentUid]"
                   type="date"
                   class="sm-input"
+                  :disabled="row.isSigned"
                   :aria-label="`Rücklauf-Frist für ${row.displayName}`"
+                  @blur="saveDue(row, $event)"
                 />
               </td>
               <td>
@@ -435,14 +411,6 @@ defineExpose({ reload: loadRoster });
               </td>
               <td>
                 <div class="sm-flex-gap" style="flex-wrap: nowrap">
-                  <button
-                    type="button"
-                    class="sm-btn sm-btn-sm"
-                    :disabled="row.isSigned || !/^\d{4}-\d{2}-\d{2}$/.test((dueDrafts[row.studentUid] ?? '').trim()) || dueDrafts[row.studentUid] === row.dueDate"
-                    @click="saveDue(row)"
-                  >
-                    Frist setzen
-                  </button>
                   <button
                     v-if="row.dueDate && !row.isSigned"
                     type="button"

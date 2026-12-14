@@ -4,13 +4,14 @@ import { api } from '../../api/client';
 import { parseThreshold } from '../../utils/assessment-grade';
 import { formatDateDe, formatNumber } from '../../utils/grades';
 import { focusNeighbourPoints, pointsNavigationStep } from '../../utils/points-navigation';
+import { createSaveQueue, hasBadInput } from '../../utils/save-queue';
+import SaveStatus from './SaveStatus.vue';
 import type { Course, ObservationRow } from '../../types';
 
 interface ScoreDraft {
   // type="number" liefert nach einer Eingabe Zahlen, leer ''.
   points: string | number;
   note: string;
-  saving: boolean;
 }
 
 const props = defineProps<{
@@ -22,6 +23,10 @@ const error = ref<string | null>(null);
 const successMsg = ref<string | null>(null);
 const observations = ref<ObservationRow[]>([]);
 const scoreDrafts = reactive<Record<string, ScoreDraft>>({});
+
+const queue = createSaveQueue();
+// Nur die neueste Überprüfung ist offen, ältere sind eingeklappt.
+const openIds = ref<number[]>([]);
 
 const showObservationModal = ref(false);
 const editingObservationId = ref<number | null>(null);
@@ -36,13 +41,20 @@ const observationForm = reactive({
 
 watch(
   () => props.course.id,
-  () => {
-    void load();
+  async () => {
+    await load();
+    const newest = observations.value.reduce<ObservationRow | null>(
+      (best, o) => (!best || o.date > best.date || (o.date === best.date && o.id > best.id) ? o : best),
+      null,
+    );
+    openIds.value = newest ? [newest.id] : [];
   },
   { immediate: true },
 );
 
 async function load() {
+  await queue.idle();
+  queue.reset();
   loading.value = true;
   error.value = null;
   try {
@@ -54,7 +66,6 @@ async function load() {
         scoreDrafts[key] = {
           points: student.points !== null ? String(student.points) : '',
           note: student.note ?? '',
-          saving: false,
         };
       }
     }
@@ -120,7 +131,8 @@ async function saveObservation() {
       await api.updateObservation(editingObservationId.value, payload);
       successMsg.value = `Überprüfung „${payload.title}“ aktualisiert.`;
     } else {
-      await api.createObservation(props.course.id, payload);
+      const { observation } = await api.createObservation(props.course.id, payload);
+      openIds.value = [observation.id];
       successMsg.value = `Überprüfung „${payload.title}“ angelegt.`;
     }
     showObservationModal.value = false;
@@ -146,76 +158,81 @@ async function deleteObservation(observation: ObservationRow) {
   }
 }
 
-function changedStudents(observation: ObservationRow): ObservationRow['students'] {
-  return observation.students.filter((student) => {
-    const draft = scoreDrafts[scoreKey(observation.id, student.studentUid)];
-    return draft && (parseThreshold(draft.points) !== student.points || draft.note.trim() !== (student.note ?? ''));
-  });
+type ObservationStudent = ObservationRow['students'][number];
+
+function toggleObservation(id: number) {
+  openIds.value = openIds.value.includes(id) ? openIds.value.filter((o) => o !== id) : [...openIds.value, id];
 }
 
-const savingAllId = ref<number | null>(null);
-
-async function saveAllScores(observation: ObservationRow) {
-  if (savingAllId.value !== null) return;
-  savingAllId.value = observation.id;
-  const errors: string[] = [];
-  let saved = 0;
-  for (const student of changedStudents(observation)) {
-    if (await saveScore(observation, student.studentUid)) saved++;
-    else if (error.value) errors.push(error.value);
-  }
-  savingAllId.value = null;
-  successMsg.value = saved > 0 ? `Punkte für ${saved} Schüler gespeichert.` : null;
-  error.value = errors.length > 0 ? `Nicht gespeichert – ${errors.join(' ')}` : null;
+function scoredCount(observation: ObservationRow): number {
+  return observation.students.filter((s) => s.points !== null).length;
 }
 
-/** Returns false if the score could not be saved (see `error`). */
-async function saveScore(observation: ObservationRow, studentUid: string): Promise<boolean> {
-  const draft = scoreDrafts[scoreKey(observation.id, studentUid)];
-  if (!draft) return true;
-  const name = observation.students.find((s) => s.studentUid === studentUid)?.displayName ?? studentUid;
+function scoreChanged(observation: ObservationRow, student: ObservationStudent): boolean {
+  const draft = scoreDrafts[scoreKey(observation.id, student.studentUid)];
+  return !!draft && (parseThreshold(draft.points) !== student.points || draft.note.trim() !== (student.note ?? ''));
+}
 
-  const points = parseThreshold(draft.points);
-  if (points === null) {
-    error.value = `${name}: Bitte Punkte eingeben (0 bis Maximum).`;
+function scoreError(observation: ObservationRow, student: ObservationStudent): string | null {
+  const points = parseThreshold(scoreDrafts[scoreKey(observation.id, student.studentUid)]?.points);
+  if (points === null) return student.points !== null ? `${student.displayName}: Bitte Punkte eingeben.` : null;
+  if (points >= 0 && points <= observation.maxPoints) return null;
+  return `${student.displayName}: Punkte müssen zwischen 0 und ${formatNumber(observation.maxPoints, 2)} liegen.`;
+}
+
+/** Kommentare ohne Punkte kann der Server nicht speichern; sie gehen mit den Punkten mit. */
+function noteWaitsForPoints(observation: ObservationRow, student: ObservationStudent): boolean {
+  const draft = scoreDrafts[scoreKey(observation.id, student.studentUid)];
+  return !!draft && student.points === null && parseThreshold(draft.points) === null && draft.note.trim() !== '';
+}
+
+/** Speichert geänderte Werte eines Schülers; false bei ungültiger Eingabe. */
+function saveScore(observation: ObservationRow, student: ObservationStudent, event?: Event): boolean {
+  const key = scoreKey(observation.id, student.studentUid);
+  const invalid = hasBadInput(event) ? `${student.displayName}: Punkte sind keine gültige Zahl.` : scoreError(observation, student);
+  if (invalid) {
+    queue.fail(key, invalid);
     return false;
   }
-  if (points < 0 || points > observation.maxPoints) {
-    error.value = `${name}: Punkte müssen zwischen 0 und ${formatNumber(observation.maxPoints, 2)} liegen.`;
-    return false;
-  }
-
-  error.value = null;
-  try {
-    await api.scoreObservation(observation.id, {
-      studentUid,
-      points,
-      note: draft.note.trim(),
-    });
-    const student = observation.students.find((s) => s.studentUid === studentUid);
-    if (student) {
-      student.points = points;
-      student.note = draft.note.trim() || null;
-    }
-    successMsg.value = `Punkte gespeichert (${formatNumber(points, 2)}/${formatNumber(observation.maxPoints, 2)}).`;
+  if (!scoreChanged(observation, student) || parseThreshold(scoreDrafts[key].points) === null) {
+    queue.clear(key);
     return true;
+  }
+  void queue.enqueue(key, () => sendScore(observation, student));
+  return true;
+}
+
+async function sendScore(observation: ObservationRow, student: ObservationStudent) {
+  if (!scoreChanged(observation, student)) return;
+  const draft = scoreDrafts[scoreKey(observation.id, student.studentUid)];
+  const invalid = scoreError(observation, student);
+  if (invalid) throw new Error(invalid);
+  const points = parseThreshold(draft.points);
+  if (points === null) return;
+
+  const sent = { points: draft.points, note: draft.note };
+  try {
+    const { score } = await api.scoreObservation(observation.id, {
+      studentUid: student.studentUid,
+      points,
+      note: sent.note.trim(),
+    });
+    student.points = score.points;
+    student.note = score.note;
+    // Seither geänderte Felder nicht überschreiben.
+    if (draft.points === sent.points) draft.points = score.points;
+    if (draft.note === sent.note) draft.note = score.note ?? '';
   } catch (e) {
-    error.value = `${name}: ${e instanceof Error ? e.message : 'Punkte konnten nicht gespeichert werden.'}`;
-    return false;
+    throw new Error(`${student.displayName}: ${e instanceof Error ? e.message : 'Punkte konnten nicht gespeichert werden.'}`);
   }
 }
 
-function onPointsKeydown(event: KeyboardEvent, observation: ObservationRow, student: ObservationRow['students'][number]) {
+function onPointsKeydown(event: KeyboardEvent, observation: ObservationRow, student: ObservationStudent) {
   const step = pointsNavigationStep(event);
   if (step === null) return;
   event.preventDefault();
-  const points = parseThreshold(scoreDrafts[scoreKey(observation.id, student.studentUid)]?.points);
-  if (points !== null && points !== student.points) {
-    void saveScore(observation, student.studentUid);
-    // Ungültige Punkte: im Feld bleiben.
-    if (points < 0 || points > observation.maxPoints) return;
-  }
-  focusNeighbourPoints(event.currentTarget as HTMLInputElement, step);
+  // Bei ungültigen Punkten im Feld bleiben.
+  if (saveScore(observation, student, event)) focusNeighbourPoints(event.currentTarget as HTMLInputElement, step);
 }
 
 function todayIso(): string {
@@ -253,35 +270,40 @@ function todayIso(): string {
       Noch keine Überprüfungen in {{ course.groupDisplayName }} · {{ course.subject }}.
     </div>
 
+    <SaveStatus v-if="!loading && observations.length > 0" :queue="queue" />
+
     <div v-for="observation in observations" :key="observation.id" class="sm-card">
       <div class="sm-row-between" style="margin-bottom: 10px">
         <div>
-          <h3 style="margin: 0 0 4px; font-size: 16px">{{ observation.title }}</h3>
+          <h3 style="margin: 0 0 4px; font-size: 16px">
+            <button
+              type="button"
+              class="sm-link-btn"
+              style="text-decoration: none; color: var(--sm-text); font: inherit"
+              :aria-expanded="openIds.includes(observation.id)"
+              @click="toggleObservation(observation.id)"
+            >
+              {{ openIds.includes(observation.id) ? '▾' : '▸' }} {{ observation.title }}
+            </button>
+          </h3>
           <div class="sm-muted" style="font-size: 13px">
             {{ formatDateDe(observation.date) }} · Maximalpunkte: {{ formatNumber(observation.maxPoints, 2) }}
+            · Bewertet: {{ scoredCount(observation) }}/{{ observation.students.length }}
           </div>
-          <div v-if="observation.description" class="sm-muted" style="margin-top: 4px; font-size: 13px; white-space: pre-wrap">
+          <div v-if="observation.description && openIds.includes(observation.id)" class="sm-muted" style="margin-top: 4px; font-size: 13px; white-space: pre-wrap">
             {{ observation.description }}
           </div>
-          <div v-if="observation.note" class="sm-muted" style="margin-top: 4px; font-size: 12px">
+          <div v-if="observation.note && openIds.includes(observation.id)" class="sm-muted" style="margin-top: 4px; font-size: 12px">
             Interne Notiz: {{ observation.note }}
           </div>
         </div>
         <div class="sm-flex-gap">
-          <button
-            type="button"
-            class="sm-btn sm-btn-primary sm-btn-sm"
-            :disabled="savingAllId !== null || changedStudents(observation).length === 0"
-            @click="saveAllScores(observation)"
-          >
-            {{ savingAllId === observation.id ? 'Speichern …' : changedStudents(observation).length > 0 ? `Alle speichern (${changedStudents(observation).length})` : 'Alle speichern' }}
-          </button>
           <button class="sm-btn sm-btn-sm" @click="openEditModal(observation)">Bearbeiten</button>
           <button class="sm-btn sm-btn-danger sm-btn-sm" @click="deleteObservation(observation)">Löschen</button>
         </div>
       </div>
 
-      <div class="sm-table-wrap">
+      <div v-if="openIds.includes(observation.id)" class="sm-table-wrap">
         <table class="sm-table">
           <thead>
             <tr>
@@ -311,6 +333,7 @@ function todayIso(): string {
                     :aria-label="`Punkte für ${student.displayName}`"
                     data-points
                     @keydown="onPointsKeydown($event, observation, student)"
+                    @blur="saveScore(observation, student, $event)"
                   />
                   <span class="sm-muted">/ {{ formatNumber(observation.maxPoints, 2) }}</span>
                 </div>
@@ -322,8 +345,12 @@ function todayIso(): string {
                   class="sm-input"
                   placeholder="Kommentar …"
                   maxlength="2000"
-                  @keydown.enter.prevent="saveScore(observation, student.studentUid)"
+                  @keydown.enter.prevent="saveScore(observation, student)"
+                  @blur="saveScore(observation, student)"
                 />
+                <div v-if="noteWaitsForPoints(observation, student)" class="sm-muted" style="font-size: 12px">
+                  Wird zusammen mit den Punkten gespeichert.
+                </div>
               </td>
             </tr>
           </tbody>

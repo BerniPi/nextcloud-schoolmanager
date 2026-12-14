@@ -160,6 +160,7 @@ code=$(req POST "$APP_URL/api/v1/courses" -b "$JAR" -H "requesttoken: $TOKEN" \
 expect 201 "$code" "Lehrkraft: Kurs anlegen"
 COURSE_ID="$(jq -r '.course.id // empty' "$BODY")"
 [ -n "$COURSE_ID" ] || fail "Kurs-ID nicht in der Antwort gefunden"
+expect_json '.course.gradeTypes | length == 5' "Lehrkraft: neuer Kurs ohne Angabe hat alle Notenarten"
 
 # Mitarbeit-Ansicht: countGroupedByStudent + countByCourse (selectAlias-Fix).
 code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/participation" -b "$JAR" -H "requesttoken: $TOKEN")
@@ -173,6 +174,31 @@ code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/participation" -b "$JAR" -H 
 	--data-urlencode "date=$TODAY")
 expect 200 "$code" "Lehrkraft: Mitarbeit 'plus' setzen (Insert mit Entitäts-Default)"
 expect_json '.students[0].totals.plus == 1' "Lehrkraft: Mitarbeit wurde gespeichert (Total plus = 1)"
+
+# Automatisch gespeicherte Kommentare senden immer denselben Wert mit. Zweimal
+# gleich gesendet darf das den Eintrag nicht wegschalten (Toggle-Regel).
+for run in 1 2; do
+	code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/participation" -b "$JAR" -H "requesttoken: $TOKEN" \
+		-H "Content-Type: application/json" \
+		--data "{\"studentUid\":\"$STUDENT_USER\",\"value\":\"plus\",\"date\":\"$TODAY\",\"comment\":\"CI\",\"commentOnly\":true}")
+	expect 200 "$code" "Lehrkraft: Mitarbeits-Kommentar speichern (Durchlauf $run)"
+	expect_json '.students[0].value == "plus" and .students[0].comment == "CI"' "Lehrkraft: Eintrag bleibt erhalten (Durchlauf $run)"
+done
+
+# Notenarten: ohne Angabe alle, danach einschränkbar; leere Auswahl ist ungültig.
+code=$(req PUT "$APP_URL/api/v1/courses/$COURSE_ID/grade-types" -b "$JAR" -H "requesttoken: $TOKEN" \
+	-H "Content-Type: application/json" --data '{"gradeTypes":[]}')
+expect 400 "$code" "Lehrkraft: leere Notenarten abgelehnt"
+code=$(req PUT "$APP_URL/api/v1/courses/$COURSE_ID/grade-types" -b "$JAR" -H "requesttoken: $TOKEN" \
+	-H "Content-Type: application/json" --data '{"gradeTypes":["tests"]}')
+expect 200 "$code" "Lehrkraft: Notenarten ändern"
+expect_json '.course.gradeTypes == ["tests"]' "Lehrkraft: Notenarten gespeichert"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-evaluation" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Noten-Vorschlag ohne Mitarbeit"
+expect_json '.evaluation.students[0].performance.participation.plus == 0' "Lehrkraft: abgewählte Mitarbeit zählt nicht"
+code=$(req PUT "$APP_URL/api/v1/courses/$COURSE_ID/grade-types" -b "$JAR" -H "requesttoken: $TOKEN" \
+	-H "Content-Type: application/json" --data '{"gradeTypes":["hausuebungen","mitarbeit","tests","schularbeiten","ueberpruefungen"]}')
+expect 200 "$code" "Lehrkraft: alle Notenarten wieder aktiv"
 
 # Schularbeit == Assessment-Entitäts-Default (gleiche Fehlerklasse wie oben).
 code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/assessments" -b "$JAR" -H "requesttoken: $TOKEN" \

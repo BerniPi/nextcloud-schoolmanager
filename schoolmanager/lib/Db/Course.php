@@ -27,10 +27,15 @@ use OCP\AppFramework\Db\Entity;
  * @method void setWeightHomework(float $weight)
  * @method string|null getAiPrompt()
  * @method void setAiPrompt(?string $aiPrompt)
+ * @method string|null getGradeTypes()
+ * @method void setGradeTypes(?string $gradeTypes)
  * @method int getCreatedAt()
  * @method void setCreatedAt(int $createdAt)
  */
 class Course extends Entity {
+	/** Notenarten, die eine Lehrkraft je Kurs anhaken kann. */
+	public const GRADE_TYPES = ['hausuebungen', 'mitarbeit', 'tests', 'schularbeiten', 'ueberpruefungen'];
+
 	protected string $teacherUid = '';
 	protected string $groupId = '';
 	protected string $subject = '';
@@ -41,6 +46,7 @@ class Course extends Entity {
 	protected float $weightObservations = 10.0;
 	protected float $weightHomework = 5.0;
 	protected ?string $aiPrompt = null;
+	protected ?string $gradeTypes = null;
 	protected int $createdAt = 0;
 
 	public function __construct() {
@@ -51,6 +57,30 @@ class Course extends Entity {
 		$this->addType('weightObservations', 'float');
 		$this->addType('weightHomework', 'float');
 		$this->addType('createdAt', 'integer');
+	}
+
+	/**
+	 * @return list<string> angehakte Notenarten; ohne Auswahl (ältere Kurse) alle
+	 */
+	public function getGradeTypeList(): array {
+		$raw = $this->getGradeTypes();
+		if ($raw === null || $raw === '') {
+			return self::GRADE_TYPES;
+		}
+		return array_values(array_intersect(self::GRADE_TYPES, explode(',', $raw)));
+	}
+
+	/**
+	 * Prüft eine Auswahl aus der Anfrage.
+	 *
+	 * @return string|null Wert für setGradeTypes() oder null, wenn nichts Gültiges gewählt ist
+	 */
+	public static function normalizeGradeTypes(mixed $raw): ?string {
+		if (!is_array($raw)) {
+			return null;
+		}
+		$types = array_intersect(self::GRADE_TYPES, array_filter($raw, 'is_string'));
+		return $types !== [] ? implode(',', $types) : null;
 	}
 
 	public function toArray(): array {
@@ -66,6 +96,7 @@ class Course extends Entity {
 			'weightObservations' => $this->getWeightObservations(),
 			'weightHomework' => $this->getWeightHomework(),
 			'aiPrompt' => $this->getAiPrompt(),
+			'gradeTypes' => $this->getGradeTypeList(),
 			'createdAt' => $this->getCreatedAt(),
 		];
 	}

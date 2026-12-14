@@ -123,11 +123,21 @@ class CourseController extends Controller {
 			return new JSONResponse(['error' => 'Bitte mindestens einen Schüler auswählen.'], Http::STATUS_BAD_REQUEST);
 		}
 
+		// Ohne Angabe (ältere Clients) gelten alle Notenarten.
+		$rawGradeTypes = $this->request->getParam('gradeTypes', null);
+		$gradeTypes = Course::normalizeGradeTypes($rawGradeTypes);
+		if ($rawGradeTypes !== null && $gradeTypes === null) {
+			return new JSONResponse(['error' => 'Bitte mindestens eine Notenart auswählen.'], Http::STATUS_BAD_REQUEST);
+		}
+
 		$course = new Course();
 		$course->setTeacherUid($uid);
 		$course->setGroupId($className);
 		$course->setSubject($subject);
 		$course->setSchoolYear($schoolYear);
+		if ($gradeTypes !== null) {
+			$course->setGradeTypes($gradeTypes);
+		}
 		$course->setCreatedAt((int)(microtime(true) * 1000));
 
 		/** @var Course $saved */
@@ -287,6 +297,35 @@ class CourseController extends Controller {
 		} catch (RuntimeException $e) {
 			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_NOT_FOUND);
 		}
+	}
+
+	#[NoAdminRequired]
+	public function updateGradeTypes(int $id): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Notenarten ändern.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$course = $this->courseMapper->findById($id);
+		if ($course === null || $course->getTeacherUid() !== $uid) {
+			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		$gradeTypes = Course::normalizeGradeTypes($this->request->getParam('gradeTypes', null));
+		if ($gradeTypes === null) {
+			return new JSONResponse(['error' => 'Bitte mindestens eine Notenart auswählen.'], Http::STATUS_BAD_REQUEST);
+		}
+		$course->setGradeTypes($gradeTypes);
+		/** @var Course $updated */
+		$updated = $this->courseMapper->update($course);
+
+		$studentUids = $this->courseStudentMapper->findStudentUidsByCourseId($updated->getId());
+		$data = $updated->toArray();
+		$data['groupDisplayName'] = $updated->getGroupId();
+		$data['studentCount'] = count($studentUids);
+		$data['studentUids'] = $studentUids;
+
+		return new JSONResponse(['course' => $data]);
 	}
 
 	#[NoAdminRequired]

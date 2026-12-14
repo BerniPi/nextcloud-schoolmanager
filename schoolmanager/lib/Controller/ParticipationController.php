@@ -70,6 +70,8 @@ class ParticipationController extends Controller {
 		$studentUid = trim((string)$this->request->getParam('studentUid', ''));
 		$value = $this->request->getParam('value', null);
 		$commentRaw = $this->request->getParam('comment', null);
+		// Automatisch gespeicherte Kommentare dürfen den Eintrag nie wegschalten.
+		$commentOnly = filter_var($this->request->getParam('commentOnly', false), FILTER_VALIDATE_BOOLEAN);
 
 		if ($studentUid === '' || !$this->courseStudentMapper->isStudentInCourse($course->getId(), $studentUid)) {
 			return new JSONResponse(['error' => 'Schüler gehört nicht zu diesem Kurs.'], Http::STATUS_BAD_REQUEST);
@@ -99,7 +101,7 @@ class ParticipationController extends Controller {
 					$existing->setComment($comment);
 					$existing->setEntryDate($date);
 					$this->participationMapper->update($existing);
-				} else {
+				} elseif (!$commentOnly) {
 					// Same value and same comment again → toggle off (Notenmanager rule).
 					$this->participationMapper->deleteById($existing->getId());
 				}

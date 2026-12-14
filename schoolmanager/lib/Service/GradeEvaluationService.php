@@ -105,6 +105,7 @@ class GradeEvaluationService {
 		$students = [];
 		foreach ($studentUids as $studentUid) {
 			$performance = $this->buildPerformance($courseId, $studentUid, $countedAssessmentIds, $observationIds, $hueGradesByStudent);
+			$performance = $this->onlyGradeTypes($performance, $course->getGradeTypeList());
 			$breakdown = $this->gradingService->calculateGradeSuggestion($performance, $weights);
 			$earlyWarning = $this->gradingService->checkEarlyWarningSuggestion($breakdown, $performance, [
 				'currentDate' => $today,
@@ -400,6 +401,24 @@ class GradeEvaluationService {
 			'participation' => $this->participationEntryMapper->countByCourseStudent($courseId, $studentUid),
 			'observations' => $this->observationScoreMapper->findScoresByCourseStudent($studentUid, $observationIds),
 			'homeworkRatios' => $hueGradesByStudent[$studentUid] ?? [],
+		];
+	}
+
+	/**
+	 * Nicht angehakte Notenarten zählen weder für den Vorschlag noch für Frühwarnungen.
+	 *
+	 * @param array{schularbeitGrades: int[], testGrades: int[], participation: array{plus: int, tilde: int, minus: int}, observations: array<int, array{points: float, maxPoints: float}>, homeworkRatios: float[]} $performance
+	 * @param list<string> $gradeTypes
+	 * @return array{schularbeitGrades: int[], testGrades: int[], participation: array{plus: int, tilde: int, minus: int}, observations: array<int, array{points: float, maxPoints: float}>, homeworkRatios: float[]}
+	 */
+	private function onlyGradeTypes(array $performance, array $gradeTypes): array {
+		$has = static fn (string $type): bool => in_array($type, $gradeTypes, true);
+		return [
+			'schularbeitGrades' => $has('schularbeiten') ? $performance['schularbeitGrades'] : [],
+			'testGrades' => $has('tests') ? $performance['testGrades'] : [],
+			'participation' => $has('mitarbeit') ? $performance['participation'] : ['plus' => 0, 'tilde' => 0, 'minus' => 0],
+			'observations' => $has('ueberpruefungen') ? $performance['observations'] : [],
+			'homeworkRatios' => $has('hausuebungen') ? $performance['homeworkRatios'] : [],
 		];
 	}
 

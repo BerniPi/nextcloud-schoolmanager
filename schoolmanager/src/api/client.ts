@@ -4,6 +4,7 @@ import type {
   AssessmentRosterRow,
   AssessmentSummary,
   AssessmentType,
+  GradeType,
   ClassGroup,
   Course,
   CourseMaterialFile,
@@ -93,7 +94,7 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
 
 export const api = {
   getCourses: () => requestJson<{ courses: Course[] }>('/api/v1/courses'),
-  createCourse: (payload: { className: string; subject: string; schoolYear: string; studentUids: string[] }) =>
+  createCourse: (payload: { className: string; subject: string; schoolYear: string; gradeTypes: GradeType[]; studentUids: string[] }) =>
     requestJson<{ course: Course }>('/api/v1/courses', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -102,6 +103,11 @@ export const api = {
     requestJson<{ course: Course }>(`/api/v1/courses/${courseId}/students`, {
       method: 'PUT',
       body: JSON.stringify({ studentUids }),
+    }),
+  updateCourseGradeTypes: (courseId: number, gradeTypes: GradeType[]) =>
+    requestJson<{ course: Course }>(`/api/v1/courses/${courseId}/grade-types`, {
+      method: 'PUT',
+      body: JSON.stringify({ gradeTypes }),
     }),
   updateCourseAiPrompt: (id: number, aiPrompt: string) =>
     requestJson<{ course: Course }>(`/api/v1/courses/${id}/ai-prompt`, {
@@ -263,7 +269,7 @@ export const api = {
     ),
   setParticipation: (
     courseId: number,
-    payload: { studentUid: string; date?: string; value: ParticipationValue | null; comment?: string },
+    payload: { studentUid: string; date?: string; value: ParticipationValue | null; comment?: string; commentOnly?: boolean },
   ) =>
     requestJson<ParticipationWeek>(`/api/v1/courses/${courseId}/participation`, {
       method: 'POST',

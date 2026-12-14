@@ -33,6 +33,14 @@ Vollständiger Hausübungs- und Abgabe-Workflow:
 - Ändern sich Schlüssel oder Maximalpunkte einer Arbeit, werden gespeicherte Noten neu berechnet und Schüler mit geänderter Note benachrichtigt.
 - Vue liefert bei `type="number"` nach Eingabe Zahlen statt Texte → Werte nur über `parseThreshold()` lesen.
 
+### Notenarten je Kurs
+- Beim Anlegen des Kurses (später über „Notenarten“) wird angehakt, was der Kurs verwendet: `sm_courses.grade_types`, kommagetrennt, NULL = alle (`Course::GRADE_TYPES`, Migration `Version0014`).
+- Nicht angehakte Arten sind ausgeblendet und zählen weder für den Notenvorschlag noch für Frühwarnungen (`GradeEvaluationService::onlyGradeTypes`). Ihre Daten bleiben gespeichert.
+
+### Automatisches Speichern
+- Eingabetabellen speichern beim Verlassen eines Feldes, ohne Speichern-Knopf: immer über `src/utils/save-queue.ts` (streng nacheinander, Fehler je Schüler) und `SaveStatus.vue`. Nur senden, wenn sich etwas geändert hat; vor Laden oder Zurückgeben `queue.idle()` abwarten. Dialoge, Einstellungen und die Einzelkorrektur behalten ihre Knöpfe.
+- Mitarbeit: Gleicher Wert + gleicher Kommentar löscht den Eintrag (Toggle). Kommentare deshalb nur mit `commentOnly: true` senden.
+
 ### KI-Entwürfe
 - `ai_reviewed`-Ereignisse gehen nie an Schüler. `aiReviewSubmission` antwortet nach der Rückgabe mit 409 (Prüfung vor und nach der KI-Anfrage). Die externe HÜ-KI-API darf zurückgegebene Bewertungen weiterhin bewusst ändern (mit Benachrichtigung).
 

@@ -23,6 +23,9 @@ export interface ClassGroup {
   students: StudentOption[];
 }
 
+/** Notenarten, die je Kurs angehakt werden (Course::GRADE_TYPES). */
+export type GradeType = 'hausuebungen' | 'mitarbeit' | 'tests' | 'schularbeiten' | 'ueberpruefungen';
+
 export interface Course {
   id: number;
   teacherUid: string;
@@ -33,6 +36,7 @@ export interface Course {
   studentCount: number;
   studentUids?: string[];
   aiPrompt?: string | null;
+  gradeTypes: GradeType[];
   createdAt: number;
 }
 

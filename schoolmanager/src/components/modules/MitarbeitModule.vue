@@ -2,6 +2,8 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
 import { formatDateDe, formatNumber, participationLabel } from '../../utils/grades';
+import { createSaveQueue } from '../../utils/save-queue';
+import SaveStatus from './SaveStatus.vue';
 import type { Course, ParticipationValue, ParticipationWeek } from '../../types';
 
 const props = defineProps<{
@@ -9,9 +11,8 @@ const props = defineProps<{
 }>();
 
 const loading = ref(false);
-const savingUid = ref<string | null>(null);
 const error = ref<string | null>(null);
-const successMsg = ref<string | null>(null);
+const queue = createSaveQueue();
 const week = ref<ParticipationWeek | null>(null);
 const focusDate = ref<string>(todayIso());
 const commentDrafts = reactive<Record<string, string>>({});
@@ -51,6 +52,9 @@ function goToCurrentWeek() {
 
 async function loadWeek() {
   loading.value = true;
+  // Noch laufende Eingaben gehören zur bisherigen Woche.
+  await queue.idle();
+  queue.reset();
   error.value = null;
   try {
     week.value = await api.getParticipation(props.course.id, focusDate.value);
@@ -65,51 +69,44 @@ async function loadWeek() {
   }
 }
 
-async function setValue(studentUid: string, value: ParticipationValue) {
-  savingUid.value = studentUid;
-  error.value = null;
-  try {
-    week.value = await api.setParticipation(props.course.id, {
-      studentUid,
-      date: focusDate.value,
-      value,
-      comment: commentDrafts[studentUid] ?? '',
-    });
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Mitarbeit konnte nicht gespeichert werden.';
-  } finally {
-    savingUid.value = null;
-  }
-}
-
-async function saveComment(studentUid: string) {
-  const row = week.value?.students.find((s) => s.studentUid === studentUid);
-  if (!row) return;
-  if (row.value === null) {
-    error.value = 'Bitte zuerst einen Mitarbeitswert (+ / ~ / −) setzen, bevor du einen Kommentar speicherst.';
-    return;
-  }
-  savingUid.value = studentUid;
-  error.value = null;
-  try {
-    week.value = await api.setParticipation(props.course.id, {
-      studentUid,
-      date: focusDate.value,
-      value: row.value,
-      comment: commentDrafts[studentUid] ?? '',
-    });
-    successMsg.value = `Kommentar für ${row.displayName} gespeichert.`;
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Kommentar konnte nicht gespeichert werden.';
-  } finally {
-    savingUid.value = null;
-  }
+function setValue(studentUid: string, value: ParticipationValue) {
+  save(studentUid, value, false);
 }
 
 function commentChanged(studentUid: string): boolean {
   const row = week.value?.students.find((s) => s.studentUid === studentUid);
-  if (!row) return false;
-  return (commentDrafts[studentUid] ?? '') !== (row.comment ?? '');
+  return !!row && (commentDrafts[studentUid] ?? '').trim() !== (row.comment ?? '');
+}
+
+/** Ohne Mitarbeitswert gibt es keinen Eintrag; der Kommentar geht dann mit dem Wert mit. */
+function saveComment(studentUid: string) {
+  const row = week.value?.students.find((s) => s.studentUid === studentUid);
+  if (!row || row.value === null || !commentChanged(studentUid)) return;
+  save(studentUid, row.value, true);
+}
+
+function save(studentUid: string, value: ParticipationValue, commentOnly: boolean) {
+  const courseId = props.course.id;
+  const date = focusDate.value;
+  void queue.enqueue(studentUid, async () => {
+    const row = week.value?.students.find((s) => s.studentUid === studentUid);
+    if (commentOnly && (!row?.value || !commentChanged(studentUid))) return;
+    const comment = commentDrafts[studentUid] ?? '';
+    try {
+      const res = await api.setParticipation(courseId, {
+        studentUid,
+        date,
+        value: commentOnly ? row!.value : value,
+        comment,
+        commentOnly,
+      });
+      week.value = res;
+      const saved = res.students.find((s) => s.studentUid === studentUid);
+      if (saved?.value && commentDrafts[studentUid] === comment) commentDrafts[studentUid] = saved.comment ?? '';
+    } catch (e) {
+      throw new Error(`${row?.displayName ?? studentUid}: ${e instanceof Error ? e.message : 'Mitarbeit konnte nicht gespeichert werden.'}`);
+    }
+  });
 }
 
 const weekRangeLabel = computed(() => {
@@ -126,7 +123,6 @@ const currentWeekIsPast = computed(() => {
 <template>
   <div>
     <div v-if="error" class="sm-alert sm-alert-error">{{ error }}</div>
-    <div v-if="successMsg" class="sm-alert sm-alert-success">{{ successMsg }}</div>
 
     <div class="sm-card">
       <div class="sm-row-between" style="margin-bottom: 10px">
@@ -164,6 +160,7 @@ const currentWeekIsPast = computed(() => {
           </div>
         </div>
 
+        <SaveStatus :queue="queue" />
         <div class="sm-table-wrap">
           <table class="sm-table">
             <thead>
@@ -192,7 +189,6 @@ const currentWeekIsPast = computed(() => {
                       class="sm-grade-pill"
                       :class="{ selected: st.value === val }"
                       :title="`Mitarbeit: ${participationLabel(val)}`"
-                      :disabled="savingUid === st.studentUid"
                       @click="setValue(st.studentUid, val)"
                     >
                       {{ participationLabel(val) }}
@@ -200,23 +196,17 @@ const currentWeekIsPast = computed(() => {
                   </div>
                 </td>
                 <td style="min-width: 220px">
-                  <div class="sm-flex-gap" style="flex-wrap: nowrap">
-                    <input
-                      v-model="commentDrafts[st.studentUid]"
-                      type="text"
-                      class="sm-input"
-                      placeholder="Kommentar …"
-                      maxlength="512"
-                      @keydown.enter.prevent="saveComment(st.studentUid)"
-                    />
-                    <button
-                      type="button"
-                      class="sm-btn sm-btn-sm"
-                      :disabled="st.value === null || !commentChanged(st.studentUid) || savingUid === st.studentUid"
-                      @click="saveComment(st.studentUid)"
-                    >
-                      {{ savingUid === st.studentUid ? '…' : 'Speichern' }}
-                    </button>
+                  <input
+                    v-model="commentDrafts[st.studentUid]"
+                    type="text"
+                    class="sm-input"
+                    placeholder="Kommentar …"
+                    maxlength="512"
+                    @keydown.enter.prevent="saveComment(st.studentUid)"
+                    @blur="saveComment(st.studentUid)"
+                  />
+                  <div v-if="st.value === null && commentChanged(st.studentUid)" class="sm-muted" style="font-size: 12px">
+                    Wird zusammen mit + / ~ / − gespeichert.
                   </div>
                 </td>
                 <td class="sm-muted">

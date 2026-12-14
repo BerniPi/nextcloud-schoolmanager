@@ -103,7 +103,7 @@ function closeRoster() {
 function openCreateModal() {
   editingAssessmentId.value = null;
   assessmentForm.title = '';
-  assessmentForm.type = 'schularbeit';
+  assessmentForm.type = hasSchularbeiten.value ? 'schularbeit' : 'test';
   assessmentForm.date = todayIso();
   error.value = null;
   assessmentForm.maxPoints = '20';
@@ -353,6 +353,19 @@ function todayIso(): string {
   return `${y}-${m}-${d}`;
 }
 
+const hasTests = computed(() => props.course.gradeTypes.includes('tests'));
+const hasSchularbeiten = computed(() => props.course.gradeTypes.includes('schularbeiten'));
+const moduleLabel = computed(() =>
+  hasTests.value && hasSchularbeiten.value ? 'Tests & Schularbeiten' : hasTests.value ? 'Tests' : 'Schularbeiten',
+);
+/** Nur angehakte Notenarten; die Art einer bestehenden Arbeit bleibt wählbar. */
+const typeOptions = computed(() => {
+  const types: AssessmentType[] = [];
+  if (hasSchularbeiten.value) types.push('schularbeit');
+  if (hasTests.value) types.push('test', 'wiederholung');
+  return types.includes(assessmentForm.type) ? types : [...types, assessmentForm.type];
+});
+
 const activeTemplate = computed(
   () => templates.value.find((t) => t.id === selectedTemplateId.value) ?? null,
 );
@@ -403,7 +416,7 @@ const templateMaxPointsHint = computed(() => {
       <div class="sm-card">
         <div class="sm-row-between">
           <div>
-            <h3 style="margin: 0 0 4px; font-size: 17px">Tests &amp; Schularbeiten</h3>
+            <h3 style="margin: 0 0 4px; font-size: 17px">{{ moduleLabel }}</h3>
             <p class="sm-muted" style="margin: 0; font-size: 13px">
               Punkte eintragen → Note wird automatisch per Notenschlüssel berechnet. Rücklauf: unterschriebene
               Arbeiten bis zur Frist zurückverfolgen.
@@ -480,9 +493,7 @@ const templateMaxPointsHint = computed(() => {
             <div class="sm-field" style="flex: 1">
               <label>Art der Arbeit</label>
               <select v-model="assessmentForm.type" class="sm-select">
-                <option value="schularbeit">Schularbeit</option>
-                <option value="test">Test</option>
-                <option value="wiederholung">Wiederholung</option>
+                <option v-for="type in typeOptions" :key="type" :value="type">{{ assessmentTypeLabel(type) }}</option>
               </select>
             </div>
             <div class="sm-field" style="flex: 1">

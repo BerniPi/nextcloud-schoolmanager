@@ -10,13 +10,14 @@ export function pointsNavigationStep(event: KeyboardEvent): 1 | -1 | null {
   return null;
 }
 
-/** Focuses the neighbouring enabled `input[data-points]` of the same table. */
-export function focusNeighbourPoints(current: HTMLInputElement, step: 1 | -1): void {
+/** Focuses the neighbouring enabled `input[data-points]` of the same table; false at its end. */
+export function focusNeighbourPoints(current: HTMLInputElement, step: 1 | -1): boolean {
   const inputs = Array.from(
     current.closest('tbody')?.querySelectorAll<HTMLInputElement>('input[data-points]:not(:disabled)') ?? [],
   );
   const target = inputs[inputs.indexOf(current) + step];
-  if (!target) return;
+  if (!target) return false;
   target.focus();
   target.select();
+  return true;
 }

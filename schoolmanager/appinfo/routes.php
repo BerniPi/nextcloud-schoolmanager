@@ -11,6 +11,7 @@ return [
 		['name' => 'course#index', 'url' => '/api/v1/courses', 'verb' => 'GET'],
 		['name' => 'course#create', 'url' => '/api/v1/courses', 'verb' => 'POST'],
 		['name' => 'course#updateStudents', 'url' => '/api/v1/courses/{id}/students', 'verb' => 'PUT'],
+		['name' => 'course#updateGradeTypes', 'url' => '/api/v1/courses/{id}/grade-types', 'verb' => 'PUT'],
 		['name' => 'course#updateAiPrompt', 'url' => '/api/v1/courses/{id}/ai-prompt', 'verb' => 'PUT'],
 		['name' => 'course#destroy', 'url' => '/api/v1/courses/{id}', 'verb' => 'DELETE'],
 		['name' => 'course#materials', 'url' => '/api/v1/courses/{id}/materials', 'verb' => 'GET'],

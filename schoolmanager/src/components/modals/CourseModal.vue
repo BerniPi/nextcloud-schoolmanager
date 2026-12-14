@@ -6,7 +6,8 @@
 // ---------------------------------------------------------------------------
 import { reactive, ref } from 'vue';
 import { api } from '../../api/client';
-import type { ClassGroup, Course } from '../../types';
+import type { ClassGroup, Course, GradeType } from '../../types';
+import GradeTypePicker from './GradeTypePicker.vue';
 import StudentPicker from './StudentPicker.vue';
 
 const props = defineProps<{
@@ -21,6 +22,8 @@ const show = ref(false);
 const creating = ref(false);
 const error = ref<string | null>(null);
 const newCourse = reactive({ className: '', subject: '', schoolYear: '2026/27' });
+const ALL_GRADE_TYPES: GradeType[] = ['hausuebungen', 'mitarbeit', 'tests', 'schularbeiten', 'ueberpruefungen'];
+const gradeTypes = ref<GradeType[]>([...ALL_GRADE_TYPES]);
 const selectedUids = ref<string[]>([]);
 const initialGroupFilter = ref('');
 
@@ -28,6 +31,7 @@ function open() {
   newCourse.className = '';
   newCourse.subject = '';
   newCourse.schoolYear = '2026/27';
+  gradeTypes.value = [...ALL_GRADE_TYPES];
   selectedUids.value = [];
   initialGroupFilter.value = '';
   error.value = null;
@@ -48,6 +52,10 @@ async function createCourse() {
     error.value = 'Bitte Bezeichnung, Fach und mindestens einen Schüler angeben.';
     return;
   }
+  if (gradeTypes.value.length === 0) {
+    error.value = 'Bitte mindestens eine Notenart anhaken.';
+    return;
+  }
   creating.value = true;
   error.value = null;
   try {
@@ -55,6 +63,7 @@ async function createCourse() {
       className: newCourse.className.trim(),
       subject: newCourse.subject.trim(),
       schoolYear: newCourse.schoolYear.trim() || '2026/27',
+      gradeTypes: gradeTypes.value,
       studentUids: selectedUids.value,
     });
     show.value = false;
@@ -98,6 +107,8 @@ defineExpose({ open });
             <input v-model="newCourse.schoolYear" type="text" class="sm-input" placeholder="2026/27" required />
           </div>
         </div>
+
+        <GradeTypePicker v-model="gradeTypes" />
 
         <div class="sm-field">
           <label>Schüler auswählen ({{ selectedUids.length }} ausgewählt)</label>
