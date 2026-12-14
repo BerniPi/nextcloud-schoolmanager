@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api } from '../api/client';
-import type { RotationDeg } from '../utils/document-scanner';
+import { detectDocumentCornersForFile, type QuadCorners, type RotationDeg } from '../utils/document-scanner';
+import DocumentCropModal from './DocumentCropModal.vue';
 import {
   ALLOWED_EXTENSIONS,
   formatDueDate,
@@ -31,6 +32,28 @@ const sidebarOpen = ref(false);
 const expandedRounds = ref<Record<number, boolean>>({});
 const applyDocFilter = ref(true);
 const autoPortrait = ref(true);
+const autoCrop = ref(true);
+const isMobileCameraDevice = ref(
+  typeof window !== 'undefined' &&
+    (window.matchMedia?.('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)),
+);
+
+function onVisibilityChange() {
+  if (
+    typeof document !== 'undefined' &&
+    document.visibilityState === 'visible' &&
+    uploadingRoundId.value === null &&
+    mergingRoundId.value === null
+  ) {
+    void loadRounds();
+  }
+}
+
+onMounted(() => {
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
+});
 
 interface StagedItem {
   id: string;
@@ -38,11 +61,22 @@ interface StagedItem {
   file: File;
   previewUrl: string | null;
   rotationDeg: RotationDeg;
+  cropCorners: QuadCorners | null;
+  cropSource: 'none' | 'auto' | 'manual';
 }
 
 const stagedByRound = ref<Record<number, StagedItem[]>>({});
+const cropTarget = ref<{ roundId: number; itemId: string } | null>(null);
+
+const activeCropItem = computed(() => {
+  if (!cropTarget.value) return null;
+  return getStaged(cropTarget.value.roundId).find((i) => i.id === cropTarget.value!.itemId) ?? null;
+});
 
 onBeforeUnmount(() => {
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+  }
   for (const items of Object.values(stagedByRound.value)) {
     for (const item of items) {
       if (item.previewUrl) {
@@ -190,6 +224,7 @@ async function removeFile(round: HueRound, fileId: number, fileName: string) {
     successMsg.value = `Datei „${fileName}“ entfernt.`;
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Datei konnte nicht entfernt werden.';
+    await loadRounds();
   }
 }
 
@@ -218,6 +253,26 @@ function isRoundBusy(roundId: number): boolean {
   return uploadingRoundId.value === roundId || mergingRoundId.value === roundId;
 }
 
+function runAutoDetectForItem(roundId: number, itemId: string, file: File, rotationDeg: RotationDeg) {
+  void detectDocumentCornersForFile(file, rotationDeg, autoPortrait.value)
+    .then((detected) => {
+      if (!detected) return;
+      const list = stagedByRound.value[roundId];
+      if (!list) return;
+      stagedByRound.value = {
+        ...stagedByRound.value,
+        [roundId]: list.map((item) =>
+          item.id === itemId && item.cropSource === 'none'
+            ? { ...item, cropCorners: detected, cropSource: 'auto' }
+            : item,
+        ),
+      };
+    })
+    .catch(() => {
+      // Ignore auto-detect failures; user can still crop manually
+    });
+}
+
 function addFilesToRound(round: HueRound, fileList: FileList | File[] | null | undefined) {
   const files = fileList ? Array.from(fileList) : [];
   if (files.length === 0) return;
@@ -227,6 +282,7 @@ function addFilesToRound(round: HueRound, fileList: FileList | File[] | null | u
 
   const current = [...getStaged(round.id)];
   const otherFiles: File[] = [];
+  const newlyAddedImages: StagedItem[] = [];
 
   for (const file of files) {
     const validationError = validateUploadFile(file, props.maxUploadMb);
@@ -236,13 +292,17 @@ function addFilesToRound(round: HueRound, fileList: FileList | File[] | null | u
     }
 
     if (isImageFile(file)) {
-      current.push({
+      const item: StagedItem = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
         kind: 'image',
         file,
         previewUrl: URL.createObjectURL(file),
         rotationDeg: 0,
-      });
+        cropCorners: null,
+        cropSource: 'none',
+      };
+      current.push(item);
+      newlyAddedImages.push(item);
     } else if (isPdfFile(file)) {
       current.push({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
@@ -250,6 +310,8 @@ function addFilesToRound(round: HueRound, fileList: FileList | File[] | null | u
         file,
         previewUrl: null,
         rotationDeg: 0,
+        cropCorners: null,
+        cropSource: 'none',
       });
     } else {
       otherFiles.push(file);
@@ -261,18 +323,44 @@ function addFilesToRound(round: HueRound, fileList: FileList | File[] | null | u
     [round.id]: current,
   };
 
+  for (const imgItem of newlyAddedImages) {
+    runAutoDetectForItem(round.id, imgItem.id, imgItem.file, imgItem.rotationDeg);
+  }
+
   if (otherFiles.length > 0) {
     void handleFilesUpload(round, otherFiles);
   }
 }
 
 function rotateStagedItem(roundId: number, itemId: string) {
+  let rotatedItem: StagedItem | null = null;
   const items = getStaged(roundId).map((item) => {
     if (item.id !== itemId) return item;
     const nextRot = ((item.rotationDeg + 90) % 360) as RotationDeg;
-    return { ...item, rotationDeg: nextRot };
+    rotatedItem = { ...item, rotationDeg: nextRot, cropCorners: null, cropSource: 'none' };
+    return rotatedItem;
   });
   stagedByRound.value = { ...stagedByRound.value, [roundId]: items };
+  if (rotatedItem && autoCrop.value) {
+    const target: StagedItem = rotatedItem;
+    runAutoDetectForItem(roundId, target.id, target.file, target.rotationDeg);
+  }
+}
+
+function openCropModal(roundId: number, itemId: string) {
+  cropTarget.value = { roundId, itemId };
+}
+
+function applyCropToStagedItem(corners: QuadCorners | null) {
+  if (!cropTarget.value) return;
+  const { roundId, itemId } = cropTarget.value;
+  const items = getStaged(roundId).map((item) =>
+    item.id === itemId
+      ? { ...item, cropCorners: corners, cropSource: corners ? ('manual' as const) : ('none' as const) }
+      : item,
+  );
+  stagedByRound.value = { ...stagedByRound.value, [roundId]: items };
+  cropTarget.value = null;
 }
 
 function moveStagedItem(roundId: number, index: number, delta: -1 | 1) {
@@ -323,6 +411,10 @@ async function submitStagedPdf(round: HueRound) {
             file: item.file,
             rotationDeg: item.rotationDeg,
             autoPortrait: autoPortrait.value,
+            cropCorners:
+              item.cropSource === 'manual' || (item.cropSource === 'auto' && autoCrop.value)
+                ? item.cropCorners
+                : null,
           }
         : {
             kind: 'pdf',
@@ -330,7 +422,11 @@ async function submitStagedPdf(round: HueRound) {
           },
     );
 
-    const safeTitle = round.title.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'Hausuebung';
+    const safeTitle =
+      round.title
+        .replace(/[\\/:*?"<>|]+/g, '_')
+        .trim()
+        .replace(/\.+$/, '') || 'Hausuebung';
     const mergedPdf = await mergeImagesAndPdfsToPdf(sources, {
       applyDocFilter: applyDocFilter.value,
       fileName: `${safeTitle}.pdf`,
@@ -649,10 +745,14 @@ function onDrop(round: HueRound, event: DragEvent) {
               @drop="onDrop(round, $event)"
             >
               <div style="margin-bottom: 10px; font-size: 14px">
-                Fotos oder PDFs hierher ziehen, fotografieren oder auswählen – werden zu 1 PDF zusammengefasst
+                {{
+                  isMobileCameraDevice
+                    ? 'Fotos oder PDFs hierher ziehen, fotografieren oder auswählen – werden zu 1 PDF zusammengefasst'
+                    : 'Dateien oder Bilder hierher ziehen oder auswählen – Bilder & PDFs werden zu 1 PDF zusammengefasst'
+                }}
               </div>
               <div class="sm-flex-gap" style="justify-content: center; flex-wrap: wrap">
-                <label class="sm-btn sm-btn-primary sm-btn-sm">
+                <label v-if="isMobileCameraDevice" class="sm-btn sm-btn-primary sm-btn-sm">
                   <svg
                     width="15"
                     height="15"
@@ -679,7 +779,7 @@ function onDrop(round: HueRound, event: DragEvent) {
                   />
                 </label>
 
-                <label class="sm-btn sm-btn-sm">
+                <label class="sm-btn sm-btn-sm" :class="{ 'sm-btn-primary': !isMobileCameraDevice }">
                   <span>Dateien auswählen</span>
                   <input
                     type="file"
@@ -750,11 +850,23 @@ function onDrop(round: HueRound, event: DragEvent) {
                       <div class="sm-muted" style="font-size: 12px">
                         {{ formatFileSize(item.file.size) }}
                         <span v-if="item.kind === 'image' && item.rotationDeg !== 0"> · {{ item.rotationDeg }}° gedreht</span>
+                        <span v-if="item.kind === 'image' && item.cropSource === 'manual'"> · Zugeschnitten</span>
+                        <span v-else-if="item.kind === 'image' && item.cropSource === 'auto' && autoCrop"> · Auto-Zuschnitt</span>
                       </div>
                     </div>
                   </div>
 
-                  <div class="sm-flex-gap" style="flex-shrink: 0">
+                  <div class="sm-flex-gap" style="flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end">
+                    <button
+                      v-if="item.kind === 'image'"
+                      type="button"
+                      class="sm-btn sm-btn-sm"
+                      title="Zuschneiden &amp; Trapezkorrektur"
+                      :disabled="isRoundBusy(round.id)"
+                      @click="openCropModal(round.id, item.id)"
+                    >
+                      Zuschneiden
+                    </button>
                     <button
                       v-if="item.kind === 'image'"
                       type="button"
@@ -805,6 +917,10 @@ function onDrop(round: HueRound, event: DragEvent) {
                   <input v-model="autoPortrait" type="checkbox" :disabled="isRoundBusy(round.id)" />
                   <span>Querformat automatisch aufrecht drehen</span>
                 </label>
+                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer">
+                  <input v-model="autoCrop" type="checkbox" :disabled="isRoundBusy(round.id)" />
+                  <span>Blatt automatisch zuschneiden &amp; entzerren</span>
+                </label>
               </div>
 
               <button
@@ -822,5 +938,15 @@ function onDrop(round: HueRound, event: DragEvent) {
         </template>
       </div>
     </main>
+
+    <DocumentCropModal
+      v-if="cropTarget && activeCropItem && activeCropItem.kind === 'image'"
+      :file="activeCropItem.file"
+      :rotation-deg="activeCropItem.rotationDeg"
+      :auto-portrait="autoPortrait"
+      :initial-corners="activeCropItem.cropCorners"
+      @close="cropTarget = null"
+      @apply="applyCropToStagedItem"
+    />
   </div>
 </template>

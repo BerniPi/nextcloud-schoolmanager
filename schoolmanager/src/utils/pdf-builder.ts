@@ -1,5 +1,5 @@
 import { PDFDocument } from 'pdf-lib';
-import { processImageToJpegBytes, type RotationDeg } from './document-scanner';
+import { processImageToJpegBytes, type QuadCorners, type RotationDeg } from './document-scanner';
 
 export type StagedPdfSource =
 	| {
@@ -7,6 +7,7 @@ export type StagedPdfSource =
 			file: File;
 			rotationDeg: RotationDeg;
 			autoPortrait: boolean;
+			cropCorners?: QuadCorners | null;
 	  }
 	| {
 			kind: 'pdf';
@@ -47,6 +48,7 @@ export async function mergeImagesAndPdfsToPdf(
 				applyDocFilter: options.applyDocFilter,
 				rotationDeg: source.rotationDeg,
 				autoPortrait: source.autoPortrait,
+				cropCorners: source.cropCorners,
 			});
 
 			const embedded = await merged.embedJpg(bytes);
