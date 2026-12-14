@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OCA\SchoolManager\Controller;
 
 use OCA\SchoolManager\AppInfo\Application;
+use OCA\SchoolManager\Service\AiReviewService;
 use OCA\SchoolManager\Service\HueFileService;
 use OCA\SchoolManager\Service\RoleService;
 use OCP\AppFramework\Controller;
@@ -13,6 +14,7 @@ use OCP\AppFramework\Http\JSONResponse;
 use OCP\IConfig;
 use OCP\IRequest;
 use OCP\IUserSession;
+use RuntimeException;
 
 class SettingsController extends Controller {
 	public function __construct(
@@ -21,6 +23,7 @@ class SettingsController extends Controller {
 		private readonly IConfig $config,
 		private readonly RoleService $roleService,
 		private readonly HueFileService $fileService,
+		private readonly AiReviewService $aiReviewService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -32,11 +35,11 @@ class SettingsController extends Controller {
 		}
 
 		$apiKey = trim($this->config->getAppValue(Application::APP_ID, 'hue_api_key', ''));
-		return new JSONResponse([
+		return new JSONResponse(array_merge([
 			'teacherGroup' => $this->roleService->getTeacherGroup(),
 			'maxUploadMb' => $this->fileService->getMaxUploadMb(),
 			'hasHueApiKey' => $apiKey !== '',
-		]);
+		], $this->aiReviewService->getAdminSettings()));
 	}
 
 	public function update(): JSONResponse {
@@ -73,11 +76,44 @@ class SettingsController extends Controller {
 
 		$apiKey = trim($this->config->getAppValue(Application::APP_ID, 'hue_api_key', ''));
 
-		return new JSONResponse([
+		try {
+			$aiSettings = $this->aiReviewService->saveAdminSettings([
+				'aiEnabled' => $this->request->getParam('aiEnabled'),
+				'aiBaseUrl' => $this->request->getParam('aiBaseUrl'),
+				'aiModel' => $this->request->getParam('aiModel'),
+				'aiSystemPrompt' => $this->request->getParam('aiSystemPrompt'),
+				'aiApiKey' => $this->request->getParam('aiApiKey'),
+				'clearAiApiKey' => $this->request->getParam('clearAiApiKey'),
+			]);
+		} catch (RuntimeException $e) {
+			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+		}
+
+		return new JSONResponse(array_merge([
 			'teacherGroup' => $this->roleService->getTeacherGroup(),
 			'maxUploadMb' => $this->fileService->getMaxUploadMb(),
 			'hasHueApiKey' => $apiKey !== '',
 			'generatedHueApiKey' => $generatedKey,
-		]);
+		], $aiSettings));
+	}
+
+	public function testAi(): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isAdmin($uid)) {
+			return new JSONResponse(['error' => 'Nur Admins dürfen KI-Einstellungen testen.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$overrideUrl = $this->request->getParam('aiBaseUrl');
+		$overrideKey = $this->request->getParam('aiApiKey');
+
+		try {
+			$res = $this->aiReviewService->testConnection(
+				$overrideUrl !== null ? (string)$overrideUrl : null,
+				$overrideKey !== null ? (string)$overrideKey : null,
+			);
+			return new JSONResponse($res);
+		} catch (RuntimeException $e) {
+			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+		}
 	}
 }

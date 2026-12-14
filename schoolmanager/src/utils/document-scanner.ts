@@ -562,6 +562,58 @@ export async function renderOrientedPreview(
 	}
 }
 
+export async function renderStagedThumbnail(
+	file: File,
+	options: {
+		rotationDeg: RotationDeg;
+		autoPortrait: boolean;
+		cropCorners?: QuadCorners | null;
+	},
+): Promise<string> {
+	const bitmap = await decodeImageBitmap(file);
+	try {
+		const hasCrop = !!options.cropCorners;
+		const { canvas: srcCanvas, ctx: srcCtx, width: srcW, height: srcH } = drawOrientedBitmap(
+			bitmap,
+			options.rotationDeg,
+			options.autoPortrait,
+			hasCrop ? 700 : 240,
+			hasCrop ? 900 : 320,
+		);
+
+		let outCanvas = srcCanvas;
+		if (options.cropCorners) {
+			const srcImageData = srcCtx.getImageData(0, 0, srcW, srcH);
+			const rawDims = computeWarpedDimensions(srcW, srcH, options.cropCorners);
+			const thumbScale = Math.min(1, 240 / rawDims.width, 320 / rawDims.height);
+			const dstW = Math.max(1, Math.round(rawDims.width * thumbScale));
+			const dstH = Math.max(1, Math.round(rawDims.height * thumbScale));
+			const warpedBytes = warpPerspectiveImageData(
+				srcImageData.data,
+				srcW,
+				srcH,
+				options.cropCorners,
+				dstW,
+				dstH,
+			);
+			outCanvas = document.createElement('canvas');
+			outCanvas.width = dstW;
+			outCanvas.height = dstH;
+			const outCtx = outCanvas.getContext('2d');
+			if (!outCtx) {
+				throw new Error('Canvas 2D context is not available');
+			}
+			const outImageData = outCtx.createImageData(dstW, dstH);
+			outImageData.data.set(warpedBytes);
+			outCtx.putImageData(outImageData, 0, 0);
+		}
+
+		return outCanvas.toDataURL('image/jpeg', 0.8);
+	} finally {
+		bitmap.close();
+	}
+}
+
 export async function processImageToJpegBytes(
 	file: File,
 	options: ProcessImageOptions,

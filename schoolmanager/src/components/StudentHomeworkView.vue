@@ -1,7 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api } from '../api/client';
-import { detectDocumentCornersForFile, type QuadCorners, type RotationDeg } from '../utils/document-scanner';
+import {
+  detectDocumentCornersForFile,
+  renderStagedThumbnail,
+  type QuadCorners,
+  type RotationDeg,
+} from '../utils/document-scanner';
 import DocumentCropModal from './DocumentCropModal.vue';
 import {
   ALLOWED_EXTENSIONS,
@@ -30,7 +35,6 @@ const mergingRoundId = ref<number | null>(null);
 const draggingRoundId = ref<number | null>(null);
 const sidebarOpen = ref(false);
 const expandedRounds = ref<Record<number, boolean>>({});
-const applyDocFilter = ref(true);
 const autoPortrait = ref(true);
 const autoCrop = ref(true);
 const isMobileCameraDevice = ref(
@@ -60,6 +64,7 @@ interface StagedItem {
   kind: 'image' | 'pdf';
   file: File;
   previewUrl: string | null;
+  thumbDataUrl: string | null;
   rotationDeg: RotationDeg;
   rotationManual: boolean;
   cropCorners: QuadCorners | null;
@@ -254,6 +259,40 @@ function isRoundBusy(roundId: number): boolean {
   return uploadingRoundId.value === roundId || mergingRoundId.value === roundId;
 }
 
+function refreshThumbnailForItem(roundId: number, itemId: string) {
+  const item = getStaged(roundId).find((i) => i.id === itemId);
+  if (!item || item.kind !== 'image') return;
+  const effectiveCrop =
+    item.cropSource === 'manual' || (item.cropSource === 'auto' && autoCrop.value) ? item.cropCorners : null;
+  void renderStagedThumbnail(item.file, {
+    rotationDeg: item.rotationDeg,
+    autoPortrait: item.rotationManual ? false : autoPortrait.value,
+    cropCorners: effectiveCrop,
+  })
+    .then((dataUrl) => {
+      const list = stagedByRound.value[roundId];
+      if (!list) return;
+      stagedByRound.value = {
+        ...stagedByRound.value,
+        [roundId]: list.map((i) => (i.id === itemId ? { ...i, thumbDataUrl: dataUrl } : i)),
+      };
+    })
+    .catch(() => {
+      // Fallback to object URL preview
+    });
+}
+
+watch([autoPortrait, autoCrop], () => {
+  for (const [roundIdStr, items] of Object.entries(stagedByRound.value)) {
+    const rId = Number(roundIdStr);
+    for (const item of items) {
+      if (item.kind === 'image') {
+        refreshThumbnailForItem(rId, item.id);
+      }
+    }
+  }
+});
+
 function runAutoDetectForItem(
   roundId: number,
   itemId: string,
@@ -274,6 +313,7 @@ function runAutoDetectForItem(
             : item,
         ),
       };
+      refreshThumbnailForItem(roundId, itemId);
     })
     .catch(() => {
       // Ignore auto-detect failures; user can still crop manually
@@ -304,6 +344,7 @@ function addFilesToRound(round: HueRound, fileList: FileList | File[] | null | u
         kind: 'image',
         file,
         previewUrl: URL.createObjectURL(file),
+        thumbDataUrl: null,
         rotationDeg: 0,
         rotationManual: false,
         cropCorners: null,
@@ -317,6 +358,7 @@ function addFilesToRound(round: HueRound, fileList: FileList | File[] | null | u
         kind: 'pdf',
         file,
         previewUrl: null,
+        thumbDataUrl: null,
         rotationDeg: 0,
         rotationManual: false,
         cropCorners: null,
@@ -333,6 +375,7 @@ function addFilesToRound(round: HueRound, fileList: FileList | File[] | null | u
   };
 
   for (const imgItem of newlyAddedImages) {
+    refreshThumbnailForItem(round.id, imgItem.id);
     runAutoDetectForItem(round.id, imgItem.id, imgItem.file, imgItem.rotationDeg, autoPortrait.value);
   }
 
@@ -350,6 +393,7 @@ function rotateStagedItem(roundId: number, itemId: string) {
     return rotatedItem;
   });
   stagedByRound.value = { ...stagedByRound.value, [roundId]: items };
+  refreshThumbnailForItem(roundId, itemId);
   if (rotatedItem && autoCrop.value) {
     const target: StagedItem = rotatedItem;
     runAutoDetectForItem(roundId, target.id, target.file, target.rotationDeg, false);
@@ -380,6 +424,7 @@ function applyCropToStagedItem(payload: {
   );
   stagedByRound.value = { ...stagedByRound.value, [roundId]: items };
   cropTarget.value = null;
+  refreshThumbnailForItem(roundId, itemId);
 }
 
 function moveStagedItem(roundId: number, index: number, delta: -1 | 1) {
@@ -447,7 +492,7 @@ async function submitStagedPdf(round: HueRound) {
         .trim()
         .replace(/\.+$/, '') || 'Hausuebung';
     const mergedPdf = await mergeImagesAndPdfsToPdf(sources, {
-      applyDocFilter: applyDocFilter.value,
+      applyDocFilter: false,
       fileName: `${safeTitle}.pdf`,
     });
 
@@ -657,20 +702,30 @@ function onDrop(round: HueRound, event: DragEvent) {
                 </span>
               </div>
 
-              <label
-                v-if="!isCompleted(round) && !isUploadLocked(round)"
-                class="sm-btn sm-btn-sm"
-              >
-                <span>{{ uploadingRoundId === round.id ? 'Lädt …' : '+ Weitere Datei' }}</span>
-                <input
-                  type="file"
-                  multiple
-                  :accept="ALLOWED_EXTENSIONS.join(',')"
-                  :disabled="uploadingRoundId === round.id"
-                  style="display: none"
-                  @change="onInputChange(round, $event)"
-                />
-              </label>
+              <div v-if="!isCompleted(round) && !isUploadLocked(round)" class="sm-flex-gap" style="flex-wrap: wrap">
+                <label v-if="isMobileCameraDevice" class="sm-btn sm-btn-primary sm-btn-sm">
+                  <span>+ Foto</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    :disabled="isRoundBusy(round.id)"
+                    style="display: none"
+                    @change="onOpenInputChange(round, $event)"
+                  />
+                </label>
+                <label class="sm-btn sm-btn-sm">
+                  <span>{{ isRoundBusy(round.id) ? 'Lädt …' : '+ Weitere Datei' }}</span>
+                  <input
+                    type="file"
+                    multiple
+                    :accept="ALLOWED_EXTENSIONS.join(',')"
+                    :disabled="isRoundBusy(round.id)"
+                    style="display: none"
+                    @change="onOpenInputChange(round, $event)"
+                  />
+                </label>
+              </div>
             </div>
 
             <div
@@ -814,12 +869,13 @@ function onDrop(round: HueRound, event: DragEvent) {
                 Erlaubt: PDF, Bilder (als PDF), DOCX, ODT, TXT · max. {{ maxUploadMb }} MB
               </div>
             </div>
+          </template>
 
-            <!-- Staged pages queue for PDF merge -->
-            <div
-              v-if="!isUploadLocked(round) && getStaged(round.id).length > 0"
-              style="margin-top: 12px; padding: 12px; border-radius: 8px; border: 1px solid var(--sm-border-dark); background: var(--sm-bg-hover)"
-            >
+          <!-- Staged pages queue for PDF merge (also visible when adding to submitted task) -->
+          <div
+            v-if="!isCompleted(round) && !isUploadLocked(round) && getStaged(round.id).length > 0"
+            style="margin-top: 12px; padding: 12px; border-radius: 8px; border: 1px solid var(--sm-border-dark); background: var(--sm-bg-hover)"
+          >
               <div class="sm-row-between" style="margin-bottom: 10px">
                 <strong>Seiten für PDF-Abgabe ({{ getStaged(round.id).length }})</strong>
                 <button
@@ -840,25 +896,23 @@ function onDrop(round: HueRound, event: DragEvent) {
                   style="gap: 10px; padding: 8px; border-radius: 6px; background: var(--sm-bg); border: 1px solid var(--sm-border)"
                 >
                   <div class="sm-flex-gap" style="min-width: 0; flex: 1">
-                    <div
-                      v-if="item.kind === 'image' && item.previewUrl"
-                      style="width: 48px; height: 48px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 4px; background: #fff; border: 1px solid var(--sm-border)"
+                    <button
+                      v-if="item.kind === 'image' && (item.thumbDataUrl || item.previewUrl)"
+                      type="button"
+                      title="Zum Zuschneiden &amp; Drehen antippen"
+                      style="width: 96px; height: 128px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 6px; background: #fff; border: 1px solid var(--sm-border); padding: 2px; cursor: pointer"
+                      :disabled="isRoundBusy(round.id)"
+                      @click="openCropModal(round.id, item.id)"
                     >
                       <img
-                        :src="item.previewUrl"
+                        :src="item.thumbDataUrl || item.previewUrl!"
                         :alt="item.file.name"
-                        :style="{
-                          maxWidth: '100%',
-                          maxHeight: '100%',
-                          objectFit: 'contain',
-                          transform: `rotate(${item.rotationDeg}deg)`,
-                          transition: 'transform 0.15s ease',
-                        }"
+                        style="max-width: 100%; max-height: 100%; object-fit: contain"
                       />
-                    </div>
+                    </button>
                     <div
                       v-else
-                      style="width: 48px; height: 48px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: 4px; background: var(--sm-bg-hover); border: 1px solid var(--sm-border); font-weight: 700; font-size: 11px"
+                      style="width: 96px; height: 128px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: 6px; background: var(--sm-bg-hover); border: 1px solid var(--sm-border); font-weight: 700; font-size: 13px"
                     >
                       PDF
                     </div>
@@ -929,10 +983,6 @@ function onDrop(round: HueRound, event: DragEvent) {
 
               <div style="display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; font-size: 13px">
                 <label style="display: flex; align-items: center; gap: 8px; cursor: pointer">
-                  <input v-model="applyDocFilter" type="checkbox" :disabled="isRoundBusy(round.id)" />
-                  <span>Dokumentfilter (Papier aufhellen &amp; Kontrast)</span>
-                </label>
-                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer">
                   <input v-model="autoPortrait" type="checkbox" :disabled="isRoundBusy(round.id)" />
                   <span>Querformat automatisch aufrecht drehen</span>
                 </label>
@@ -953,7 +1003,6 @@ function onDrop(round: HueRound, event: DragEvent) {
                 <template v-else>Als 1 PDF abgeben ({{ getStaged(round.id).length }})</template>
               </button>
             </div>
-          </template>
         </template>
       </div>
     </main>

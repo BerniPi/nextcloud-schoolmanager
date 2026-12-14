@@ -12,6 +12,16 @@ const maxUploadMb = ref(25);
 const hasHueApiKey = ref(false);
 const generatedKey = ref<string | null>(null);
 
+const aiEnabled = ref(false);
+const aiBaseUrl = ref('');
+const aiApiKey = ref('');
+const hasAiApiKey = ref(false);
+const aiModel = ref('');
+const aiSystemPrompt = ref('');
+const testingAi = ref(false);
+const aiTestModels = ref<string[]>([]);
+const aiTestMessage = ref<string | null>(null);
+
 async function load() {
   loading.value = true;
   error.value = null;
@@ -20,6 +30,11 @@ async function load() {
     teacherGroup.value = s.teacherGroup;
     maxUploadMb.value = s.maxUploadMb;
     hasHueApiKey.value = s.hasHueApiKey;
+    aiEnabled.value = s.aiEnabled;
+    aiBaseUrl.value = s.aiBaseUrl;
+    aiModel.value = s.aiModel;
+    aiSystemPrompt.value = s.aiSystemPrompt;
+    hasAiApiKey.value = s.hasAiApiKey;
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Einstellungen konnten nicht geladen werden.';
   } finally {
@@ -77,6 +92,70 @@ async function clearApiKey() {
   }
 }
 
+async function saveAiSettings() {
+  saving.value = true;
+  error.value = null;
+  successMsg.value = null;
+  try {
+    const res = await api.updateSettings({
+      aiEnabled: aiEnabled.value,
+      aiBaseUrl: aiBaseUrl.value.trim(),
+      aiModel: aiModel.value.trim(),
+      aiSystemPrompt: aiSystemPrompt.value.trim(),
+      aiApiKey: aiApiKey.value.trim() || undefined,
+    });
+    aiEnabled.value = res.aiEnabled;
+    aiBaseUrl.value = res.aiBaseUrl;
+    aiModel.value = res.aiModel;
+    aiSystemPrompt.value = res.aiSystemPrompt;
+    hasAiApiKey.value = res.hasAiApiKey;
+    aiApiKey.value = '';
+    successMsg.value = 'KI-Einstellungen gespeichert.';
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'KI-Einstellungen konnten nicht gespeichert werden.';
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function clearAiKey() {
+  if (!confirm('Gespeicherten KI-API-Key wirklich entfernen?')) return;
+  saving.value = true;
+  error.value = null;
+  try {
+    const res = await api.updateSettings({ clearAiApiKey: true });
+    hasAiApiKey.value = res.hasAiApiKey;
+    aiApiKey.value = '';
+    successMsg.value = 'KI-API-Key entfernt.';
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Entfernen fehlgeschlagen.';
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function testAi() {
+  testingAi.value = true;
+  error.value = null;
+  aiTestMessage.value = null;
+  try {
+    const res = await api.testAiConnection({
+      aiBaseUrl: aiBaseUrl.value.trim(),
+      aiApiKey: aiApiKey.value.trim() || undefined,
+    });
+    aiTestModels.value = res.models;
+    aiTestMessage.value =
+      res.models.length > 0
+        ? `Verbindung erfolgreich (${res.models.length} Modelle gefunden).`
+        : 'Verbindung erfolgreich, aber keine Modelle gemeldet.';
+  } catch (e) {
+    aiTestModels.value = [];
+    error.value = e instanceof Error ? e.message : 'Verbindungstest fehlgeschlagen.';
+  } finally {
+    testingAi.value = false;
+  }
+}
+
 load();
 </script>
 
@@ -128,5 +207,102 @@ load();
         API-Key entfernen
       </button>
     </div>
+
+    <hr style="border: 0; border-top: 1px solid var(--sm-border); margin: 24px 0" />
+
+    <h3 style="margin: 0 0 8px; font-size: 16px">KI-Vorkontrolle (Open WebUI / OpenAI-kompatibel)</h3>
+    <p class="sm-muted" style="margin: 0 0 12px">
+      Ermöglicht Lehrkräften, Abgaben direkt in der Kontrollansicht per Klick vorkontrollieren zu lassen. Ergebnisse werden immer nur als <strong>Entwurf</strong> gespeichert.
+    </p>
+
+    <form v-if="!loading" @submit.prevent="saveAiSettings">
+      <div class="sm-field">
+        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer">
+          <input v-model="aiEnabled" type="checkbox" />
+          <span>KI-Vorkontrolle aktivieren</span>
+        </label>
+      </div>
+
+      <div class="sm-field" style="max-width: 480px">
+        <label>Server-URL (Open WebUI oder OpenAI-kompatibel)</label>
+        <input
+          v-model="aiBaseUrl"
+          type="url"
+          class="sm-input"
+          placeholder="https://chat.bgblumenstrasse.at"
+        />
+        <div class="sm-muted" style="margin-top: 4px">
+          z. B. <code>https://chat.bgblumenstrasse.at</code> oder interne IP wie <code>http://10.10.0.X:3000</code>
+        </div>
+      </div>
+
+      <div class="sm-field" style="max-width: 480px">
+        <label>
+          API-Key / Bearer Token
+          <span class="sm-muted" style="font-weight: 400">
+            ({{ hasAiApiKey ? 'Key hinterlegt – leer lassen zum Behalten' : 'kein Key hinterlegt' }})
+          </span>
+        </label>
+        <div class="sm-flex-gap">
+          <input
+            v-model="aiApiKey"
+            type="password"
+            class="sm-input"
+            style="flex: 1"
+            placeholder="sk-..."
+            autocomplete="new-password"
+          />
+          <button
+            v-if="hasAiApiKey"
+            type="button"
+            class="sm-btn sm-btn-danger sm-btn-sm"
+            :disabled="saving"
+            @click="clearAiKey"
+          >
+            Key entfernen
+          </button>
+        </div>
+      </div>
+
+      <div class="sm-field" style="max-width: 480px">
+        <label>Modell-ID (z. B. Vision-Modell wie Qwen)</label>
+        <div class="sm-flex-gap">
+          <input
+            v-model="aiModel"
+            type="text"
+            class="sm-input"
+            style="flex: 1"
+            placeholder="z. B. qwen3.5:35b oder qwen2.5vl:latest"
+          />
+          <button type="button" class="sm-btn sm-btn-sm" :disabled="testingAi" @click="testAi">
+            {{ testingAi ? 'Teste …' : 'Verbindung testen & Modelle laden' }}
+          </button>
+        </div>
+        <div v-if="aiTestMessage" class="sm-alert sm-alert-success" style="margin-top: 8px; margin-bottom: 0">
+          {{ aiTestMessage }}
+        </div>
+        <div v-if="aiTestModels.length > 0" class="sm-flex-gap" style="margin-top: 8px; flex-wrap: wrap">
+          <button
+            v-for="m in aiTestModels"
+            :key="m"
+            type="button"
+            class="sm-tab"
+            :class="{ active: aiModel === m }"
+            @click="aiModel = m"
+          >
+            {{ m }}
+          </button>
+        </div>
+      </div>
+
+      <div class="sm-field" style="max-width: 640px">
+        <label>System-Prompt</label>
+        <textarea v-model="aiSystemPrompt" class="sm-textarea" rows="4"></textarea>
+      </div>
+
+      <button type="submit" class="sm-btn sm-btn-primary" :disabled="saving">
+        KI-Einstellungen speichern
+      </button>
+    </form>
   </div>
 </template>

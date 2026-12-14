@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../api/client';
 import { formatDueDate, formatFileSize, formatTimestamp, isDeadlineInPast, todayIsoDate } from '../utils/hue';
+import { renderSubmissionFilesForAi } from '../utils/pdf-renderer';
 import GradingSplitView from './GradingSplitView.vue';
 import type {
   ClassGroup,
@@ -9,6 +10,7 @@ import type {
   GradingPolicy,
   HueRound,
   StudentOption,
+  SubmissionFile,
   TeacherSubmissionRow,
 } from '../types';
 
@@ -17,6 +19,7 @@ const props = defineProps<{
   groups: ClassGroup[];
   selectedCourseId: number | null;
   loadingCourses: boolean;
+  aiEnabled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -521,6 +524,82 @@ function openSplitView(studentUid?: string) {
     firstPending?.studentUid ?? firstSubmitted?.studentUid ?? submissions.value[0]?.studentUid ?? null;
 }
 
+const batchAiRunning = ref(false);
+const batchAiCancelRequested = ref(false);
+const batchAiProgress = ref<{ done: number; total: number; currentName: string } | null>(null);
+
+const ungradedSubmittedRows = computed(() =>
+  submissions.value.filter(
+    (s) =>
+      s.submissionId &&
+      (s.fileName || (s.files && s.files.length > 0)) &&
+      s.grade === null &&
+      s.gradedAt === null &&
+      !s.returnedAt,
+  ),
+);
+
+function rowFilesForAi(row: TeacherSubmissionRow): Array<{ url: string; fileName: string }> {
+  if (row.files && row.files.length > 0) {
+    return row.files.map((f: SubmissionFile) => ({
+      url:
+        f.id > 0
+          ? api.submissionFileDownloadUrl(f.id)
+          : api.submissionDownloadUrl(row.submissionId!),
+      fileName: f.fileName,
+    }));
+  }
+  if (row.fileName && row.submissionId) {
+    return [{ url: api.submissionDownloadUrl(row.submissionId), fileName: row.fileName }];
+  }
+  return [];
+}
+
+async function runBatchAiReview() {
+  if (!activeRound.value || batchAiRunning.value) return;
+  const targets = ungradedSubmittedRows.value;
+  if (targets.length === 0) return;
+
+  batchAiRunning.value = true;
+  batchAiCancelRequested.value = false;
+  error.value = null;
+  successMsg.value = null;
+  let reviewedCount = 0;
+
+  try {
+    for (let i = 0; i < targets.length; i++) {
+      if (batchAiCancelRequested.value) break;
+      const row = targets[i];
+      batchAiProgress.value = { done: i, total: targets.length, currentName: row.displayName };
+
+      const files = rowFilesForAi(row);
+      if (files.length === 0 || !row.submissionId) continue;
+
+      const rendered = await renderSubmissionFilesForAi(files);
+      const res = await api.aiReviewSubmission(row.submissionId, rendered.images, rendered.text);
+      const idx = submissions.value.findIndex((s) => s.studentUid === row.studentUid);
+      if (idx !== -1) {
+        submissions.value[idx] = res.submission;
+      }
+      draftGrades[row.studentUid] = {
+        grade: res.submission.grade,
+        comment: res.submission.comment ?? '',
+        saving: false,
+      };
+      reviewedCount++;
+    }
+    await loadRounds();
+    successMsg.value = batchAiCancelRequested.value
+      ? `KI-Vorkontrolle abgebrochen (${reviewedCount} Entwürfe gespeichert).`
+      : `KI-Vorkontrolle abgeschlossen (${reviewedCount} Entwürfe gespeichert).`;
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'KI-Vorkontrolle fehlgeschlagen.';
+  } finally {
+    batchAiRunning.value = false;
+    batchAiProgress.value = null;
+  }
+}
+
 function handleSplitGraded(updated: TeacherSubmissionRow) {
   const idx = submissions.value.findIndex((s) => s.studentUid === updated.studentUid);
   if (idx !== -1) {
@@ -556,6 +635,7 @@ const activeModuleMeta = computed(
       :submissions="submissions"
       :initial-student-uid="splitViewStudentUid"
       :grading-policy="gradingPolicy"
+      :ai-enabled="aiEnabled"
       @close="splitViewStudentUid = null"
       @graded="handleSplitGraded"
     />
@@ -653,6 +733,22 @@ const activeModuleMeta = computed(
                 Alle bewerteten zurückgeben ({{ pendingReturnCount }})
               </button>
               <button
+                v-if="aiEnabled && ungradedSubmittedRows.length > 0 && !batchAiRunning"
+                type="button"
+                class="sm-btn sm-btn-sm"
+                @click="runBatchAiReview"
+              >
+                Unbewertete mit KI prüfen ({{ ungradedSubmittedRows.length }})
+              </button>
+              <button
+                v-if="batchAiRunning"
+                type="button"
+                class="sm-btn sm-btn-danger sm-btn-sm"
+                @click="batchAiCancelRequested = true"
+              >
+                KI-Prüfung abbrechen
+              </button>
+              <button
                 v-if="submissions.length > 0"
                 class="sm-btn sm-btn-primary sm-btn-sm"
                 @click="openSplitView()"
@@ -680,6 +776,10 @@ const activeModuleMeta = computed(
           <p v-if="activeRound.description" style="margin: 0 0 12px; white-space: pre-wrap">
             {{ activeRound.description }}
           </p>
+
+          <div v-if="batchAiProgress" class="sm-alert sm-alert-success" style="margin-bottom: 12px">
+            KI prüft {{ batchAiProgress.done + 1 }} / {{ batchAiProgress.total }}: <strong>{{ batchAiProgress.currentName }}</strong> …
+          </div>
 
           <div v-if="activeRound.maxPoints === 0" class="sm-muted" style="margin-bottom: 12px">
             Bewertung: <strong>Ohne Punkte</strong> (nur Rückmeldung / Kommentar).

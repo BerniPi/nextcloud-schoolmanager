@@ -16,6 +16,7 @@ use OCA\SchoolManager\Db\HueSubmission;
 use OCA\SchoolManager\Db\HueSubmissionFile;
 use OCA\SchoolManager\Db\HueSubmissionFileMapper;
 use OCA\SchoolManager\Db\HueSubmissionMapper;
+use OCA\SchoolManager\Service\AiReviewService;
 use OCA\SchoolManager\Service\HueFileService;
 use OCA\SchoolManager\Service\HueGradingService;
 use OCA\SchoolManager\Service\NotificationService;
@@ -49,6 +50,7 @@ class HueRoundController extends Controller {
 		private readonly HueGradingService $gradingService,
 		private readonly NotificationService $notificationService,
 		private readonly StudentService $studentService,
+		private readonly AiReviewService $aiReviewService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -640,6 +642,75 @@ class HueRoundController extends Controller {
 		}
 
 		return $this->applyGrade($submission, $round, $course, $uid);
+	}
+
+	#[NoAdminRequired]
+	public function aiReviewSubmission(int $id): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen KI-Vorkontrollen starten.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$submission = $this->submissionMapper->findById($id);
+		if ($submission === null) {
+			return new JSONResponse(['error' => 'Abgabe nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+		$round = $this->roundMapper->findById($submission->getRoundId());
+		if ($round === null) {
+			return new JSONResponse(['error' => 'Runde nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+		$course = $this->courseMapper->findById($round->getCourseId());
+		if ($course === null || $course->getTeacherUid() !== $uid) {
+			return new JSONResponse(['error' => 'Abgabe nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		$imagesRaw = $this->request->getParam('images', []);
+		$images = is_array($imagesRaw) ? $imagesRaw : [];
+		$text = (string)$this->request->getParam('text', '');
+
+		try {
+			$result = $this->aiReviewService->reviewSubmission($round, $course, $submission, $images, $text);
+		} catch (RuntimeException $e) {
+			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+		}
+
+		$grade = $result['grade'];
+		$comment = $result['comment'] !== '' ? $result['comment'] : null;
+
+		$submission->setGrade($grade);
+		$submission->setComment($comment);
+		$submission->setGradedAt((int)(microtime(true) * 1000));
+		$submission->setGradedBy($uid);
+		/** @var HueSubmission $updated */
+		$updated = $this->submissionMapper->update($submission);
+
+		$maxPoints = $round->getMaxPoints();
+		$baseDetail = $maxPoints > 0 && $grade !== null ? "{$grade}/{$maxPoints} Punkte (KI-Entwurf)" : 'KI-Vorkontrolle (Entwurf)';
+		$detail = $baseDetail . ($comment !== null ? ' · ' . $comment : '');
+		$this->eventMapper->logEvent($round->getId(), $updated->getStudentUid(), 'ai_reviewed', 'KI-Vorkontrolle', $detail);
+
+		$events = array_map(
+			static fn(HueEvent $e): array => $e->toArray(),
+			$this->eventMapper->findByRoundAndStudent($round->getId(), $updated->getStudentUid())
+		);
+
+		return new JSONResponse([
+			'ok' => true,
+			'submission' => [
+				'submissionId' => $updated->getId(),
+				'studentUid' => $updated->getStudentUid(),
+				'fileName' => $updated->getFileName(),
+				'fileSize' => $updated->getFileSize(),
+				'uploadedAt' => $updated->getUploadedAt(),
+				'files' => $this->getSerializedSubmissionFiles($updated),
+				'events' => $events,
+				'late' => $this->gradingService->isLate($updated->getUploadedAt(), $round->getDueDate(), $round->getDueTime()),
+				'grade' => $updated->getGrade(),
+				'comment' => $updated->getComment(),
+				'gradedAt' => $updated->getGradedAt(),
+				'returnedAt' => $updated->getReturnedAt(),
+			],
+		]);
 	}
 
 	#[NoAdminRequired]

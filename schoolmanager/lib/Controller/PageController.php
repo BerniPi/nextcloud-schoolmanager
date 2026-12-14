@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OCA\SchoolManager\Controller;
 
 use OCA\SchoolManager\AppInfo\Application;
+use OCA\SchoolManager\Service\AiReviewService;
 use OCA\SchoolManager\Service\HueFileService;
 use OCA\SchoolManager\Service\RoleService;
 use OCA\SchoolManager\Service\StudentService;
@@ -24,6 +25,7 @@ class PageController extends Controller {
 		private readonly RoleService $roleService,
 		private readonly HueFileService $fileService,
 		private readonly StudentService $studentService,
+		private readonly AiReviewService $aiReviewService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -47,6 +49,7 @@ class PageController extends Controller {
 			'isAdmin' => $uid !== '' ? $this->roleService->isAdmin($uid) : false,
 			'teacherGroup' => $this->roleService->getTeacherGroup(),
 			'maxUploadMb' => $this->fileService->getMaxUploadMb(),
+			'aiEnabled' => $this->aiReviewService->isReady(),
 		]);
 
 		return new TemplateResponse(Application::APP_ID, 'main');

@@ -10,6 +10,7 @@ import {
   isPdfFileName,
   isTextFileName,
 } from '../utils/hue';
+import { renderSubmissionFilesForAi } from '../utils/pdf-renderer';
 import type { GradingPolicy, HueEvent, HueRound, SubmissionFile, TeacherSubmissionRow } from '../types';
 
 const props = defineProps<{
@@ -17,6 +18,7 @@ const props = defineProps<{
   submissions: TeacherSubmissionRow[];
   initialStudentUid: string;
   gradingPolicy: GradingPolicy | null;
+  aiEnabled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -31,8 +33,10 @@ const showTimeline = ref(false);
 const draftGrade = ref<number | null>(null);
 const draftComment = ref('');
 const saving = ref(false);
+const aiReviewing = ref(false);
 const error = ref<string | null>(null);
 const savedHint = ref(false);
+const aiHint = ref(false);
 
 const currentIndex = computed(() =>
   props.submissions.findIndex((s) => s.studentUid === currentUid.value),
@@ -187,6 +191,7 @@ watch(
     zoomFull.value = false;
     error.value = null;
     savedHint.value = false;
+    aiHint.value = false;
     draftGrade.value = row?.grade ?? null;
     draftComment.value = row?.comment ?? '';
   },
@@ -215,6 +220,31 @@ function studentOptionPrefix(row: TeacherSubmissionRow): string {
   if (row.late) return '⚠ Verspätet';
   if (row.fileName) return '● Abgegeben';
   return '○ Fehlt';
+}
+
+async function runAiReview() {
+  const row = currentRow.value;
+  if (!row || !row.submissionId || filesList.value.length === 0 || aiReviewing.value) return;
+  aiReviewing.value = true;
+  error.value = null;
+  savedHint.value = false;
+  aiHint.value = false;
+  try {
+    const filePayload = filesList.value.map((f) => ({
+      url: fileUrl(f, false),
+      fileName: f.fileName,
+    }));
+    const rendered = await renderSubmissionFilesForAi(filePayload);
+    const res = await api.aiReviewSubmission(row.submissionId, rendered.images, rendered.text);
+    draftGrade.value = res.submission.grade;
+    draftComment.value = res.submission.comment ?? '';
+    aiHint.value = true;
+    emit('graded', res.submission);
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'KI-Vorkontrolle fehlgeschlagen.';
+  } finally {
+    aiReviewing.value = false;
+  }
 }
 
 async function save(options: { advanceAfter?: boolean; returnAfter?: boolean; explicitGrade?: number } = {}) {
@@ -463,6 +493,19 @@ async function save(options: { advanceAfter?: boolean; returnAfter?: boolean; ex
 
         <div v-if="error" class="sm-alert sm-alert-error">{{ error }}</div>
         <div v-if="savedHint" class="sm-alert sm-alert-success">Bewertung gespeichert.</div>
+        <div v-if="aiHint" class="sm-alert sm-alert-success">KI-Entwurf gespeichert.</div>
+
+        <div v-if="aiEnabled && currentRow.submissionId && filesList.length > 0" style="margin-bottom: 12px">
+          <button
+            type="button"
+            class="sm-btn sm-btn-sm"
+            style="width: 100%"
+            :disabled="aiReviewing || saving"
+            @click="runAiReview"
+          >
+            {{ aiReviewing ? 'KI prüft Abgabe …' : 'Mit KI vorkontrollieren (Entwurf)' }}
+          </button>
+        </div>
 
         <div class="sm-field">
           <label>Feedback</label>

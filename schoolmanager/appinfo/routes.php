@@ -32,12 +32,14 @@ return [
 		['name' => 'hue_round#downloadSubmissionFile', 'url' => '/api/v1/submission-files/{fileId}/file', 'verb' => 'GET'],
 		['name' => 'hue_round#deleteSubmissionFile', 'url' => '/api/v1/submission-files/{fileId}', 'verb' => 'DELETE'],
 		['name' => 'hue_round#grade', 'url' => '/api/v1/submissions/{id}/grade', 'verb' => 'POST'],
+		['name' => 'hue_round#aiReviewSubmission', 'url' => '/api/v1/submissions/{id}/ai-review', 'verb' => 'POST'],
 		['name' => 'hue_round#returnSubmission', 'url' => '/api/v1/submissions/{id}/return', 'verb' => 'POST'],
 		['name' => 'hue_round#returnAll', 'url' => '/api/v1/rounds/{id}/return-all', 'verb' => 'POST'],
 
 		// Admin settings
 		['name' => 'settings#get', 'url' => '/api/v1/settings', 'verb' => 'GET'],
 		['name' => 'settings#update', 'url' => '/api/v1/settings', 'verb' => 'POST'],
+		['name' => 'settings#testAi', 'url' => '/api/v1/settings/test-ai', 'verb' => 'POST'],
 
 		// HÜ-KI-API (stateless x-hue-api-key auth, compatible with Notenmanager)
 		['name' => 'hue_api#rounds', 'url' => '/api/hue/rounds', 'verb' => 'GET'],

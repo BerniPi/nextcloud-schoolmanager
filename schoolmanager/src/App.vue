@@ -160,6 +160,7 @@ function handleCourseDeleted(courseId: number) {
         :groups="groups"
         :selected-course-id="selectedCourseId"
         :loading-courses="loadingCourses"
+        :ai-enabled="!!config.aiEnabled"
         @course-created="handleCourseCreated"
         @course-updated="handleCourseUpdated"
         @course-deleted="handleCourseDeleted"

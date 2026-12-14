@@ -14,11 +14,14 @@ use OCA\SchoolManager\Db\HueSubmissionMapper;
 use OCA\SchoolManager\Service\RoleService;
 use OCA\SchoolManager\Service\StudentService;
 use OCP\Dashboard\IAPIWidget;
+use OCP\Dashboard\IAPIWidgetV2;
+use OCP\Dashboard\IIconWidget;
 use OCP\Dashboard\Model\WidgetItem;
+use OCP\Dashboard\Model\WidgetItems;
 use OCP\IURLGenerator;
 use OCP\IUserManager;
 
-class HomeworkWidget implements IAPIWidget {
+class HomeworkWidget implements IAPIWidget, IAPIWidgetV2, IIconWidget {
 	public function __construct(
 		private readonly IURLGenerator $urlGenerator,
 		private readonly IUserManager $userManager,
@@ -47,11 +50,22 @@ class HomeworkWidget implements IAPIWidget {
 		return 'icon-schoolmanager';
 	}
 
+	public function getIconUrl(): string {
+		return $this->urlGenerator->getAbsoluteURL($this->urlGenerator->imagePath(Application::APP_ID, 'widget-icon.svg'));
+	}
+
 	public function getUrl(): ?string {
 		return $this->urlGenerator->linkToRouteAbsolute('schoolmanager.page.index');
 	}
 
 	public function load(): void {
+	}
+
+	public function getItemsV2(string $userId, ?string $since = null, int $limit = 7): WidgetItems {
+		return new WidgetItems(
+			$this->getItems($userId, $since, $limit),
+			'Keine offenen Hausübungen',
+		);
 	}
 
 	/**
@@ -64,7 +78,7 @@ class HomeworkWidget implements IAPIWidget {
 		}
 
 		$appUrl = $this->urlGenerator->linkToRouteAbsolute('schoolmanager.page.index');
-		$iconUrl = $this->urlGenerator->getAbsoluteURL($this->urlGenerator->imagePath(Application::APP_ID, 'app.svg'));
+		$iconUrl = $this->urlGenerator->getAbsoluteURL($this->urlGenerator->imagePath(Application::APP_ID, 'widget-icon.svg'));
 
 		if ($this->roleService->isTeacher($userId)) {
 			return $this->getTeacherItems($userId, $appUrl, $iconUrl, $limit);
@@ -178,7 +192,7 @@ class HomeworkWidget implements IAPIWidget {
 			}
 
 			$items[] = new WidgetItem(
-				$course->getGroupId() . ' ' . $course->getSubject() . ' · ' . $round->getTitle(),
+				$course->getClassName() . ' ' . $course->getSubject() . ' · ' . $round->getTitle(),
 				sprintf('%d/%d abgegeben · %d unbewertet', $uploaded, $total, max(0, $total - $graded)),
 				$appUrl,
 				$iconUrl,

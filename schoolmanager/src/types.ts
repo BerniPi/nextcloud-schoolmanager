@@ -7,6 +7,7 @@ export interface AppConfig {
   isAdmin: boolean;
   teacherGroup: string;
   maxUploadMb: number;
+  aiEnabled?: boolean;
 }
 
 export interface StudentOption {
@@ -109,6 +110,11 @@ export interface AdminSettings {
   maxUploadMb: number;
   hasHueApiKey: boolean;
   generatedHueApiKey?: string | null;
+  aiEnabled: boolean;
+  aiBaseUrl: string;
+  aiModel: string;
+  aiSystemPrompt: string;
+  hasAiApiKey: boolean;
 }
 
 export interface ImportedStudent {

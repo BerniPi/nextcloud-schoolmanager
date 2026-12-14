@@ -173,11 +173,30 @@ export const api = {
     maxUploadMb?: number;
     generateHueApiKey?: boolean;
     clearHueApiKey?: boolean;
+    aiEnabled?: boolean;
+    aiBaseUrl?: string;
+    aiModel?: string;
+    aiSystemPrompt?: string;
+    aiApiKey?: string;
+    clearAiApiKey?: boolean;
   }) =>
     requestJson<AdminSettings>('/api/v1/settings', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  testAiConnection: (payload?: { aiBaseUrl?: string; aiApiKey?: string }) =>
+    requestJson<{ ok: boolean; models: string[] }>('/api/v1/settings/test-ai', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
+  aiReviewSubmission: (submissionId: number, images: string[], text = '') =>
+    requestJson<{ ok: boolean; submission: TeacherSubmissionRow }>(
+      `/api/v1/submissions/${submissionId}/ai-review`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ images, text }),
+      },
+    ),
 
   getStudents: () =>
     requestJson<{ students: ImportedStudent[]; classes: string[]; totalActive: number; linkedCount: number }>(
