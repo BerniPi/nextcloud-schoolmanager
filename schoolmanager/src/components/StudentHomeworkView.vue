@@ -61,6 +61,7 @@ interface StagedItem {
   file: File;
   previewUrl: string | null;
   rotationDeg: RotationDeg;
+  rotationManual: boolean;
   cropCorners: QuadCorners | null;
   cropSource: 'none' | 'auto' | 'manual';
 }
@@ -253,8 +254,14 @@ function isRoundBusy(roundId: number): boolean {
   return uploadingRoundId.value === roundId || mergingRoundId.value === roundId;
 }
 
-function runAutoDetectForItem(roundId: number, itemId: string, file: File, rotationDeg: RotationDeg) {
-  void detectDocumentCornersForFile(file, rotationDeg, autoPortrait.value)
+function runAutoDetectForItem(
+  roundId: number,
+  itemId: string,
+  file: File,
+  rotationDeg: RotationDeg,
+  itemAutoPortrait: boolean,
+) {
+  void detectDocumentCornersForFile(file, rotationDeg, itemAutoPortrait)
     .then((detected) => {
       if (!detected) return;
       const list = stagedByRound.value[roundId];
@@ -298,6 +305,7 @@ function addFilesToRound(round: HueRound, fileList: FileList | File[] | null | u
         file,
         previewUrl: URL.createObjectURL(file),
         rotationDeg: 0,
+        rotationManual: false,
         cropCorners: null,
         cropSource: 'none',
       };
@@ -310,6 +318,7 @@ function addFilesToRound(round: HueRound, fileList: FileList | File[] | null | u
         file,
         previewUrl: null,
         rotationDeg: 0,
+        rotationManual: false,
         cropCorners: null,
         cropSource: 'none',
       });
@@ -324,7 +333,7 @@ function addFilesToRound(round: HueRound, fileList: FileList | File[] | null | u
   };
 
   for (const imgItem of newlyAddedImages) {
-    runAutoDetectForItem(round.id, imgItem.id, imgItem.file, imgItem.rotationDeg);
+    runAutoDetectForItem(round.id, imgItem.id, imgItem.file, imgItem.rotationDeg, autoPortrait.value);
   }
 
   if (otherFiles.length > 0) {
@@ -337,13 +346,13 @@ function rotateStagedItem(roundId: number, itemId: string) {
   const items = getStaged(roundId).map((item) => {
     if (item.id !== itemId) return item;
     const nextRot = ((item.rotationDeg + 90) % 360) as RotationDeg;
-    rotatedItem = { ...item, rotationDeg: nextRot, cropCorners: null, cropSource: 'none' };
+    rotatedItem = { ...item, rotationDeg: nextRot, rotationManual: true, cropCorners: null, cropSource: 'none' };
     return rotatedItem;
   });
   stagedByRound.value = { ...stagedByRound.value, [roundId]: items };
   if (rotatedItem && autoCrop.value) {
     const target: StagedItem = rotatedItem;
-    runAutoDetectForItem(roundId, target.id, target.file, target.rotationDeg);
+    runAutoDetectForItem(roundId, target.id, target.file, target.rotationDeg, false);
   }
 }
 
@@ -351,12 +360,22 @@ function openCropModal(roundId: number, itemId: string) {
   cropTarget.value = { roundId, itemId };
 }
 
-function applyCropToStagedItem(corners: QuadCorners | null) {
+function applyCropToStagedItem(payload: {
+  corners: QuadCorners | null;
+  rotationDeg: RotationDeg;
+  rotationManual: boolean;
+}) {
   if (!cropTarget.value) return;
   const { roundId, itemId } = cropTarget.value;
   const items = getStaged(roundId).map((item) =>
     item.id === itemId
-      ? { ...item, cropCorners: corners, cropSource: corners ? ('manual' as const) : ('none' as const) }
+      ? {
+          ...item,
+          rotationDeg: payload.rotationDeg,
+          rotationManual: item.rotationManual || payload.rotationManual,
+          cropCorners: payload.corners,
+          cropSource: payload.corners ? ('manual' as const) : ('none' as const),
+        }
       : item,
   );
   stagedByRound.value = { ...stagedByRound.value, [roundId]: items };
@@ -410,7 +429,7 @@ async function submitStagedPdf(round: HueRound) {
             kind: 'image',
             file: item.file,
             rotationDeg: item.rotationDeg,
-            autoPortrait: autoPortrait.value,
+            autoPortrait: item.rotationManual ? false : autoPortrait.value,
             cropCorners:
               item.cropSource === 'manual' || (item.cropSource === 'auto' && autoCrop.value)
                 ? item.cropCorners
@@ -943,7 +962,7 @@ function onDrop(round: HueRound, event: DragEvent) {
       v-if="cropTarget && activeCropItem && activeCropItem.kind === 'image'"
       :file="activeCropItem.file"
       :rotation-deg="activeCropItem.rotationDeg"
-      :auto-portrait="autoPortrait"
+      :auto-portrait="activeCropItem.rotationManual ? false : autoPortrait"
       :initial-corners="activeCropItem.cropCorners"
       @close="cropTarget = null"
       @apply="applyCropToStagedItem"

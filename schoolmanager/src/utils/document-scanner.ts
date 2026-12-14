@@ -472,7 +472,13 @@ function drawOrientedBitmap(
 	autoPortrait: boolean,
 	maxW: number,
 	maxH: number,
-): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; width: number; height: number } {
+): {
+	canvas: HTMLCanvasElement;
+	ctx: CanvasRenderingContext2D;
+	width: number;
+	height: number;
+	effectiveRotation: RotationDeg;
+} {
 	const effectiveRotation: RotationDeg =
 		autoPortrait && rotationDeg === 0 && bitmap.width > bitmap.height ? 90 : rotationDeg;
 
@@ -504,7 +510,7 @@ function drawOrientedBitmap(
 	ctx.drawImage(bitmap, -drawW / 2, -drawH / 2, drawW, drawH);
 	ctx.restore();
 
-	return { canvas, ctx, width: targetW, height: targetH };
+	return { canvas, ctx, width: targetW, height: targetH, effectiveRotation };
 }
 
 export async function detectDocumentCornersForFile(
@@ -526,10 +532,22 @@ export async function renderOrientedPreview(
 	file: File,
 	rotationDeg: RotationDeg,
 	autoPortrait: boolean,
-): Promise<{ dataUrl: string; width: number; height: number; suggestedCorners: QuadCorners }> {
+): Promise<{
+	dataUrl: string;
+	width: number;
+	height: number;
+	suggestedCorners: QuadCorners;
+	effectiveRotation: RotationDeg;
+}> {
 	const bitmap = await decodeImageBitmap(file);
 	try {
-		const { canvas, ctx, width, height } = drawOrientedBitmap(bitmap, rotationDeg, autoPortrait, 900, 1200);
+		const { canvas, ctx, width, height, effectiveRotation } = drawOrientedBitmap(
+			bitmap,
+			rotationDeg,
+			autoPortrait,
+			900,
+			1200,
+		);
 		const imgData = ctx.getImageData(0, 0, width, height);
 		const suggestedCorners = detectDocumentCornersFromImageData(imgData.data, width, height);
 		return {
@@ -537,6 +555,7 @@ export async function renderOrientedPreview(
 			width,
 			height,
 			suggestedCorners,
+			effectiveRotation,
 		};
 	} finally {
 		bitmap.close();

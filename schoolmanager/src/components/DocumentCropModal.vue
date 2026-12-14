@@ -17,12 +17,15 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: [];
-  apply: [corners: QuadCorners | null];
+  apply: [payload: { corners: QuadCorners | null; rotationDeg: RotationDeg; rotationManual: boolean }];
 }>();
 
 const loading = ref(true);
+const rotating = ref(false);
 const loadError = ref<string | null>(null);
 const previewUrl = ref<string>('');
+const currentRotation = ref<RotationDeg>(props.rotationDeg);
+const rotationChanged = ref(false);
 const suggestedCorners = ref<QuadCorners>([
   { ...DEFAULT_QUAD[0] },
   { ...DEFAULT_QUAD[1] },
@@ -43,6 +46,7 @@ onMounted(async () => {
   try {
     const res = await renderOrientedPreview(props.file, props.rotationDeg, props.autoPortrait);
     previewUrl.value = res.dataUrl;
+    currentRotation.value = res.effectiveRotation;
     suggestedCorners.value = res.suggestedCorners.map((p) => ({ ...p })) as QuadCorners;
     corners.value = (props.initialCorners ?? res.suggestedCorners).map((p) => ({ ...p })) as QuadCorners;
   } catch (e) {
@@ -106,12 +110,45 @@ function resetAuto() {
   corners.value = suggestedCorners.value.map((p) => ({ ...p })) as QuadCorners;
 }
 
+async function rotatePreview(delta: 90 | -90) {
+  if (loading.value || rotating.value) return;
+  rotating.value = true;
+  try {
+    const nextRot = (((currentRotation.value + delta) % 360) + 360) % 360 as RotationDeg;
+    const [tl, tr, br, bl] = corners.value;
+    if (delta === 90) {
+      const rotCW = (p: NormalizedPoint): NormalizedPoint => ({ x: 1 - p.y, y: p.x });
+      corners.value = [rotCW(bl), rotCW(tl), rotCW(tr), rotCW(br)];
+    } else {
+      const rotCCW = (p: NormalizedPoint): NormalizedPoint => ({ x: p.y, y: 1 - p.x });
+      corners.value = [rotCCW(tr), rotCCW(br), rotCCW(bl), rotCCW(tl)];
+    }
+    const res = await renderOrientedPreview(props.file, nextRot, false);
+    previewUrl.value = res.dataUrl;
+    suggestedCorners.value = res.suggestedCorners.map((p) => ({ ...p })) as QuadCorners;
+    currentRotation.value = nextRot;
+    rotationChanged.value = true;
+  } catch (e) {
+    loadError.value = e instanceof Error ? e.message : 'Bild konnte nicht gedreht werden.';
+  } finally {
+    rotating.value = false;
+  }
+}
+
 function useFullImage() {
-  emit('apply', null);
+  emit('apply', {
+    corners: null,
+    rotationDeg: currentRotation.value,
+    rotationManual: rotationChanged.value,
+  });
 }
 
 function applyCrop() {
-  emit('apply', corners.value.map((p) => ({ ...p })) as QuadCorners);
+  emit('apply', {
+    corners: corners.value.map((p) => ({ ...p })) as QuadCorners,
+    rotationDeg: currentRotation.value,
+    rotationManual: rotationChanged.value,
+  });
 }
 </script>
 
@@ -191,17 +228,35 @@ function applyCrop() {
       </div>
 
       <div class="sm-row-between" style="margin-top: 12px; gap: 8px; flex-wrap: wrap">
-        <div class="sm-flex-gap">
-          <button type="button" class="sm-btn sm-btn-sm" :disabled="loading" @click="resetAuto">
+        <div class="sm-flex-gap" style="flex-wrap: wrap">
+          <button
+            type="button"
+            class="sm-btn sm-btn-sm"
+            :disabled="loading || rotating"
+            title="90° nach links drehen"
+            @click="rotatePreview(-90)"
+          >
+            ↺ 90°
+          </button>
+          <button
+            type="button"
+            class="sm-btn sm-btn-sm"
+            :disabled="loading || rotating"
+            title="90° nach rechts drehen"
+            @click="rotatePreview(90)"
+          >
+            ↻ 90°
+          </button>
+          <button type="button" class="sm-btn sm-btn-sm" :disabled="loading || rotating" @click="resetAuto">
             Auto-Erkennung
           </button>
-          <button type="button" class="sm-btn sm-btn-sm" :disabled="loading" @click="useFullImage">
+          <button type="button" class="sm-btn sm-btn-sm" :disabled="loading || rotating" @click="useFullImage">
             Vollbild
           </button>
         </div>
         <div class="sm-flex-gap">
           <button type="button" class="sm-btn" @click="emit('close')">Abbrechen</button>
-          <button type="button" class="sm-btn sm-btn-primary" :disabled="loading || !!loadError" @click="applyCrop">
+          <button type="button" class="sm-btn sm-btn-primary" :disabled="loading || rotating || !!loadError" @click="applyCrop">
             Übernehmen
           </button>
         </div>
