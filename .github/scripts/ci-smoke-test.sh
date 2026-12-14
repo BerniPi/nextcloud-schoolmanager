@@ -217,6 +217,49 @@ code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/assessments" -b "$JAR" -H "re
 expect 200 "$code" "Lehrkraft: Tests-Übersicht"
 expect_json '.assessments | length == 2' "Lehrkraft: beide Arbeiten gelistet"
 
+# ------------------------------------------- Notenschlüssel mit Punktegrenzen
+# post_json <url> <json> (als angemeldete Lehrkraft)
+post_json() {
+	req POST "$1" -b "$JAR" -H "requesttoken: $TOKEN" -H "Content-Type: application/json" --data "$2"
+}
+point_scale() {
+	printf '[{"grade":1,"minPoints":%s},{"grade":2,"minPoints":%s},{"grade":3,"minPoints":%s},{"grade":4,"minPoints":%s}]' "$@"
+}
+
+code=$(post_json "$APP_URL/api/v1/grading-scales" "{\"name\":\"CI Punkte\",\"maxPoints\":24,\"gradingScale\":$(point_scale 21 17.5 14 12)}")
+expect 200 "$code" "Lehrkraft: Punkte-Vorlage speichern"
+SCALE_ID="$(jq -r '.template.id // empty' "$BODY")"
+[ -n "$SCALE_ID" ] || fail "Vorlagen-ID nicht in der Antwort gefunden"
+
+code=$(post_json "$APP_URL/api/v1/grading-scales" "{\"name\":\"CI falsch\",\"maxPoints\":24,\"gradingScale\":$(point_scale 25 17 14 12)}")
+expect 400 "$code" "Lehrkraft: Punktegrenze über Maximalpunkten abgelehnt"
+
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/assessments" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Vorlagen erneut laden"
+expect_json "[.gradingScaleTemplates[] | select(.id == \"$SCALE_ID\" and .maxPoints == 24)] | length == 1" "Lehrkraft: eigene Vorlage bleibt gespeichert"
+
+code=$(post_json "$APP_URL/api/v1/courses/$COURSE_ID/assessments" "{\"title\":\"CI Punktetest\",\"type\":\"test\",\"date\":\"$TODAY\",\"maxPoints\":24,\"gradingScaleTemplate\":\"$SCALE_ID\"}")
+expect 201 "$code" "Lehrkraft: Arbeit mit Punkteschlüssel anlegen"
+expect_json '.assessment.gradingScale[1].minPoints == 17.5' "Lehrkraft: Punktegrenzen an der Arbeit gespeichert"
+POINT_ID="$(jq -r '.assessment.id // empty' "$BODY")"
+
+code=$(post_json "$APP_URL/api/v1/assessments/$POINT_ID/grade" "{\"studentUid\":\"$STUDENT_USER\",\"points\":17.5}")
+expect 200 "$code" "Lehrkraft: Punkte eintragen"
+expect_json '.grade == 2' "Lehrkraft: Note 2 genau an der Punktegrenze"
+
+code=$(post_json "$APP_URL/api/v1/assessments/$POINT_ID/update" "{\"title\":\"CI Punktetest\",\"maxPoints\":24,\"gradingScale\":$(point_scale 22 18 14 12)}")
+expect 200 "$code" "Lehrkraft: Punktegrenzen ändern"
+code=$(req GET "$APP_URL/api/v1/assessments/$POINT_ID" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Notenliste laden"
+expect_json '.roster[0].grade == 3' "Lehrkraft: bestehende Note neu berechnet"
+
+code=$(post_json "$APP_URL/api/v1/assessments/$POINT_ID/update" "{\"title\":\"CI Punktetest\",\"maxPoints\":17,\"gradingScale\":$(point_scale 16 14 12 10)}")
+expect 400 "$code" "Lehrkraft: Maximalpunkte unter eingetragenen Punkten abgelehnt"
+
+code=$(req DELETE "$APP_URL/api/v1/grading-scales/$SCALE_ID" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Vorlage löschen"
+expect_json "[.gradingScaleTemplates[] | select(.id == \"$SCALE_ID\")] | length == 0" "Lehrkraft: Vorlage ist entfernt"
+
 code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/observations" -b "$JAR" -H "requesttoken: $TOKEN" \
 	--data-urlencode "title=CI Überprüfung" \
 	--data-urlencode "date=$TODAY" \
@@ -241,6 +284,18 @@ code=$(req POST "$APP_URL/api/v1/rounds" -b "$JAR" -H "requesttoken: $TOKEN" \
 	--data-urlencode "title=CI HÜ-Runde" \
 	--data-urlencode "dueDate=$DUE_FUTURE")
 expect 201 "$code" "Lehrkraft: HÜ-Runde anlegen"
+ROUND_ID="$(jq -r '.round.id // empty' "$BODY")"
+[ -n "$ROUND_ID" ] || fail "Runden-ID nicht in der Antwort gefunden"
+
+# KI-Vorkontrolle darf eine zurückgegebene Bewertung nicht überschreiben. Die
+# Sperre greift vor dem KI-Aufruf, daher ohne KI-Dienst prüfbar.
+code=$(post_json "$APP_URL/api/v1/rounds/$ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_USER\",\"grade\":2,\"comment\":\"Gut\"}")
+expect 200 "$code" "Lehrkraft: HÜ bewerten"
+SUBMISSION_ID="$(jq -r '.submission.submissionId // empty' "$BODY")"
+code=$(post_json "$APP_URL/api/v1/submissions/$SUBMISSION_ID/return" "{}")
+expect 200 "$code" "Lehrkraft: HÜ zurückgeben"
+code=$(post_json "$APP_URL/api/v1/submissions/$SUBMISSION_ID/ai-review" "{}")
+expect 409 "$code" "KI-Vorkontrolle nach der Rückgabe gesperrt"
 
 code=$(req GET "$APP_URL/api/v1/rounds" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: HÜ-Runden-Liste"
@@ -269,6 +324,9 @@ code=$(req POST "$APP_URL/api/v1/courses" -b "$JAR" -H "requesttoken: $TOKEN" \
 	--data-urlencode "className=$CLASS_NAME" \
 	--data-urlencode "subject=Informatik")
 expect 403 "$code" "Schüler: Kurs-Anlegen verweigert (403)"
+
+code=$(post_json "$APP_URL/api/v1/grading-scales" '{"name":"X"}')
+expect 403 "$code" "Schüler: Notenschlüssel speichern verweigert (403)"
 
 code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/participation" -b "$JAR" -H "requesttoken: $TOKEN" \
 	--data-urlencode "studentUid=$STUDENT_USER" \

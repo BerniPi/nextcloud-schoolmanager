@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
-import { validateScaleThresholds } from '../../utils/assessment-grade';
+import {
+  isPointScale,
+  parseThreshold,
+  percentToPoints,
+  pointsToPercent,
+  scalesEqual,
+  validatePointThresholds,
+  validateScaleThresholds,
+} from '../../utils/assessment-grade';
 import { ASSESSMENT_TYPE_BADGE_CLASS, assessmentTypeLabel, formatDateDe, formatNumber } from '../../utils/grades';
 import type { AssessmentSummary, AssessmentType, Course, GradeScaleThreshold, GradingScaleTemplate } from '../../types';
 import AssessmentRoster from './AssessmentRoster.vue';
@@ -22,6 +30,7 @@ const rosterRef = ref<InstanceType<typeof AssessmentRoster> | null>(null);
 
 const showAssessmentModal = ref(false);
 const editingAssessmentId = ref<number | null>(null);
+const editingGradedCount = ref(0);
 const savingAssessment = ref(false);
 const scaleError = ref<string | null>(null);
 const assessmentForm = reactive({
@@ -32,9 +41,20 @@ const assessmentForm = reactive({
   note: '',
   isCounted: true,
 });
-const scaleMode = ref<'template' | 'custom'>('template');
+type ScaleMode = 'template' | 'percent' | 'points';
+const SCALE_MODES: Array<{ id: ScaleMode; label: string }> = [
+  { id: 'template', label: 'Vorlage' },
+  { id: 'percent', label: 'Prozentgrenzen' },
+  { id: 'points', label: 'Punktegrenzen' },
+];
+const scaleMode = ref<ScaleMode>('template');
 const selectedTemplateId = ref('austrian-standard');
-const customThresholds = reactive({ g1: '88', g2: '75', g3: '60', g4: '50' });
+// Index 0-3 = Note 1-4; type="number" liefert nach Eingabe Zahlen, leer ''.
+const percentThresholds = ref<Array<number | string>>([88, 75, 60, 50]);
+const pointThresholds = ref<Array<number | string>>(['', '', '', '']);
+const templateName = ref('');
+const templateMsg = ref<string | null>(null);
+const savingTemplate = ref(false);
 
 watch(
   () => props.course.id,
@@ -89,9 +109,12 @@ function openCreateModal() {
   assessmentForm.note = '';
   assessmentForm.isCounted = true;
   scaleMode.value = 'template';
-  selectedTemplateId.value = templates.value.find((t) => t.isDefault)?.id ?? 'austrian-standard';
+  selectedTemplateId.value = defaultTemplateId();
   setCustomThresholdsFromScale(null);
+  pointThresholds.value = ['', '', '', ''];
   scaleError.value = null;
+  templateName.value = '';
+  templateMsg.value = null;
   showAssessmentModal.value = true;
 }
 
@@ -104,43 +127,144 @@ function openEditModal(assessment: AssessmentSummary) {
   assessmentForm.note = assessment.note ?? '';
   assessmentForm.isCounted = assessment.isCounted;
   scaleError.value = null;
+  templateName.value = '';
+  templateMsg.value = null;
+  editingGradedCount.value = assessment.gradedCount;
 
   const match = templates.value.find((t) => scalesEqual(t.scale, assessment.gradingScale));
   if (match) {
     scaleMode.value = 'template';
     selectedTemplateId.value = match.id;
+  } else if (isPointScale(assessment.gradingScale)) {
+    scaleMode.value = 'points';
+    setPointThresholdsFromScale(assessment.gradingScale);
   } else {
-    scaleMode.value = 'custom';
+    scaleMode.value = 'percent';
     setCustomThresholdsFromScale(assessment.gradingScale);
   }
   showAssessmentModal.value = true;
 }
 
-function scalesEqual(a: GradeScaleThreshold[], b: GradeScaleThreshold[]): boolean {
-  if (a.length !== b.length) return false;
-  const sortedA = [...a].sort((x, y) => x.grade - y.grade);
-  const sortedB = [...b].sort((x, y) => x.grade - y.grade);
-  return sortedA.every((entry, i) => entry.grade === sortedB[i].grade && entry.minPercent === sortedB[i].minPercent);
-}
-
 function setCustomThresholdsFromScale(scale: GradeScaleThreshold[] | null) {
   const byGrade = new Map<number, number>();
-  if (scale) {
-    for (const entry of scale) {
-      if (entry.grade >= 1 && entry.grade <= 4) byGrade.set(entry.grade, entry.minPercent);
-    }
-  }
-  customThresholds.g1 = String(byGrade.get(1) ?? 88);
-  customThresholds.g2 = String(byGrade.get(2) ?? 75);
-  customThresholds.g3 = String(byGrade.get(3) ?? 60);
-  customThresholds.g4 = String(byGrade.get(4) ?? 50);
+  for (const entry of scale ?? []) byGrade.set(entry.grade, entry.minPercent);
+  const values = [byGrade.get(1) ?? 88, byGrade.get(2) ?? 75, byGrade.get(3) ?? 60, byGrade.get(4) ?? 50];
+  values.forEach((value, i) => {
+    percentThresholds.value[i] = Math.round(value * 10) / 10;
+  });
 }
 
-function applyTemplateScale() {
-  const template = templates.value.find((t) => t.id === selectedTemplateId.value);
-  if (template && scaleMode.value === 'template') {
-    setCustomThresholdsFromScale(template.scale);
+function setPointThresholdsFromScale(scale: GradeScaleThreshold[]) {
+  const maxPoints = Number(assessmentForm.maxPoints);
+  for (const entry of scale) {
+    if (entry.grade < 1 || entry.grade > 4) continue;
+    pointThresholds.value[entry.grade - 1] =
+      entry.minPoints ?? (maxPoints > 0 ? percentToPoints(entry.minPercent, maxPoints) : '');
   }
+}
+
+/** Beim Wechsel der Eingabeart die bisherigen Grenzen umgerechnet übernehmen. */
+function switchScaleMode(mode: ScaleMode) {
+  const previous = scaleMode.value;
+  if (mode === previous) return;
+  scaleError.value = null;
+  const maxPoints = Number(assessmentForm.maxPoints);
+
+  if (previous === 'template' && activeTemplate.value) {
+    if (mode === 'percent') setCustomThresholdsFromScale(activeTemplate.value.scale);
+    if (mode === 'points') setPointThresholdsFromScale(activeTemplate.value.scale);
+  } else if (maxPoints > 0) {
+    for (let i = 0; i < 4; i++) {
+      if (mode === 'points') {
+        const percent = parseThreshold(percentThresholds.value[i]);
+        if (percent !== null) pointThresholds.value[i] = percentToPoints(percent, maxPoints);
+      } else if (mode === 'percent') {
+        const points = parseThreshold(pointThresholds.value[i]);
+        if (points !== null) percentThresholds.value[i] = pointsToPercent(points, maxPoints);
+      }
+    }
+  }
+  scaleMode.value = mode;
+}
+
+/** Liest die eingegebenen Grenzen; setzt scaleError und liefert null bei Fehlern. */
+function readCustomScale(): GradeScaleThreshold[] | null {
+  if (scaleMode.value === 'points') {
+    const maxPoints = Number(assessmentForm.maxPoints);
+    if (!Number.isFinite(maxPoints) || maxPoints <= 0) {
+      scaleError.value = 'Bitte zuerst gültige Maximalpunkte angeben.';
+      return null;
+    }
+    const points = pointThresholds.value.map(parseThreshold);
+    scaleError.value = validatePointThresholds(points, maxPoints);
+    if (scaleError.value) return null;
+    return points.map((value, i) => ({
+      grade: i + 1,
+      minPercent: ((value ?? 0) / maxPoints) * 100,
+      minPoints: value ?? 0,
+    }));
+  }
+
+  const thresholds = percentThresholds.value.map((raw, i) => ({ grade: i + 1, minPercent: parseThreshold(raw) }));
+  scaleError.value = validateScaleThresholds(thresholds);
+  return scaleError.value ? null : (thresholds as GradeScaleThreshold[]);
+}
+
+async function saveTemplate() {
+  templateMsg.value = null;
+  const name = templateName.value.trim();
+  if (!name) {
+    scaleError.value = 'Bitte einen Namen für die Vorlage angeben.';
+    return;
+  }
+  const gradingScale = readCustomScale();
+  if (!gradingScale) return;
+  const sameName = templates.value.find((t) => t.isOwn && t.name.toLowerCase() === name.toLowerCase());
+  if (sameName && !confirm(`Die Vorlage „${sameName.name}“ gibt es schon. Überschreiben?`)) return;
+
+  savingTemplate.value = true;
+  try {
+    const res = await api.saveGradingScale({
+      name,
+      gradingScale,
+      maxPoints: scaleMode.value === 'points' ? Number(assessmentForm.maxPoints) : null,
+    });
+    templates.value = res.gradingScaleTemplates;
+    selectedTemplateId.value = res.template.id;
+    scaleMode.value = 'template';
+    templateName.value = '';
+    templateMsg.value = `Vorlage „${res.template.name}“ gespeichert.`;
+  } catch (e) {
+    scaleError.value = e instanceof Error ? e.message : 'Vorlage konnte nicht gespeichert werden.';
+  } finally {
+    savingTemplate.value = false;
+  }
+}
+
+async function deleteTemplate() {
+  const template = activeTemplate.value;
+  if (!template?.isOwn || !confirm(`Vorlage „${template.name}“ löschen? Bestehende Arbeiten bleiben unverändert.`)) {
+    return;
+  }
+  templateMsg.value = null;
+  savingTemplate.value = true;
+  try {
+    const res = await api.deleteGradingScale(template.id);
+    // Grenzen der gelöschten Vorlage als eigene Eingabe behalten.
+    const points = isPointScale(template.scale);
+    switchScaleMode(points ? 'points' : 'percent');
+    templates.value = res.gradingScaleTemplates;
+    selectedTemplateId.value = defaultTemplateId();
+    templateMsg.value = `Vorlage „${template.name}“ gelöscht.`;
+  } catch (e) {
+    scaleError.value = e instanceof Error ? e.message : 'Vorlage konnte nicht gelöscht werden.';
+  } finally {
+    savingTemplate.value = false;
+  }
+}
+
+function defaultTemplateId(): string {
+  return templates.value.find((t) => t.isDefault)?.id ?? 'austrian-standard';
 }
 
 async function saveAssessment() {
@@ -163,22 +287,14 @@ async function saveAssessment() {
   if (scaleMode.value === 'template') {
     gradingScaleTemplate = selectedTemplateId.value;
   } else {
-    const thresholds = [
-      { grade: 1, minPercent: parsePercent(customThresholds.g1) },
-      { grade: 2, minPercent: parsePercent(customThresholds.g2) },
-      { grade: 3, minPercent: parsePercent(customThresholds.g3) },
-      { grade: 4, minPercent: parsePercent(customThresholds.g4) },
-    ];
-    const validationError = validateScaleThresholds(thresholds);
-    if (validationError) {
-      scaleError.value = validationError;
-      return;
-    }
-    gradingScale = thresholds as GradeScaleThreshold[];
+    const customScale = readCustomScale();
+    if (!customScale) return;
+    gradingScale = customScale;
   }
 
   savingAssessment.value = true;
   error.value = null;
+  scaleError.value = null;
   try {
     const payload = {
       title: assessmentForm.title.trim(),
@@ -203,17 +319,11 @@ async function saveAssessment() {
       rosterRef.value?.reload();
     }
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Arbeit konnte nicht gespeichert werden.';
+    // Der Dialog bleibt offen, daher dort anzeigen (nicht verdeckt dahinter).
+    scaleError.value = e instanceof Error ? e.message : 'Arbeit konnte nicht gespeichert werden.';
   } finally {
     savingAssessment.value = false;
   }
-}
-
-function parsePercent(raw: string): number | null {
-  const normalized = raw.replace(',', '.').trim();
-  if (normalized === '') return null;
-  const value = Number(normalized);
-  return Number.isFinite(value) ? value : null;
 }
 
 async function deleteAssessment(assessment: AssessmentSummary) {
@@ -244,6 +354,30 @@ function todayIso(): string {
 const activeTemplate = computed(
   () => templates.value.find((t) => t.id === selectedTemplateId.value) ?? null,
 );
+const ownTemplates = computed(() => templates.value.filter((t) => t.isOwn));
+const builtinTemplates = computed(() => templates.value.filter((t) => !t.isOwn));
+
+const activeTemplateSummary = computed(() => {
+  const template = activeTemplate.value;
+  if (!template) return '';
+  const points = isPointScale(template.scale);
+  return [...template.scale]
+    .filter((entry) => entry.grade <= 4)
+    .sort((a, b) => a.grade - b.grade)
+    .map((entry) =>
+      points
+        ? `Note ${entry.grade} ab ${formatNumber(entry.minPoints ?? 0, 2)} Pkt.`
+        : `Note ${entry.grade} ab ${formatNumber(entry.minPercent, 1)} %`,
+    )
+    .join(' · ');
+});
+
+/** Punkte-Vorlagen gelten unverändert, auch wenn die Arbeit andere Maximalpunkte hat. */
+const templateMaxPointsHint = computed(() => {
+  const templateMax = activeTemplate.value?.maxPoints;
+  if (!templateMax || Number(assessmentForm.maxPoints) === templateMax) return '';
+  return `Diese Vorlage wurde für ${formatNumber(templateMax, 2)} Maximalpunkte angelegt. Die Punktegrenzen gelten unverändert.`;
+});
 </script>
 
 <template>
@@ -360,54 +494,88 @@ const activeTemplate = computed(
 
           <div class="sm-field">
             <label>Notenschlüssel</label>
-            <div class="sm-flex-gap" style="margin-bottom: 8px">
+            <div class="sm-flex-gap" style="margin-bottom: 8px; flex-wrap: wrap">
               <button
+                v-for="mode in SCALE_MODES"
+                :key="mode.id"
                 type="button"
                 class="sm-tab"
-                :class="{ active: scaleMode === 'template' }"
-                @click="scaleMode = 'template'; applyTemplateScale()"
+                :class="{ active: scaleMode === mode.id }"
+                @click="switchScaleMode(mode.id)"
               >
-                Vorlage
-              </button>
-              <button
-                type="button"
-                class="sm-tab"
-                :class="{ active: scaleMode === 'custom' }"
-                @click="scaleMode = 'custom'"
-              >
-                Eigene Schwellenwerte
+                {{ mode.label }}
               </button>
             </div>
-
-            <select v-if="scaleMode === 'template'" v-model="selectedTemplateId" class="sm-select" @change="applyTemplateScale">
-              <option v-for="t in templates" :key="t.id" :value="t.id">
-                {{ t.name }}{{ t.isDefault ? ' (Standard)' : '' }}
-              </option>
-            </select>
-            <p v-if="scaleMode === 'template' && activeTemplate" class="sm-muted" style="margin: 6px 0 0; font-size: 12px">
-              {{ activeTemplate.description }}
-            </p>
-
-            <div v-if="scaleMode === 'custom'" class="sm-flex-gap" style="flex-wrap: wrap">
-              <div class="sm-field" style="width: 120px">
-                <label>Note 1 ab (%)</label>
-                <input v-model="customThresholds.g1" type="number" min="0.1" max="100" step="0.1" class="sm-input" />
-              </div>
-              <div class="sm-field" style="width: 120px">
-                <label>Note 2 ab (%)</label>
-                <input v-model="customThresholds.g2" type="number" min="0.1" max="100" step="0.1" class="sm-input" />
-              </div>
-              <div class="sm-field" style="width: 120px">
-                <label>Note 3 ab (%)</label>
-                <input v-model="customThresholds.g3" type="number" min="0.1" max="100" step="0.1" class="sm-input" />
-              </div>
-              <div class="sm-field" style="width: 120px">
-                <label>Note 4 ab (%)</label>
-                <input v-model="customThresholds.g4" type="number" min="0.1" max="100" step="0.1" class="sm-input" />
-              </div>
+            <div v-if="templateMsg" class="sm-alert sm-alert-success" style="margin-bottom: 8px; padding: 8px 10px; font-size: 13px">
+              {{ templateMsg }}
             </div>
-            <p class="sm-muted" style="margin: 6px 0 0; font-size: 12px">
-              Die Prozentgrenzen müssen streng absteigend sein. Unterhalb der Note-4-Schwelle gilt automatisch Note 5.
+
+            <template v-if="scaleMode === 'template'">
+              <div class="sm-flex-gap">
+                <select v-model="selectedTemplateId" class="sm-select" style="flex: 1; min-width: 0" aria-label="Vorlage für den Notenschlüssel">
+                  <optgroup v-if="ownTemplates.length > 0" label="Eigene Vorlagen">
+                    <option v-for="t in ownTemplates" :key="t.id" :value="t.id">{{ t.name }}</option>
+                  </optgroup>
+                  <optgroup label="Mitgelieferte Vorlagen">
+                    <option v-for="t in builtinTemplates" :key="t.id" :value="t.id">
+                      {{ t.name }}{{ t.isDefault ? ' (Standard)' : '' }}
+                    </option>
+                  </optgroup>
+                </select>
+                <button
+                  v-if="activeTemplate?.isOwn"
+                  type="button"
+                  class="sm-btn sm-btn-danger sm-btn-sm"
+                  :disabled="savingTemplate"
+                  @click="deleteTemplate"
+                >
+                  Vorlage löschen
+                </button>
+              </div>
+              <p v-if="activeTemplate" class="sm-muted" style="margin: 6px 0 0; font-size: 12px">
+                {{ activeTemplateSummary }}
+                <template v-if="activeTemplate.description"><br />{{ activeTemplate.description }}</template>
+              </p>
+              <p v-if="templateMaxPointsHint" style="margin: 6px 0 0; font-size: 12px; color: #8a4600">
+                {{ templateMaxPointsHint }}
+              </p>
+            </template>
+
+            <template v-else>
+              <div v-if="scaleMode === 'percent'" class="sm-flex-gap" style="flex-wrap: wrap">
+                <div v-for="(_, i) in percentThresholds" :key="i" class="sm-field" style="width: 120px">
+                  <label :for="`sm-scale-percent-${i + 1}`">Note {{ i + 1 }} ab (%)</label>
+                  <input :id="`sm-scale-percent-${i + 1}`" v-model="percentThresholds[i]" type="number" min="0.1" max="100" step="0.1" class="sm-input" />
+                </div>
+              </div>
+              <div v-else class="sm-flex-gap" style="flex-wrap: wrap">
+                <div v-for="(_, i) in pointThresholds" :key="i" class="sm-field" style="width: 120px">
+                  <label :for="`sm-scale-points-${i + 1}`">Note {{ i + 1 }} ab (Pkt.)</label>
+                  <input :id="`sm-scale-points-${i + 1}`" v-model="pointThresholds[i]" type="number" min="0.01" step="any" class="sm-input" />
+                </div>
+              </div>
+              <p class="sm-muted" style="margin: 0 0 8px; font-size: 12px">
+                Die Grenzen müssen streng absteigend sein. Unterhalb der Note-4-Grenze gilt automatisch Note 5.
+              </p>
+              <div class="sm-flex-gap">
+                <input
+                  v-model="templateName"
+                  type="text"
+                  class="sm-input"
+                  style="flex: 1; min-width: 0"
+                  maxlength="100"
+                  placeholder="Name der Vorlage, z. B. Schularbeit 48 Punkte"
+                  aria-label="Name der Vorlage"
+                  @keydown.enter.prevent="saveTemplate"
+                />
+                <button type="button" class="sm-btn sm-btn-sm" :disabled="savingTemplate" @click="saveTemplate">
+                  Als Vorlage speichern
+                </button>
+              </div>
+            </template>
+            <p v-if="editingAssessmentId && editingGradedCount > 0" style="margin: 8px 0 0; font-size: 12px; color: #8a4600">
+              Wenn du Notenschlüssel oder Maximalpunkte änderst, werden bereits eingetragene
+              Bewertungen ({{ editingGradedCount }}) neu berechnet. Schüler mit geänderter Note werden benachrichtigt.
             </p>
           </div>
 

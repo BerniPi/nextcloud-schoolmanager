@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_AUSTRIAN_SCALE, gradeFromPoints, validateScaleThresholds } from './assessment-grade';
+import {
+  DEFAULT_AUSTRIAN_SCALE,
+  gradeFromPoints,
+  parseThreshold,
+  percentToPoints,
+  scalesEqual,
+  validatePointThresholds,
+  validateScaleThresholds,
+} from './assessment-grade';
 
 describe('gradeFromPoints (Austrian scale 88/75/60/50 %)', () => {
   it('maps percentages to grades 1-5 (same vectors as Notenmanager grading.test.ts)', () => {
@@ -111,5 +119,48 @@ describe('validateScaleThresholds', () => {
         { grade: 4, minPercent: 0 },
       ]),
     ).not.toBeNull();
+  });
+});
+
+describe('Punkteschlüssel', () => {
+  const scale = [
+    { grade: 1, minPercent: 87.5, minPoints: 21 },
+    { grade: 2, minPercent: 72.9167, minPoints: 17.5 },
+    { grade: 3, minPercent: 58.3333, minPoints: 14 },
+    { grade: 4, minPercent: 50, minPoints: 12 },
+    { grade: 5, minPercent: 0, minPoints: 0 },
+  ];
+
+  it('bewertet allein nach Punkten', () => {
+    expect([24, 21, 20.99, 17.5, 17.49, 14, 12, 11.99, 0].map((p) => gradeFromPoints(p, 24, scale))).toEqual([
+      1, 1, 2, 2, 3, 3, 4, 5, 5,
+    ]);
+    // Die abgeleiteten Prozentwerte spielen keine Rolle.
+    expect(gradeFromPoints(21, 48, scale)).toBe(1);
+  });
+
+  it('prüft die Punktegrenzen', () => {
+    expect(validatePointThresholds([21, 17.5, 14, 12], 24)).toBeNull();
+    expect(validatePointThresholds([21, 17.5, null, 12], 24)).toContain('jede Note');
+    expect(validatePointThresholds([21, 21, 14, 12], 24)).toContain('absteigend');
+    expect(validatePointThresholds([21, 17, 14, 0], 24)).toContain('größer als 0');
+    expect(validatePointThresholds([25, 17, 14, 12], 24)).toContain('Maximalpunkten');
+  });
+
+  it('unterscheidet Punkte- und Prozentschlüssel', () => {
+    const percentOnly = scale.map(({ grade, minPercent }) => ({ grade, minPercent }));
+    expect(scalesEqual(scale, scale.map((e) => ({ ...e, minPercent: 1 })))).toBe(true);
+    expect(scalesEqual(scale, percentOnly)).toBe(false);
+  });
+
+  it('liest Zahlen und Texte aus Eingabefeldern', () => {
+    expect(parseThreshold(87.5)).toBe(87.5);
+    expect(parseThreshold('87,5')).toBe(87.5);
+    expect(parseThreshold('')).toBeNull();
+  });
+
+  it('rechnet Prozent auf den nächsten halben Punkt um', () => {
+    expect(percentToPoints(88, 20)).toBe(18);
+    expect(percentToPoints(75, 20)).toBe(15);
   });
 });

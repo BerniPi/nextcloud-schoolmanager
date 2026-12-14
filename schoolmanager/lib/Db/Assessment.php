@@ -67,7 +67,9 @@ class Assessment extends Entity {
 	}
 
 	/**
-	 * @return array<int, array{grade: int, minPercent: float}>
+	 * Entries carry `minPoints` as well if the scale is defined by points.
+	 *
+	 * @return array<int, array{grade: int, minPercent: float, minPoints?: float}>
 	 */
 	public function getScaleThresholds(): array {
 		$decoded = json_decode($this->getGradingScale(), true);

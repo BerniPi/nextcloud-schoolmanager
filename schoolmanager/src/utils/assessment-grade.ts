@@ -18,6 +18,43 @@ export const DEFAULT_AUSTRIAN_SCALE: GradeScaleThreshold[] = [
 
 const EPS = 1e-9;
 
+/** True if the scale is defined by points instead of percent. */
+export function isPointScale(scale: GradeScaleThreshold[]): boolean {
+  return scale.length > 0 && scale.every((entry) => entry.minPoints !== undefined && entry.minPoints !== null);
+}
+
+/** Same kind of scale (points/percent) with identical thresholds. */
+export function scalesEqual(a: GradeScaleThreshold[], b: GradeScaleThreshold[]): boolean {
+  const points = isPointScale(a);
+  if (a.length !== b.length || points !== isPointScale(b)) return false;
+  const value = (entry: GradeScaleThreshold) => (points ? (entry.minPoints ?? 0) : entry.minPercent);
+  const sortedA = [...a].sort((x, y) => x.grade - y.grade);
+  const sortedB = [...b].sort((x, y) => x.grade - y.grade);
+  return sortedA.every(
+    (entry, i) => entry.grade === sortedB[i].grade && Math.abs(value(entry) - value(sortedB[i])) < 1e-4,
+  );
+}
+
+/**
+ * Parses a threshold input. Vue yields a number for `type="number"` inputs once
+ * edited and a string before, so both must be accepted.
+ */
+export function parseThreshold(raw: string | number | null | undefined): number | null {
+  const normalized = String(raw ?? '').replace(',', '.').trim();
+  if (normalized === '') return null;
+  const value = Number(normalized);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** Smallest half point that reaches the percentage (mirrors PHP getGradeIntervals). */
+export function percentToPoints(percent: number, maxPoints: number): number {
+  return Math.ceil((maxPoints * percent) / 100 / 0.5 - EPS) * 0.5;
+}
+
+export function pointsToPercent(points: number, maxPoints: number): number {
+  return Math.round((points / maxPoints) * 1000) / 10;
+}
+
 export function gradeFromPoints(
   points: number | null | undefined,
   maxPoints: number,
@@ -25,6 +62,11 @@ export function gradeFromPoints(
 ): number | null {
   if (points === null || points === undefined || !Number.isFinite(points) || maxPoints <= 0) {
     return null;
+  }
+
+  if (isPointScale(scale)) {
+    const byGrade = [...scale].sort((a, b) => a.grade - b.grade);
+    return byGrade.find((entry) => points + EPS >= (entry.minPoints ?? 0))?.grade ?? 5;
   }
 
   const percent = (points / maxPoints) * 100;
@@ -69,5 +111,23 @@ export function validateScaleThresholds(
     return 'Die Prozentgrenzen müssen zwischen 0 und 100 liegen.';
   }
 
+  return null;
+}
+
+/**
+ * Validates custom point thresholds for grades 1-4. Returns a German error
+ * message or null if valid.
+ */
+export function validatePointThresholds(points: Array<number | null>, maxPoints: number): string | null {
+  if (points.length !== 4 || points.some((p) => p === null || !Number.isFinite(p))) {
+    return 'Bitte für jede Note (1–4) eine Punktegrenze angeben.';
+  }
+  const [g1, g2, g3, g4] = points as number[];
+  if (!(g1 > g2 && g2 > g3 && g3 > g4 && g4 > 0)) {
+    return 'Die Punktegrenzen müssen streng absteigend und größer als 0 sein (Note 1 > Note 2 > Note 3 > Note 4).';
+  }
+  if (g1 > maxPoints) {
+    return 'Die Punktegrenze für Note 1 liegt über den Maximalpunkten.';
+  }
   return null;
 }

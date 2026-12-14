@@ -295,6 +295,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  saveGradingScale: (payload: { name: string; gradingScale: GradeScaleThreshold[]; maxPoints: number | null }) =>
+    requestJson<{ template: GradingScaleTemplate; gradingScaleTemplates: GradingScaleTemplate[] }>(
+      '/api/v1/grading-scales',
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  deleteGradingScale: (id: string) =>
+    requestJson<{ ok: boolean; gradingScaleTemplates: GradingScaleTemplate[] }>(
+      `/api/v1/grading-scales/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
   getAssessmentRoster: (assessmentId: number) =>
     requestJson<{
       assessment: AssessmentSummary;

@@ -17,6 +17,7 @@ use OCA\SchoolManager\Db\Course;
 use OCA\SchoolManager\Db\CourseMapper;
 use OCA\SchoolManager\Db\CourseStudentMapper;
 use OCA\SchoolManager\Service\GradeEvaluationService;
+use OCA\SchoolManager\Service\GradingScaleService;
 use OCA\SchoolManager\Service\GradingService;
 use OCA\SchoolManager\Service\NotificationService;
 use OCA\SchoolManager\Service\RoleService;
@@ -50,6 +51,7 @@ class AssessmentController extends Controller {
 		private readonly AssessmentReturnMapper $assessmentReturnMapper,
 		private readonly StudentService $studentService,
 		private readonly GradingService $gradingService,
+		private readonly GradingScaleService $gradingScaleService,
 		private readonly NotificationService $notificationService,
 		private readonly GradeEvaluationService $gradeEvaluationService,
 	) {
@@ -65,7 +67,7 @@ class AssessmentController extends Controller {
 
 		return new JSONResponse([
 			'assessments' => $this->gradeEvaluationService->getAssessmentSummaries($course),
-			'gradingScaleTemplates' => $this->gradingService->getBuiltinTemplates(),
+			'gradingScaleTemplates' => $this->gradingScaleService->getTemplates($course->getTeacherUid()),
 			'defaultScale' => GradingService::DEFAULT_AUSTRIAN_SCALE,
 			'gradeLabels' => GradingService::GRADE_LABELS,
 		]);
@@ -99,7 +101,7 @@ class AssessmentController extends Controller {
 			return new JSONResponse(['error' => 'Maximalpunkte müssen zwischen 0,1 und 1000 liegen.'], Http::STATUS_BAD_REQUEST);
 		}
 
-		$scaleResult = $this->resolveScale();
+		$scaleResult = $this->resolveScale($course->getTeacherUid(), (float)$maxPoints);
 		if (!$scaleResult['valid']) {
 			return new JSONResponse(['error' => $scaleResult['error']], Http::STATUS_BAD_REQUEST);
 		}
@@ -150,9 +152,28 @@ class AssessmentController extends Controller {
 			return new JSONResponse(['error' => 'Maximalpunkte müssen zwischen 0,1 und 1000 liegen.'], Http::STATUS_BAD_REQUEST);
 		}
 
-		$scaleResult = $this->resolveScale($assessment->getScaleThresholds());
+		$previousScale = $assessment->getScaleThresholds();
+		$previousMaxPoints = $assessment->getMaxPoints();
+		$teacherUid = $this->userSession->getUser()?->getUID() ?? '';
+		$scaleResult = $this->resolveScale($teacherUid, (float)$maxPoints, $previousScale);
 		if (!$scaleResult['valid']) {
 			return new JSONResponse(['error' => $scaleResult['error']], Http::STATUS_BAD_REQUEST);
+		}
+
+		$gradingChanged = abs((float)$maxPoints - $previousMaxPoints) > 1e-9
+			|| !GradingService::scalesEqual(
+				$previousScale !== [] ? $previousScale : GradingService::DEFAULT_AUSTRIAN_SCALE,
+				$scaleResult['scale'],
+			);
+		if ($gradingChanged) {
+			foreach ($this->assessmentResultMapper->findByAssessmentId($assessment->getId()) as $result) {
+				if ($result->getPoints() !== null && $result->getPoints() > (float)$maxPoints) {
+					return new JSONResponse([
+						'error' => 'Die Maximalpunkte liegen unter bereits eingetragenen Punkten ('
+							. $this->formatNumber($result->getPoints()) . ').',
+					], Http::STATUS_BAD_REQUEST);
+				}
+			}
 		}
 
 		$assessment->setTitle($title);
@@ -164,6 +185,9 @@ class AssessmentController extends Controller {
 		$assessment->setNote($this->cleanNote($noteRaw));
 
 		$this->assessmentMapper->update($assessment);
+		if ($gradingChanged) {
+			$this->recalculateGrades($assessment, $scaleResult['scale']);
+		}
 		$summary = $this->findSummary($assessment);
 
 		return new JSONResponse(['assessment' => $summary]);
@@ -385,35 +409,57 @@ class AssessmentController extends Controller {
 	}
 
 	/**
+	 * Wendet einen geänderten Notenschlüssel auf bereits eingetragene Punkte an.
+	 * Schüler werden wie beim Bewerten nur bei echter Notenänderung benachrichtigt.
+	 *
+	 * @param array<int, array{grade: int, minPercent: float, minPoints?: float}> $scale
+	 */
+	private function recalculateGrades(Assessment $assessment, array $scale): void {
+		$course = $this->courseMapper->findById($assessment->getCourseId());
+		foreach ($this->assessmentResultMapper->findByAssessmentId($assessment->getId()) as $result) {
+			if ($result->getPoints() === null || $result->isAbsent()) {
+				continue;
+			}
+			$grade = $this->gradingService->calculateGradeFromPoints($result->getPoints(), $assessment->getMaxPoints(), $scale);
+			if ($grade === null || $grade === $result->getGrade()) {
+				continue;
+			}
+			$result->setGrade($grade);
+			$this->assessmentResultMapper->update($result);
+			if ($course !== null) {
+				$this->notificationService->notifyAssessmentGraded($course, $assessment, $result->getStudentUid(), $grade);
+			}
+		}
+	}
+
+	/**
 	 * Resolve grading scale from request: template id wins, then explicit scale
 	 * array, then the provided fallback (existing scale or Austrian default).
+	 * Point scales are validated against the (possibly changed) maximum points.
 	 *
 	 * @param array<int, array{grade: int, minPercent: float}>|null $fallbackScale
 	 * @return array{valid: bool, error?: string, scale?: array<int, array{grade: int, minPercent: float}>}
 	 */
-	private function resolveScale(?array $fallbackScale = null): array {
+	private function resolveScale(string $teacherUid, float $maxPoints, ?array $fallbackScale = null): array {
 		$templateId = trim((string)($this->request->getParam('gradingScaleTemplate') ?? ''));
 		if ($templateId !== '') {
-			$template = $this->gradingService->getTemplate($templateId);
-			if ($template !== null) {
-				return ['valid' => true, 'scale' => $template['scale']];
+			$template = $this->gradingScaleService->getTemplate($teacherUid, $templateId);
+			if ($template === null) {
+				return ['valid' => false, 'error' => 'Unbekannte Notenschlüssel-Vorlage.'];
 			}
-			return ['valid' => false, 'error' => 'Unbekannte Notenschlüssel-Vorlage.'];
+			$rawScale = $template['scale'];
+		} else {
+			$rawScale = $this->request->getParam('gradingScale', null);
+			if ($rawScale === null || $rawScale === '') {
+				$rawScale = $fallbackScale !== null && $fallbackScale !== [] ? $fallbackScale : GradingService::DEFAULT_AUSTRIAN_SCALE;
+			}
 		}
 
-		$rawScale = $this->request->getParam('gradingScale', null);
-		if ($rawScale !== null && $rawScale !== '') {
-			$validation = $this->gradingService->validateScale($rawScale);
-			if (!$validation['valid']) {
-				return ['valid' => false, 'error' => $validation['error'] ?? 'Ungültiger Notenschlüssel.'];
-			}
-			return ['valid' => true, 'scale' => $validation['normalizedScale']];
+		$validation = $this->gradingService->validateScale($rawScale, $maxPoints);
+		if (!$validation['valid']) {
+			return ['valid' => false, 'error' => $validation['error'] ?? 'Ungültiger Notenschlüssel.'];
 		}
-
-		return [
-			'valid' => true,
-			'scale' => $fallbackScale !== null && $fallbackScale !== [] ? $fallbackScale : GradingService::DEFAULT_AUSTRIAN_SCALE,
-		];
+		return ['valid' => true, 'scale' => $validation['normalizedScale']];
 	}
 
 	/**

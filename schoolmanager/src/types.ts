@@ -197,6 +197,8 @@ export type AssessmentType = 'schularbeit' | 'test' | 'wiederholung';
 export interface GradeScaleThreshold {
   grade: number;
   minPercent: number;
+  /** Nur bei Punkteschlüsseln gesetzt; dann zählen allein die Punkte. */
+  minPoints?: number;
 }
 
 export interface GradingScaleTemplate {
@@ -205,6 +207,10 @@ export interface GradingScaleTemplate {
   description: string;
   scale: GradeScaleThreshold[];
   isDefault: boolean;
+  /** Eigene, löschbare Vorlage der Lehrkraft. */
+  isOwn?: boolean;
+  /** Maximalpunkte, für die eine Punkte-Vorlage angelegt wurde. */
+  maxPoints?: number | null;
 }
 
 export interface GradeInterval {

@@ -35,6 +35,8 @@ use OCP\IUserSession;
 use RuntimeException;
 
 class HueRoundController extends Controller {
+	private const AI_RETURNED_ERROR = 'Die Hausübung wurde bereits zurückgegeben. Die KI-Vorkontrolle würde die sichtbare Bewertung überschreiben.';
+
 	public function __construct(
 		IRequest $request,
 		private readonly IUserSession $userSession,
@@ -757,6 +759,11 @@ class HueRoundController extends Controller {
 			return new JSONResponse(['error' => 'Abgabe nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
+		// Ein KI-Entwurf darf nie eine zurückgegebene (für Schüler sichtbare) Bewertung ersetzen.
+		if ($submission->getReturnedAt() !== null) {
+			return new JSONResponse(['error' => self::AI_RETURNED_ERROR], Http::STATUS_CONFLICT);
+		}
+
 		$imagesRaw = $this->request->getParam('images', []);
 		$images = is_array($imagesRaw) ? $imagesRaw : [];
 		$text = (string)$this->request->getParam('text', '');
@@ -781,6 +788,15 @@ class HueRoundController extends Controller {
 			);
 		} catch (RuntimeException $e) {
 			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+		}
+
+		// Die KI-Anfrage kann lange dauern: Stand neu laden, falls inzwischen zurückgegeben wurde.
+		$submission = $this->submissionMapper->findById($id);
+		if ($submission === null) {
+			return new JSONResponse(['error' => 'Abgabe nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+		if ($submission->getReturnedAt() !== null) {
+			return new JSONResponse(['error' => self::AI_RETURNED_ERROR], Http::STATUS_CONFLICT);
 		}
 
 		$grade = $result['grade'];
@@ -1155,6 +1171,10 @@ class HueRoundController extends Controller {
 		$allEvents = $this->eventMapper->findByRoundAndStudent($round->getId(), $sub->getStudentUid());
 		$visibleEvents = [];
 		foreach ($allEvents as $ev) {
+			// KI-Entwürfe sind rein intern und bleiben auch nach der Rückgabe verborgen.
+			if ($ev->getEventType() === 'ai_reviewed') {
+				continue;
+			}
 			if (!$isReturned && $ev->getEventType() === 'graded') {
 				continue;
 			}

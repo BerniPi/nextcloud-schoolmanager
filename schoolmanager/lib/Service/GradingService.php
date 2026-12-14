@@ -12,6 +12,9 @@ use DateTimeZone;
  * `services/earlywarning.ts`. Austrian grading scale 88/75/60/50 % by default;
  * grade = first threshold whose minPercent is met (only float noise tolerated,
  * never round real values up).
+ *
+ * Scale entries may additionally carry `minPoints`. Such a point scale is graded by
+ * points only; its `minPercent` is derived from the maximum points for display.
  */
 class GradingService {
 	private const EPS = 1e-9;
@@ -91,15 +94,6 @@ class GradingService {
 		];
 	}
 
-	public function getTemplate(string $templateId): ?array {
-		foreach ($this->getBuiltinTemplates() as $template) {
-			if ($template['id'] === $templateId) {
-				return $template;
-			}
-		}
-		return null;
-	}
-
 	/**
 	 * Grade (1-5) from achieved points and max points on a threshold scale.
 	 *
@@ -108,6 +102,17 @@ class GradingService {
 	public function calculateGradeFromPoints(?float $points, float $maxPoints, array $scale = self::DEFAULT_AUSTRIAN_SCALE): ?int {
 		if ($points === null || !is_finite($points) || $maxPoints <= 0) {
 			return null;
+		}
+
+		if (self::isPointScale($scale)) {
+			$sorted = $scale;
+			usort($sorted, static fn(array $a, array $b): int => $a['grade'] <=> $b['grade']);
+			foreach ($sorted as $threshold) {
+				if ($points + self::EPS >= (float)$threshold['minPoints']) {
+					return (int)$threshold['grade'];
+				}
+			}
+			return 5;
 		}
 
 		$percent = ($points / $maxPoints) * 100;
@@ -123,19 +128,57 @@ class GradingService {
 		return 5;
 	}
 
+	/**
+	 * @param array<int, array<string, mixed>> $scale
+	 */
+	public static function isPointScale(array $scale): bool {
+		if ($scale === []) {
+			return false;
+		}
+		foreach ($scale as $entry) {
+			if (!isset($entry['minPoints'])) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * @param array<int, array<string, mixed>> $a
+	 * @param array<int, array<string, mixed>> $b
+	 */
+	public static function scalesEqual(array $a, array $b): bool {
+		$key = static function (array $scale): array {
+			$field = self::isPointScale($scale) ? 'minPoints' : 'minPercent';
+			$values = [$field];
+			usort($scale, static fn(array $x, array $y): int => $x['grade'] <=> $y['grade']);
+			foreach ($scale as $entry) {
+				$values[] = round((float)$entry[$field], 4);
+			}
+			return $values;
+		};
+		return $key($a) === $key($b);
+	}
+
 	public function percentToGrade(float $percent): int {
 		return $this->calculateGradeFromPoints($percent, 100) ?? 5;
 	}
 
 	/**
 	 * Validates grading scale thresholds; returns normalized 5-step scale if valid.
+	 * Entries with `minPoints` form a point scale, which requires the maximum points.
 	 *
 	 * @param mixed $scale
 	 * @return array{valid: bool, error?: string, normalizedScale?: array<int, array{grade: int, minPercent: float}>}
 	 */
-	public function validateScale(mixed $scale): array {
+	public function validateScale(mixed $scale, ?float $maxPoints = null): array {
 		if (!is_array($scale)) {
 			return ['valid' => false, 'error' => 'Ungültiges Notenstufen-Format.'];
+		}
+		foreach ($scale as $entry) {
+			if (is_array($entry) && isset($entry['minPoints'])) {
+				return $this->validatePointScale($scale, $maxPoints);
+			}
 		}
 
 		$byGrade = [];
@@ -174,6 +217,48 @@ class GradingService {
 	}
 
 	/**
+	 * @param array<int, mixed> $scale
+	 * @return array{valid: bool, error?: string, normalizedScale?: array<int, array{grade: int, minPercent: float, minPoints: float}>}
+	 */
+	private function validatePointScale(array $scale, ?float $maxPoints): array {
+		if ($maxPoints === null || !is_finite($maxPoints) || $maxPoints <= 0) {
+			return ['valid' => false, 'error' => 'Für Punktegrenzen müssen die Maximalpunkte angegeben sein.'];
+		}
+
+		$byGrade = [];
+		foreach ($scale as $entry) {
+			$grade = is_array($entry) ? (int)($entry['grade'] ?? 0) : 0;
+			if ($grade >= 1 && $grade <= 4 && is_numeric($entry['minPoints'] ?? null)) {
+				$byGrade[$grade] = round((float)$entry['minPoints'], 2);
+			}
+		}
+		if (count($byGrade) !== 4) {
+			return ['valid' => false, 'error' => 'Bitte alle vier Punktegrenzen (Note 1 bis Note 4) angeben.'];
+		}
+		if (!($byGrade[1] > $byGrade[2] && $byGrade[2] > $byGrade[3] && $byGrade[3] > $byGrade[4] && $byGrade[4] > 0)) {
+			return [
+				'valid' => false,
+				'error' => 'Die Punktegrenzen müssen streng absteigend und größer als 0 sein (Note 1 > Note 2 > Note 3 > Note 4).',
+			];
+		}
+		if ($byGrade[1] > $maxPoints + self::EPS) {
+			return ['valid' => false, 'error' => 'Die Punktegrenze für Note 1 liegt über den Maximalpunkten.'];
+		}
+
+		$normalized = [];
+		for ($grade = 1; $grade <= 4; $grade++) {
+			$normalized[] = [
+				'grade' => $grade,
+				'minPercent' => round($byGrade[$grade] / $maxPoints * 100, 4),
+				'minPoints' => $byGrade[$grade],
+			];
+		}
+		$normalized[] = ['grade' => 5, 'minPercent' => 0, 'minPoints' => 0];
+
+		return ['valid' => true, 'normalizedScale' => $normalized];
+	}
+
+	/**
 	 * Point thresholds + interval descriptions per grade (1-5) for given max points.
 	 *
 	 * @param array<int, array{grade: int, minPercent: float}> $scale
@@ -187,15 +272,18 @@ class GradingService {
 		foreach ($sorted as $threshold) {
 			$minPercent = (float)$threshold['minPercent'];
 			// Round up to the next step so the displayed minimum points always reach the grade.
-			$minPoints = $minPercent <= 0
-				? 0.0
-				: (float)(ceil(($maxPoints * $minPercent) / 100 / $step - self::EPS) * $step);
+			// Point scales carry their exact thresholds.
+			$minPoints = isset($threshold['minPoints'])
+				? (float)$threshold['minPoints']
+				: ($minPercent <= 0
+					? 0.0
+					: (float)(ceil(($maxPoints * $minPercent) / 100 / $step - self::EPS) * $step));
 			$grade = (int)$threshold['grade'];
 			$intervals[] = [
 				'grade' => $grade,
 				'label' => self::GRADE_LABELS[$grade] ?? ('Note ' . $grade),
 				'minPercent' => $minPercent,
-				'minPoints' => round($minPoints, 1),
+				'minPoints' => round($minPoints, 2),
 				'description' => '',
 			];
 		}

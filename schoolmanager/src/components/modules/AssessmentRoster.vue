@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------------------
 import { reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
-import { gradeFromPoints } from '../../utils/assessment-grade';
+import { gradeFromPoints, isPointScale } from '../../utils/assessment-grade';
 import { ASSESSMENT_TYPE_BADGE_CLASS, assessmentTypeLabel, formatDateDe, formatNumber, gradeBadgeClass, gradeLabel } from '../../utils/grades';
 import type { AssessmentRosterRow, AssessmentSummary } from '../../types';
 
@@ -214,7 +214,9 @@ defineExpose({ reload: loadRoster });
 
       <details style="margin-bottom: 12px">
         <summary class="sm-muted" style="cursor: pointer; font-size: 13px">
-          Notenschlüssel anzeigen (Note 1 ≥ {{ formatNumber(assessment.gradingScale[0]?.minPercent ?? 88) }} %, …)
+          Notenschlüssel anzeigen (Note 1 ab
+          <template v-if="isPointScale(assessment.gradingScale)">{{ formatNumber(assessment.gradingScale[0]?.minPoints, 2) }} Pkt.</template>
+          <template v-else>{{ formatNumber(assessment.gradingScale[0]?.minPercent ?? 88) }} %</template>, …)
         </summary>
         <div class="sm-table-wrap" style="margin-top: 8px">
           <table class="sm-table">
@@ -231,7 +233,7 @@ defineExpose({ reload: loadRoster });
                 <td><strong>{{ interval.grade }}</strong></td>
                 <td>{{ interval.label }}</td>
                 <td>{{ formatNumber(interval.minPercent, 1) }} %</td>
-                <td>{{ formatNumber(interval.minPoints, 1) }}</td>
+                <td>{{ formatNumber(interval.minPoints, 2) }}</td>
               </tr>
             </tbody>
           </table>

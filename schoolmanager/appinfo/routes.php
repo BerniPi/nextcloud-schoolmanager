@@ -55,6 +55,10 @@ return [
 		['name' => 'assessment#returnAll', 'url' => '/api/v1/assessments/{id}/return-all', 'verb' => 'POST'],
 		['name' => 'assessment#signReturn', 'url' => '/api/v1/assessments/{id}/sign-return', 'verb' => 'POST'],
 
+		// Eigene Notenschlüssel-Vorlagen (Prozent- oder Punktegrenzen)
+		['name' => 'grading_scale#save', 'url' => '/api/v1/grading-scales', 'verb' => 'POST'],
+		['name' => 'grading_scale#destroy', 'url' => '/api/v1/grading-scales/{id}', 'verb' => 'DELETE'],
+
 		// Überprüfungen (point-based observations)
 		['name' => 'observation#index', 'url' => '/api/v1/courses/{id}/observations', 'verb' => 'GET'],
 		['name' => 'observation#create', 'url' => '/api/v1/courses/{id}/observations', 'verb' => 'POST'],

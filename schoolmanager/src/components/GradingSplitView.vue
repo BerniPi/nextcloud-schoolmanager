@@ -515,11 +515,14 @@ async function save(options: { advanceAfter?: boolean; returnAfter?: boolean; ex
             type="button"
             class="sm-btn sm-btn-sm"
             style="width: 100%"
-            :disabled="aiReviewing || saving"
+            :disabled="aiReviewing || saving || !!currentRow.returnedAt"
             @click="runAiReview"
           >
             {{ aiReviewing ? 'KI prüft Abgabe …' : 'Mit KI vorkontrollieren (Entwurf)' }}
           </button>
+          <p v-if="currentRow.returnedAt" class="sm-muted" style="margin: 4px 0 0; font-size: 12px">
+            Bereits zurückgegeben – die KI würde die sichtbare Bewertung überschreiben.
+          </p>
         </div>
 
         <div class="sm-field">
