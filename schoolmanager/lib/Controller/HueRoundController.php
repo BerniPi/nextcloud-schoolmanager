@@ -149,6 +149,16 @@ class HueRoundController extends Controller {
 		$round->setDueDate($dueDate);
 		$round->setDueTime($dueTime);
 		$round->setDescription($descriptionRaw !== '' ? $descriptionRaw : null);
+		$solutionNotesRaw = trim((string)$this->request->getParam('solutionNotes', ''));
+		$round->setSolutionNotes($solutionNotesRaw !== '' ? $solutionNotesRaw : null);
+		$bookFileNameRaw = trim((string)$this->request->getParam('bookFileName', ''));
+		$bookPagesRaw = trim((string)$this->request->getParam('bookPages', ''));
+		$solutionBookFileNameRaw = trim((string)$this->request->getParam('solutionBookFileName', ''));
+		$solutionBookPagesRaw = trim((string)$this->request->getParam('solutionBookPages', ''));
+		$round->setBookFileName($bookFileNameRaw !== '' ? mb_substr($bookFileNameRaw, 0, 255) : null);
+		$round->setBookPages($bookPagesRaw !== '' ? mb_substr($bookPagesRaw, 0, 64) : null);
+		$round->setSolutionBookFileName($solutionBookFileNameRaw !== '' ? mb_substr($solutionBookFileNameRaw, 0, 255) : null);
+		$round->setSolutionBookPages($solutionBookPagesRaw !== '' ? mb_substr($solutionBookPagesRaw, 0, 64) : null);
 		$round->setMaxPoints($maxPoints);
 		$round->setAllowLate($this->parseAllowLateParam($this->request->getParam('allowLate', true)) ? 1 : 0);
 		$round->setCreatedBy($uid);
@@ -165,6 +175,20 @@ class HueRoundController extends Controller {
 				$saved->setAngabeFileName($stored['name']);
 				$saved = $this->roundMapper->update($saved);
 			} catch (RuntimeException $e) {
+				$this->roundMapper->delete($saved);
+				return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+			}
+		}
+
+		$solutionFile = $this->request->getUploadedFile('solution');
+		if (is_array($solutionFile) && ($solutionFile['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+			try {
+				$stored = $this->fileService->storeSolutionForCourse($course, $saved, $solutionFile);
+				$saved->setSolutionFilePath($stored['path']);
+				$saved->setSolutionFileName($stored['name']);
+				$saved = $this->roundMapper->update($saved);
+			} catch (RuntimeException $e) {
+				$this->fileService->deleteFile($saved->getAngabeFilePath());
 				$this->roundMapper->delete($saved);
 				return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
 			}
@@ -300,6 +324,48 @@ class HueRoundController extends Controller {
 			}
 		}
 
+		if ($this->request->getParam('solutionNotes') !== null) {
+			$solutionNotesRaw = trim((string)$this->request->getParam('solutionNotes', ''));
+			$round->setSolutionNotes($solutionNotesRaw !== '' ? $solutionNotesRaw : null);
+		}
+		if ($this->request->getParam('bookFileName') !== null) {
+			$val = trim((string)$this->request->getParam('bookFileName', ''));
+			$round->setBookFileName($val !== '' ? mb_substr($val, 0, 255) : null);
+		}
+		if ($this->request->getParam('bookPages') !== null) {
+			$val = trim((string)$this->request->getParam('bookPages', ''));
+			$round->setBookPages($val !== '' ? mb_substr($val, 0, 64) : null);
+		}
+		if ($this->request->getParam('solutionBookFileName') !== null) {
+			$val = trim((string)$this->request->getParam('solutionBookFileName', ''));
+			$round->setSolutionBookFileName($val !== '' ? mb_substr($val, 0, 255) : null);
+		}
+		if ($this->request->getParam('solutionBookPages') !== null) {
+			$val = trim((string)$this->request->getParam('solutionBookPages', ''));
+			$round->setSolutionBookPages($val !== '' ? mb_substr($val, 0, 64) : null);
+		}
+
+		if ($this->parseAllowLateParam($this->request->getParam('removeSolution', false))) {
+			$this->fileService->deleteFile($round->getSolutionFilePath());
+			$round->setSolutionFilePath(null);
+			$round->setSolutionFileName(null);
+		}
+
+		$solutionFile = $this->request->getUploadedFile('solution');
+		if (is_array($solutionFile) && ($solutionFile['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+			try {
+				$oldPath = $round->getSolutionFilePath();
+				$stored = $this->fileService->storeSolutionForCourse($course, $round, $solutionFile);
+				if ($oldPath !== null && $oldPath !== $stored['path']) {
+					$this->fileService->deleteFile($oldPath);
+				}
+				$round->setSolutionFilePath($stored['path']);
+				$round->setSolutionFileName($stored['name']);
+			} catch (RuntimeException $e) {
+				return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+			}
+		}
+
 		/** @var HueRound $updated */
 		$updated = $this->roundMapper->update($round);
 
@@ -332,6 +398,7 @@ class HueRoundController extends Controller {
 			$this->submissionFileMapper->deleteBySubmissionId($sub->getId());
 		}
 		$this->fileService->deleteFile($round->getAngabeFilePath());
+		$this->fileService->deleteFile($round->getSolutionFilePath());
 		$this->fileService->deleteRoundFiles($round->getId());
 		$this->eventMapper->deleteByRoundId($round->getId());
 		$this->submissionMapper->deleteByRoundId($round->getId());
@@ -363,6 +430,32 @@ class HueRoundController extends Controller {
 			return $this->buildFileResponse($content, $fileName);
 		} catch (RuntimeException) {
 			return new JSONResponse(['error' => 'Angabe-Datei nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+	}
+
+	#[NoAdminRequired]
+	#[NoCSRFRequired]
+	public function downloadSolution(int $id): DataDownloadResponse|JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Musterlösungen öffnen.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$round = $this->roundMapper->findById($id);
+		if ($round === null || $round->getSolutionFilePath() === null) {
+			return new JSONResponse(['error' => 'Keine Musterlösung vorhanden.'], Http::STATUS_NOT_FOUND);
+		}
+		$course = $this->courseMapper->findById($round->getCourseId());
+		if ($course === null || $course->getTeacherUid() !== $uid) {
+			return new JSONResponse(['error' => 'Zugriff verweigert.'], Http::STATUS_NOT_FOUND);
+		}
+
+		try {
+			$content = $this->fileService->readFile($round->getSolutionFilePath());
+			$fileName = $round->getSolutionFileName() ?: 'musterloesung';
+			return $this->buildFileResponse($content, $fileName);
+		} catch (RuntimeException) {
+			return new JSONResponse(['error' => 'Musterlösungs-Datei nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 	}
 
@@ -667,9 +760,25 @@ class HueRoundController extends Controller {
 		$imagesRaw = $this->request->getParam('images', []);
 		$images = is_array($imagesRaw) ? $imagesRaw : [];
 		$text = (string)$this->request->getParam('text', '');
+		$angabeImagesRaw = $this->request->getParam('angabeImages', []);
+		$angabeImages = is_array($angabeImagesRaw) ? $angabeImagesRaw : [];
+		$angabeText = (string)$this->request->getParam('angabeText', '');
+		$solutionImagesRaw = $this->request->getParam('solutionImages', []);
+		$solutionImages = is_array($solutionImagesRaw) ? $solutionImagesRaw : [];
+		$solutionText = (string)$this->request->getParam('solutionText', '');
 
 		try {
-			$result = $this->aiReviewService->reviewSubmission($round, $course, $submission, $images, $text);
+			$result = $this->aiReviewService->reviewSubmission(
+				$round,
+				$course,
+				$submission,
+				$images,
+				$text,
+				$angabeImages,
+				$angabeText,
+				$solutionImages,
+				$solutionText,
+			);
 		} catch (RuntimeException $e) {
 			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
 		}
@@ -986,6 +1095,13 @@ class HueRoundController extends Controller {
 			'createdAt' => $round->getCreatedAt(),
 			'hasAngabe' => $round->getAngabeFilePath() !== null,
 			'angabeFileName' => $round->getAngabeFileName(),
+			'hasSolution' => $round->getSolutionFilePath() !== null,
+			'solutionFileName' => $round->getSolutionFileName(),
+			'solutionNotes' => $round->getSolutionNotes(),
+			'bookFileName' => $round->getBookFileName(),
+			'bookPages' => $round->getBookPages(),
+			'solutionBookFileName' => $round->getSolutionBookFileName(),
+			'solutionBookPages' => $round->getSolutionBookPages(),
 			'stats' => [
 				'students' => count($students),
 				'uploaded' => $uploaded,

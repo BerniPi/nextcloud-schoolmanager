@@ -117,6 +117,31 @@ class HueFileService {
 	}
 
 	/**
+	 * Stores a teacher-only Musterlösung file directly in the teacher's Nextcloud folder:
+	 * SchoolManager/<SchoolYear>/<Class - Subject>/<RoundTitle>/_Musterloesung/<FileName>
+	 *
+	 * @param array{tmp_name: string, name: string, size: int, error: int} $uploadedFile
+	 * @return array{path: string, name: string, size: int}
+	 */
+	public function storeSolutionForCourse(Course $course, HueRound $round, array $uploadedFile): array {
+		$this->validateUpload($uploadedFile);
+		$safeName = $this->sanitizeFileName((string)$uploadedFile['name']);
+		$segments = $this->buildRoundSegments($course, $round);
+		$segments[] = '_Musterloesung';
+
+		$teacherUid = $course->getTeacherUid();
+		$folder = $this->ensureUserFolder($teacherUid, $segments);
+		$finalName = $this->writeUniqueToUserFolder($folder, $safeName, $uploadedFile['tmp_name']);
+		$relPath = implode('/', $segments) . '/' . $finalName;
+
+		return [
+			'path' => 'user:' . $teacherUid . ':/' . $relPath,
+			'name' => $finalName,
+			'size' => (int)$uploadedFile['size'],
+		];
+	}
+
+	/**
 	 * Stores a student submission directly in the teacher's Nextcloud folder:
 	 * SchoolManager/<SchoolYear>/<Class - Subject>/<RoundTitle>/<StudentName>/<FileName>
 	 *
@@ -268,6 +293,62 @@ class HueFileService {
 	public function deleteRoundFiles(int $roundId): void {
 		$this->deleteFolderIfExists(['angaben', (string)$roundId]);
 		$this->deleteFolderIfExists(['submissions', (string)$roundId]);
+	}
+
+	/**
+	 * @return string[]
+	 */
+	private function buildCourseMaterialSegments(Course $course): array {
+		return [
+			'SchoolManager',
+			$this->sanitizeFolderSegment($course->getSchoolYear()),
+			$this->sanitizeFolderSegment($course->getGroupId() . ' - ' . $course->getSubject()),
+			'_Material',
+		];
+	}
+
+	public function getCourseMaterialFolderPath(Course $course): string {
+		return implode('/', $this->buildCourseMaterialSegments($course));
+	}
+
+	/**
+	 * Ensures the per-course _Material folder exists in the teacher's Nextcloud files
+	 * and lists available PDF/image/text files.
+	 *
+	 * @return array<int, array{name: string, size: int}>
+	 */
+	public function listCourseMaterials(Course $course): array {
+		$folder = $this->ensureUserFolder($course->getTeacherUid(), $this->buildCourseMaterialSegments($course));
+		$files = [];
+		foreach ($folder->getDirectoryListing() as $node) {
+			if (!($node instanceof File)) {
+				continue;
+			}
+			$name = $node->getName();
+			if (!$this->isAllowedExtension($name)) {
+				continue;
+			}
+			$files[] = [
+				'name' => $name,
+				'size' => (int)$node->getSize(),
+			];
+		}
+		usort($files, static fn(array $a, array $b): int => strnatcasecmp($a['name'], $b['name']));
+		return $files;
+	}
+
+	public function readCourseMaterial(Course $course, string $fileName): string {
+		$clean = trim($fileName);
+		if ($clean === '' || str_contains($clean, '/') || str_contains($clean, '\\') || str_contains($clean, '..')) {
+			throw new RuntimeException('Ungültiger Dateiname.');
+		}
+		$folder = $this->ensureUserFolder($course->getTeacherUid(), $this->buildCourseMaterialSegments($course));
+		try {
+			$file = $folder->getFile($clean);
+			return (string)$file->getContent();
+		} catch (NotFoundException | NotPermittedException) {
+			throw new RuntimeException('Material-Datei nicht gefunden.');
+		}
 	}
 
 	/**

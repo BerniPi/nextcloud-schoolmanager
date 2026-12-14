@@ -10,7 +10,7 @@ import {
   isPdfFileName,
   isTextFileName,
 } from '../utils/hue';
-import { renderSubmissionFilesForAi } from '../utils/pdf-renderer';
+import { collectRoundMaterialsForAi, renderSubmissionFilesForAi } from '../utils/pdf-renderer';
 import type { GradingPolicy, HueEvent, HueRound, SubmissionFile, TeacherSubmissionRow } from '../types';
 
 const props = defineProps<{
@@ -235,7 +235,21 @@ async function runAiReview() {
       fileName: f.fileName,
     }));
     const rendered = await renderSubmissionFilesForAi(filePayload);
-    const res = await api.aiReviewSubmission(row.submissionId, rendered.images, rendered.text);
+    const refs = await collectRoundMaterialsForAi(props.round, {
+      angabeUrl: api.angabeDownloadUrl(props.round.id),
+      solutionUrl: api.solutionDownloadUrl(props.round.id),
+      listMaterials: async () => (await api.getCourseMaterials(props.round.courseId)).files,
+      materialUrl: (name) => api.courseMaterialDownloadUrl(props.round.courseId, name),
+    });
+
+    const res = await api.aiReviewSubmission(row.submissionId, {
+      images: rendered.images,
+      text: rendered.text,
+      angabeImages: refs.angabeImages,
+      angabeText: refs.angabeText,
+      solutionImages: refs.solutionImages,
+      solutionText: refs.solutionText,
+    });
     draftGrade.value = res.submission.grade;
     draftComment.value = res.submission.comment ?? '';
     aiHint.value = true;

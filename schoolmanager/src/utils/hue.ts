@@ -147,3 +147,170 @@ export function todayIsoDate(now: Date = new Date()): string {
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
+
+/**
+ * Parses page specifications like "45", "45-47", or "45, 48-49" into sorted unique 1-based page numbers.
+ */
+export function parsePageNumbers(
+  spec: string | null | undefined,
+  maxPage: number,
+  maxCount = 4,
+): number[] {
+  if (maxPage <= 0 || maxCount <= 0) return [];
+  const raw = (spec ?? '').trim();
+  if (!raw) {
+    const out: number[] = [];
+    for (let p = 1; p <= Math.min(maxPage, maxCount); p++) out.push(p);
+    return out;
+  }
+
+  const seen = new Set<number>();
+  const parts = raw.split(/[;,]+/);
+  for (const part of parts) {
+    const token = part.trim();
+    if (!token) continue;
+    const rangeMatch = /^(\d+)\s*[-–]\s*(\d+)$/.exec(token);
+    if (rangeMatch) {
+      let start = Number(rangeMatch[1]);
+      let end = Number(rangeMatch[2]);
+      if (start > end) [start, end] = [end, start];
+      for (let p = Math.max(1, start); p <= Math.min(maxPage, end); p++) {
+        seen.add(p);
+        if (seen.size >= maxCount) break;
+      }
+    } else if (/^\d+$/.test(token)) {
+      const p = Number(token);
+      if (p >= 1 && p <= maxPage) {
+        seen.add(p);
+      }
+    }
+    if (seen.size >= maxCount) break;
+  }
+
+  return Array.from(seen).sort((a, b) => a - b);
+}
+
+const SEARCH_STOP_WORDS = new Set([
+  'hausübung',
+  'hausuebung',
+  'aufgabe',
+  'aufgaben',
+  'buch',
+  'seite',
+  'seiten',
+  'nummer',
+  'beispiel',
+  'beispiele',
+  'übung',
+  'uebung',
+  'bitte',
+  'alles',
+  'fertig',
+  'machen',
+  'bis',
+  'und',
+  'oder',
+  'mit',
+  'für',
+  'fuer',
+  'vom',
+  'zum',
+  'zur',
+  'der',
+  'die',
+  'das',
+  'den',
+  'dem',
+  'des',
+  'ein',
+  'eine',
+  'einer',
+  'eines',
+  'auch',
+  'noch',
+  'nicht',
+]);
+
+export function extractMaterialSearchTerms(
+  title: string,
+  description?: string | null,
+): { exerciseNumbers: string[]; keywords: string[] } {
+  const combined = `${title || ''}\n${description || ''}`;
+  // Strip dates like 17.12.2026 or 17.12. so day/month/year aren't mistaken for exercise numbers
+  const withoutDates = combined.replace(/\b\d{1,2}\.\d{1,2}\.(?:\d{2,4})?\b/g, ' ');
+
+  const exerciseSet = new Set<string>();
+  const numRegex = /\b(\d{2,5})([a-zA-Z]{0,2})\b/g;
+  let match: RegExpExecArray | null;
+  while ((match = numRegex.exec(withoutDates)) !== null) {
+    const baseNum = match[1];
+    const sub = match[2].toLowerCase();
+    const asInt = Number(baseNum);
+    // Skip plausible standalone calendar years (e.g. 2024..2035)
+    if (baseNum.length === 4 && asInt >= 2020 && asInt <= 2040 && !sub) {
+      continue;
+    }
+    exerciseSet.add(baseNum);
+    if (sub) {
+      exerciseSet.add(`${baseNum}${sub}`);
+    }
+  }
+
+  const keywordSet = new Set<string>();
+  const wordRegex = /[a-zA-ZäöüÄÖÜß]{4,}/g;
+  while ((match = wordRegex.exec(withoutDates)) !== null) {
+    const w = match[0].toLowerCase();
+    if (!SEARCH_STOP_WORDS.has(w)) {
+      keywordSet.add(w);
+    }
+  }
+
+  return {
+    exerciseNumbers: Array.from(exerciseSet),
+    keywords: Array.from(keywordSet).slice(0, 12),
+  };
+}
+
+export function rankMaterialPages(
+  pageTexts: string[],
+  query: { exerciseNumbers: string[]; keywords: string[] },
+  maxPages = 4,
+): number[] {
+  if (pageTexts.length === 0 || maxPages <= 0) return [];
+  if (query.exerciseNumbers.length === 0 && query.keywords.length === 0) return [];
+
+  const scored: Array<{ page: number; score: number }> = [];
+  for (let i = 0; i < pageTexts.length; i++) {
+    const raw = pageTexts[i] || '';
+    if (!raw.trim()) continue;
+    const lower = raw.toLowerCase();
+
+    let score = 0;
+    for (const num of query.exerciseNumbers) {
+      const escaped = num.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`\\b${escaped}\\b`, 'i').test(raw)) {
+        score += num.length >= 3 ? 10 : 5;
+      }
+    }
+    for (const kw of query.keywords) {
+      if (lower.includes(kw)) {
+        score += 3;
+      }
+    }
+
+    if (score <= 0) continue;
+
+    // Down-weight table-of-contents / index pages
+    if (lower.includes('inhaltsverzeichnis') || /\.{5,}/.test(raw)) {
+      score *= 0.25;
+    }
+
+    scored.push({ page: i + 1, score });
+  }
+
+  scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.page - b.page));
+  return scored
+    .slice(0, maxPages)
+    .map((s) => s.page)
+    .sort((a, b) => a - b);
+}

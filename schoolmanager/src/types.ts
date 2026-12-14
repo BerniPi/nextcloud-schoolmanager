@@ -79,6 +79,11 @@ export interface TeacherSubmissionRow extends StudentSubmission {
   email: string | null;
 }
 
+export interface CourseMaterialFile {
+  name: string;
+  size: number;
+}
+
 export interface HueRound {
   id: number;
   courseId: number;
@@ -94,6 +99,13 @@ export interface HueRound {
   createdAt: number;
   hasAngabe: boolean;
   angabeFileName: string | null;
+  hasSolution?: boolean;
+  solutionFileName?: string | null;
+  solutionNotes?: string | null;
+  bookFileName?: string | null;
+  bookPages?: string | null;
+  solutionBookFileName?: string | null;
+  solutionBookPages?: string | null;
   stats?: HueRoundStats;
   mySubmission?: StudentSubmission | null;
 }

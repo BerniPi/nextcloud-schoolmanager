@@ -173,6 +173,8 @@ class AiReviewService {
 
 	/**
 	 * @param string[] $pageDataUrls
+	 * @param string[] $angabeImages
+	 * @param string[] $solutionImages
 	 * @return array{grade: ?int, comment: string, rawContent: string}
 	 */
 	public function reviewSubmission(
@@ -181,24 +183,35 @@ class AiReviewService {
 		HueSubmission $submission,
 		array $pageDataUrls,
 		string $extractedText = '',
+		array $angabeImages = [],
+		string $angabeText = '',
+		array $solutionImages = [],
+		string $solutionText = '',
 	): array {
 		if (!$this->isReady()) {
 			throw new RuntimeException('KI-Vorkontrolle ist nicht konfiguriert oder deaktiviert.');
 		}
 
-		$validImages = [];
-		foreach ($pageDataUrls as $url) {
-			if (!is_string($url)) {
-				continue;
+		$filterImages = static function (array $urls, int $maxCount): array {
+			$out = [];
+			foreach ($urls as $url) {
+				if (!is_string($url)) {
+					continue;
+				}
+				$trimmedUrl = trim($url);
+				if (str_starts_with($trimmedUrl, 'data:image/')) {
+					$out[] = $trimmedUrl;
+				}
+				if (count($out) >= $maxCount) {
+					break;
+				}
 			}
-			$trimmedUrl = trim($url);
-			if (str_starts_with($trimmedUrl, 'data:image/')) {
-				$validImages[] = $trimmedUrl;
-			}
-			if (count($validImages) >= 6) {
-				break;
-			}
-		}
+			return $out;
+		};
+
+		$validImages = $filterImages($pageDataUrls, 6);
+		$validAngabeImages = $filterImages($angabeImages, 4);
+		$validSolutionImages = $filterImages($solutionImages, 4);
 
 		$cleanText = mb_substr(trim($extractedText), 0, 12000);
 		if ($validImages === [] && $cleanText === '') {
@@ -207,20 +220,31 @@ class AiReviewService {
 
 		$maxPoints = max(0, $round->getMaxPoints());
 		$taskLines = [
-			"Fach: {$course->getSubject()} ({$course->getClassName()})",
+			"Fach: {$course->getSubject()} ({$course->getGroupId()})",
 			"Hausübung: {$round->getTitle()}",
 			"Maximalpunkte: {$maxPoints}" . ($maxPoints === 0 ? ' (ohne Punkte, grade = null)' : ''),
 		];
 		if ($round->getDescription() !== null && trim($round->getDescription()) !== '') {
 			$taskLines[] = "Aufgabenstellung:\n" . trim($round->getDescription());
 		}
+		$cleanAngabeText = mb_substr(trim($angabeText), 0, 6000);
+		if ($cleanAngabeText !== '') {
+			$taskLines[] = "Text aus der Angabe-Datei:\n{$cleanAngabeText}";
+		}
+		if ($round->getSolutionNotes() !== null && trim($round->getSolutionNotes()) !== '') {
+			$taskLines[] = "Musterlösung / Korrekturhinweise der Lehrkraft:\n" . trim($round->getSolutionNotes());
+		}
+		$cleanSolutionText = mb_substr(trim($solutionText), 0, 6000);
+		if ($cleanSolutionText !== '') {
+			$taskLines[] = "Text aus der Musterlösungs-Datei:\n{$cleanSolutionText}";
+		}
 		if ($submission->getFileName() !== null) {
-			$taskLines[] = "Dateiname der Abgabe: {$submission->getFileName()}";
+			$taskLines[] = "Dateiname der Schülerabgabe: {$submission->getFileName()}";
 		}
 		if ($cleanText !== '') {
-			$taskLines[] = "Extrahierter Text der Abgabe:\n{$cleanText}";
+			$taskLines[] = "Extrahierter Text der Schülerabgabe:\n{$cleanText}";
 		}
-		$taskLines[] = 'Bitte bewerte die Abgabe und gib ausschließlich das JSON-Objekt {"grade": ..., "comment": "..."} zurück.';
+		$taskLines[] = 'Bitte vergleiche die Schülerabgabe mit Aufgabenstellung und Musterlösung (falls vorhanden) und gib ausschließlich das JSON-Objekt {"grade": ..., "comment": "..."} zurück.';
 
 		$userContent = [
 			[
@@ -228,11 +252,32 @@ class AiReviewService {
 				'text' => implode("\n\n", $taskLines),
 			],
 		];
-		foreach ($validImages as $imgUrl) {
-			$userContent[] = [
-				'type' => 'image_url',
-				'image_url' => ['url' => $imgUrl],
-			];
+		if ($validAngabeImages !== []) {
+			$userContent[] = ['type' => 'text', 'text' => '--- ANGABE (Aufgabenblatt) ---'];
+			foreach ($validAngabeImages as $imgUrl) {
+				$userContent[] = [
+					'type' => 'image_url',
+					'image_url' => ['url' => $imgUrl],
+				];
+			}
+		}
+		if ($validSolutionImages !== []) {
+			$userContent[] = ['type' => 'text', 'text' => '--- MUSTERLÖSUNG ---'];
+			foreach ($validSolutionImages as $imgUrl) {
+				$userContent[] = [
+					'type' => 'image_url',
+					'image_url' => ['url' => $imgUrl],
+				];
+			}
+		}
+		if ($validImages !== []) {
+			$userContent[] = ['type' => 'text', 'text' => '--- SCHÜLERABGABE ---'];
+			foreach ($validImages as $imgUrl) {
+				$userContent[] = [
+					'type' => 'image_url',
+					'image_url' => ['url' => $imgUrl],
+				];
+			}
 		}
 
 		$payload = [

@@ -12,6 +12,8 @@ return [
 		['name' => 'course#create', 'url' => '/api/v1/courses', 'verb' => 'POST'],
 		['name' => 'course#updateStudents', 'url' => '/api/v1/courses/{id}/students', 'verb' => 'PUT'],
 		['name' => 'course#destroy', 'url' => '/api/v1/courses/{id}', 'verb' => 'DELETE'],
+		['name' => 'course#materials', 'url' => '/api/v1/courses/{id}/materials', 'verb' => 'GET'],
+		['name' => 'course#downloadMaterial', 'url' => '/api/v1/courses/{id}/materials/file', 'verb' => 'GET'],
 		['name' => 'course#groups', 'url' => '/api/v1/groups', 'verb' => 'GET'],
 
 		// Imported students (CSV + M365 auto-link)
@@ -26,6 +28,7 @@ return [
 		['name' => 'hue_round#update', 'url' => '/api/v1/rounds/{id}/update', 'verb' => 'POST'],
 		['name' => 'hue_round#destroy', 'url' => '/api/v1/rounds/{id}', 'verb' => 'DELETE'],
 		['name' => 'hue_round#downloadAngabe', 'url' => '/api/v1/rounds/{id}/angabe', 'verb' => 'GET'],
+		['name' => 'hue_round#downloadSolution', 'url' => '/api/v1/rounds/{id}/solution', 'verb' => 'GET'],
 		['name' => 'hue_round#upload', 'url' => '/api/v1/rounds/{id}/upload', 'verb' => 'POST'],
 		['name' => 'hue_round#gradeStudent', 'url' => '/api/v1/rounds/{id}/grade-student', 'verb' => 'POST'],
 		['name' => 'hue_round#downloadSubmission', 'url' => '/api/v1/submissions/{id}/file', 'verb' => 'GET'],

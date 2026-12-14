@@ -2,11 +2,12 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../api/client';
 import { formatDueDate, formatFileSize, formatTimestamp, isDeadlineInPast, todayIsoDate } from '../utils/hue';
-import { renderSubmissionFilesForAi } from '../utils/pdf-renderer';
+import { collectRoundMaterialsForAi, renderSubmissionFilesForAi } from '../utils/pdf-renderer';
 import GradingSplitView from './GradingSplitView.vue';
 import type {
   ClassGroup,
   Course,
+  CourseMaterialFile,
   GradingPolicy,
   HueRound,
   StudentOption,
@@ -91,16 +92,28 @@ const editingRoundId = ref<number | null>(null);
 const editingRoundHasAngabe = ref(false);
 const editingRoundAngabeName = ref<string | null>(null);
 const removeExistingAngabe = ref(false);
+const editingRoundHasSolution = ref(false);
+const editingRoundSolutionName = ref<string | null>(null);
+const removeExistingSolution = ref(false);
 const newRound = reactive({
   title: '',
   dueDate: '',
   dueTime: '',
   description: '',
+  solutionNotes: '',
+  bookFileName: '',
+  bookPages: '',
+  solutionBookFileName: '',
+  solutionBookPages: '',
   maxPoints: 2,
   allowLate: true,
 });
 const angabeFile = ref<File | null>(null);
+const solutionFile = ref<File | null>(null);
 const savingRound = ref(false);
+const courseMaterials = ref<CourseMaterialFile[]>([]);
+const courseMaterialFolder = ref('');
+const loadingMaterials = ref(false);
 
 const selectedCourse = computed(
   () => props.courses.find((c) => c.id === props.selectedCourseId) ?? null,
@@ -325,20 +338,48 @@ const isNewRoundDueInPast = computed(
   () => !editingRoundId.value && !!newRound.dueDate && isDeadlineInPast(newRound.dueDate, newRound.dueTime),
 );
 
+async function loadCourseMaterials() {
+  if (!props.selectedCourseId) {
+    courseMaterials.value = [];
+    courseMaterialFolder.value = '';
+    return;
+  }
+  loadingMaterials.value = true;
+  try {
+    const res = await api.getCourseMaterials(props.selectedCourseId);
+    courseMaterials.value = res.files;
+    courseMaterialFolder.value = res.folderPath;
+  } catch {
+    courseMaterials.value = [];
+  } finally {
+    loadingMaterials.value = false;
+  }
+}
+
 function openCreateRoundModal() {
   todayDateStr.value = todayIsoDate();
   editingRoundId.value = null;
   editingRoundHasAngabe.value = false;
   editingRoundAngabeName.value = null;
   removeExistingAngabe.value = false;
+  editingRoundHasSolution.value = false;
+  editingRoundSolutionName.value = null;
+  removeExistingSolution.value = false;
   newRound.title = '';
   newRound.dueDate = '';
   newRound.dueTime = '';
   newRound.description = '';
+  newRound.solutionNotes = '';
+  newRound.bookFileName = '';
+  newRound.bookPages = '';
+  newRound.solutionBookFileName = '';
+  newRound.solutionBookPages = '';
   newRound.maxPoints = 2;
   newRound.allowLate = true;
   angabeFile.value = null;
+  solutionFile.value = null;
   showRoundModal.value = true;
+  void loadCourseMaterials();
 }
 
 function openEditRoundModal(round: HueRound) {
@@ -346,14 +387,24 @@ function openEditRoundModal(round: HueRound) {
   editingRoundHasAngabe.value = round.hasAngabe;
   editingRoundAngabeName.value = round.angabeFileName;
   removeExistingAngabe.value = false;
+  editingRoundHasSolution.value = !!round.hasSolution;
+  editingRoundSolutionName.value = round.solutionFileName ?? null;
+  removeExistingSolution.value = false;
   newRound.title = round.title;
   newRound.dueDate = round.dueDate;
   newRound.dueTime = round.dueTime ?? '';
   newRound.description = round.description ?? '';
+  newRound.solutionNotes = round.solutionNotes ?? '';
+  newRound.bookFileName = round.bookFileName ?? '';
+  newRound.bookPages = round.bookPages ?? '';
+  newRound.solutionBookFileName = round.solutionBookFileName ?? '';
+  newRound.solutionBookPages = round.solutionBookPages ?? '';
   newRound.maxPoints = round.maxPoints;
   newRound.allowLate = round.allowLate !== false;
   angabeFile.value = null;
+  solutionFile.value = null;
   showRoundModal.value = true;
+  void loadCourseMaterials();
 }
 
 async function saveRound() {
@@ -375,8 +426,21 @@ async function saveRound() {
     fd.append('allowLate', newRound.allowLate ? '1' : '0');
     if (newRound.dueTime) fd.append('dueTime', newRound.dueTime);
     if (newRound.description.trim()) fd.append('description', newRound.description.trim());
+    if (editingRoundId.value || newRound.solutionNotes.trim()) {
+      fd.append('solutionNotes', newRound.solutionNotes.trim());
+    }
+    if (editingRoundId.value || newRound.bookFileName) {
+      fd.append('bookFileName', newRound.bookFileName);
+      fd.append('bookPages', newRound.bookPages.trim());
+    }
+    if (editingRoundId.value || newRound.solutionBookFileName) {
+      fd.append('solutionBookFileName', newRound.solutionBookFileName);
+      fd.append('solutionBookPages', newRound.solutionBookPages.trim());
+    }
     if (removeExistingAngabe.value) fd.append('removeAngabe', '1');
     if (angabeFile.value) fd.append('angabe', angabeFile.value);
+    if (removeExistingSolution.value) fd.append('removeSolution', '1');
+    if (solutionFile.value) fd.append('solution', solutionFile.value);
 
     if (editingRoundId.value) {
       const res = await api.updateRound(editingRoundId.value, fd);
@@ -395,6 +459,7 @@ async function saveRound() {
     }
     showRoundModal.value = false;
     angabeFile.value = null;
+    solutionFile.value = null;
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Hausübung konnte nicht gespeichert werden.';
   } finally {
@@ -567,6 +632,14 @@ async function runBatchAiReview() {
   let reviewedCount = 0;
 
   try {
+    const roundRef = activeRound.value;
+    const refs = await collectRoundMaterialsForAi(roundRef, {
+      angabeUrl: api.angabeDownloadUrl(roundRef.id),
+      solutionUrl: api.solutionDownloadUrl(roundRef.id),
+      listMaterials: async () => (await api.getCourseMaterials(roundRef.courseId)).files,
+      materialUrl: (name) => api.courseMaterialDownloadUrl(roundRef.courseId, name),
+    });
+
     for (let i = 0; i < targets.length; i++) {
       if (batchAiCancelRequested.value) break;
       const row = targets[i];
@@ -576,7 +649,14 @@ async function runBatchAiReview() {
       if (files.length === 0 || !row.submissionId) continue;
 
       const rendered = await renderSubmissionFilesForAi(files);
-      const res = await api.aiReviewSubmission(row.submissionId, rendered.images, rendered.text);
+      const res = await api.aiReviewSubmission(row.submissionId, {
+        images: rendered.images,
+        text: rendered.text,
+        angabeImages: refs.angabeImages,
+        angabeText: refs.angabeText,
+        solutionImages: refs.solutionImages,
+        solutionText: refs.solutionText,
+      });
       const idx = submissions.value.findIndex((s) => s.studentUid === row.studentUid);
       if (idx !== -1) {
         submissions.value[idx] = res.submission;
@@ -616,6 +696,11 @@ function handleSplitGraded(updated: TeacherSubmissionRow) {
 function onAngabeChange(event: Event) {
   const input = event.target as HTMLInputElement;
   angabeFile.value = input.files?.[0] ?? null;
+}
+
+function onSolutionChange(event: Event) {
+  const input = event.target as HTMLInputElement;
+  solutionFile.value = input.files?.[0] ?? null;
 }
 
 const activeModuleMeta = computed(
@@ -763,6 +848,15 @@ const activeModuleMeta = computed(
                 rel="noopener"
               >
                 Angabe öffnen
+              </a>
+              <a
+                v-if="activeRound.hasSolution"
+                class="sm-btn sm-btn-sm"
+                :href="api.solutionDownloadUrl(activeRound.id)"
+                target="_blank"
+                rel="noopener"
+              >
+                Musterlösung öffnen
               </a>
               <button class="sm-btn sm-btn-sm" @click="openEditRoundModal(activeRound)">
                 Bearbeiten
@@ -1290,6 +1384,83 @@ const activeModuleMeta = computed(
               </label>
             </div>
             <input type="file" class="sm-input" @change="onAngabeChange" />
+          </div>
+          <div class="sm-field">
+            <label>Musterlösung / KI-Hinweise (nur für Lehrkraft &amp; KI sichtbar)</label>
+            <textarea
+              v-model="newRound.solutionNotes"
+              class="sm-textarea"
+              rows="2"
+              placeholder="z. B. Erwartete Ergebnisse, Lösungsweg oder Bewertungskriterien …"
+              style="margin-bottom: 8px"
+            ></textarea>
+            <div v-if="editingRoundId && editingRoundHasSolution" style="margin-bottom: 6px; font-size: 13px">
+              <span class="sm-muted">Aktuell: {{ editingRoundSolutionName || 'Musterlösung' }}</span>
+              <label style="display: flex; align-items: center; gap: 6px; margin-top: 4px; font-weight: 400; cursor: pointer">
+                <input v-model="removeExistingSolution" type="checkbox" />
+                <span>Bestehende Musterlösung entfernen</span>
+              </label>
+            </div>
+            <input type="file" class="sm-input" @change="onSolutionChange" />
+          </div>
+          <div class="sm-field" style="padding: 10px; border-radius: 8px; background: var(--sm-bg-hover); border: 1px solid var(--sm-border)">
+            <div class="sm-row-between" style="margin-bottom: 6px">
+              <label style="margin: 0">Schulbuch &amp; Lösungsbuch aus Nextcloud-Ordner</label>
+              <button type="button" class="sm-btn sm-btn-sm" :disabled="loadingMaterials" @click="loadCourseMaterials">
+                {{ loadingMaterials ? 'Lädt …' : 'Aktualisieren' }}
+              </button>
+            </div>
+            <div class="sm-muted" style="font-size: 12px; margin-bottom: 8px">
+              Ordner in deinen Nextcloud-Dateien: <code>{{ courseMaterialFolder || 'SchoolManager/.../_Material' }}</code><br />
+              Wenn du nichts auswählst (oder die Seiten leer lässt), sucht die KI anhand der Aufgabennummern/Beschreibung automatisch im Ordner.
+            </div>
+            <div v-if="courseMaterials.length === 0 && !loadingMaterials" class="sm-muted" style="font-size: 12px">
+              Noch keine PDFs in diesem Ordner abgelegt.
+            </div>
+            <template v-else>
+              <div class="sm-flex-gap" style="margin-bottom: 8px">
+                <div style="flex: 1; min-width: 0">
+                  <label style="font-size: 12px">Schulbuch (Angabe)</label>
+                  <select v-model="newRound.bookFileName" class="sm-select">
+                    <option value="">– keines –</option>
+                    <option v-for="m in courseMaterials" :key="m.name" :value="m.name">
+                      {{ m.name }}
+                    </option>
+                  </select>
+                </div>
+                <div style="width: 130px">
+                  <label style="font-size: 12px">PDF-Seiten</label>
+                  <input
+                    v-model="newRound.bookPages"
+                    type="text"
+                    class="sm-input"
+                    placeholder="z. B. 45-46"
+                    :disabled="!newRound.bookFileName"
+                  />
+                </div>
+              </div>
+              <div class="sm-flex-gap">
+                <div style="flex: 1; min-width: 0">
+                  <label style="font-size: 12px">Lösungsbuch (nur KI)</label>
+                  <select v-model="newRound.solutionBookFileName" class="sm-select">
+                    <option value="">– keines –</option>
+                    <option v-for="m in courseMaterials" :key="m.name" :value="m.name">
+                      {{ m.name }}
+                    </option>
+                  </select>
+                </div>
+                <div style="width: 130px">
+                  <label style="font-size: 12px">PDF-Seiten</label>
+                  <input
+                    v-model="newRound.solutionBookPages"
+                    type="text"
+                    class="sm-input"
+                    placeholder="z. B. 18"
+                    :disabled="!newRound.solutionBookFileName"
+                  />
+                </div>
+              </div>
+            </template>
           </div>
           <div class="sm-flex-gap" style="justify-content: flex-end; margin-top: 16px">
             <button type="button" class="sm-btn" @click="showRoundModal = false">Abbrechen</button>

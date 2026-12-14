@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   deadlineMs,
+  extractMaterialSearchTerms,
   formatDeadlineDelta,
   formatDueDate,
   formatFileSize,
@@ -13,6 +14,8 @@ import {
   isTextFileName,
   isUploadLocked,
   LATE_GRACE_MS,
+  parsePageNumbers,
+  rankMaterialPages,
   todayIsoDate,
   validateUploadFile,
 } from './hue';
@@ -150,5 +153,32 @@ describe('hue utils', () => {
     expect(isDeadlineInPast('2026-12-14', null, refNow)).toBe(false);
 
     expect(todayIsoDate(new Date(2026, 0, 5, 8, 0, 0, 0))).toBe('2026-01-05');
+  });
+
+  it('parses PDF page specifications into clamped unique page numbers', () => {
+    expect(parsePageNumbers('', 10, 4)).toEqual([1, 2, 3, 4]);
+    expect(parsePageNumbers('45', 100, 4)).toEqual([45]);
+    expect(parsePageNumbers('45-47', 100, 4)).toEqual([45, 46, 47]);
+    expect(parsePageNumbers('12, 45-46, 12, 999', 100, 4)).toEqual([12, 45, 46]);
+    expect(parsePageNumbers('1-10', 100, 4)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('extracts exercise numbers & keywords and ranks matching material pages above TOC', () => {
+    const terms = extractMaterialSearchTerms('Hausübung bis 17.12.2026', 'S. 45: 1205a, 1206b Vektoren');
+    expect(terms.exerciseNumbers).toContain('1205');
+    expect(terms.exerciseNumbers).toContain('1205a');
+    expect(terms.exerciseNumbers).toContain('1206');
+    expect(terms.exerciseNumbers).toContain('1206b');
+    expect(terms.exerciseNumbers).not.toContain('2026');
+    expect(terms.keywords).toContain('vektoren');
+
+    const pages = [
+      'Inhaltsverzeichnis ....... Vektoren ....... 45',
+      'Kapitel 1: Grundlagen',
+      '1205a) Berechne den Vektor ... 1206b) Zeichne die Gerade ...',
+      '1207) Andere Aufgabe',
+    ];
+    expect(rankMaterialPages(pages, terms, 1)).toEqual([3]);
+    expect(rankMaterialPages(pages, terms, 2)).toEqual([1, 3]);
   });
 });

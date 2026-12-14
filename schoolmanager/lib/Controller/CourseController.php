@@ -18,9 +18,12 @@ use OCA\SchoolManager\Service\StudentService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
+use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
+use OCP\AppFramework\Http\DataDownloadResponse;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
 use OCP\IUserSession;
+use RuntimeException;
 
 class CourseController extends Controller {
 	public function __construct(
@@ -173,6 +176,7 @@ class CourseController extends Controller {
 				$this->submissionFileMapper->deleteBySubmissionId($sub->getId());
 			}
 			$this->fileService->deleteFile($round->getAngabeFilePath());
+			$this->fileService->deleteFile($round->getSolutionFilePath());
 			$this->fileService->deleteRoundFiles($round->getId());
 			$this->eventMapper->deleteByRoundId($round->getId());
 			$this->submissionMapper->deleteByRoundId($round->getId());
@@ -192,5 +196,49 @@ class CourseController extends Controller {
 		}
 
 		return new JSONResponse(['groups' => $this->studentService->getClassGroupsWithStudents()]);
+	}
+
+	#[NoAdminRequired]
+	public function materials(int $id): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Kursmaterialien abrufen.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$course = $this->courseMapper->findById($id);
+		if ($course === null || $course->getTeacherUid() !== $uid) {
+			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		try {
+			return new JSONResponse([
+				'folderPath' => $this->fileService->getCourseMaterialFolderPath($course),
+				'files' => $this->fileService->listCourseMaterials($course),
+			]);
+		} catch (RuntimeException $e) {
+			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+		}
+	}
+
+	#[NoAdminRequired]
+	#[NoCSRFRequired]
+	public function downloadMaterial(int $id): DataDownloadResponse|JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Kursmaterialien laden.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$course = $this->courseMapper->findById($id);
+		if ($course === null || $course->getTeacherUid() !== $uid) {
+			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		$name = trim((string)$this->request->getParam('name', ''));
+		try {
+			$content = $this->fileService->readCourseMaterial($course, $name);
+			return new DataDownloadResponse($content, $name, $this->fileService->contentTypeForFileName($name));
+		} catch (RuntimeException $e) {
+			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_NOT_FOUND);
+		}
 	}
 }

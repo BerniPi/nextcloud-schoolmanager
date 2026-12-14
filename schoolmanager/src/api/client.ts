@@ -3,6 +3,7 @@ import type {
   AppConfig,
   ClassGroup,
   Course,
+  CourseMaterialFile,
   CsvImportResult,
   GradingPolicy,
   HueRound,
@@ -92,6 +93,12 @@ export const api = {
     }),
   deleteCourse: (id: number) =>
     requestJson<{ ok: boolean }>(`/api/v1/courses/${id}`, { method: 'DELETE' }),
+  getCourseMaterials: (courseId: number) =>
+    requestJson<{ folderPath: string; files: CourseMaterialFile[] }>(
+      `/api/v1/courses/${courseId}/materials`,
+    ),
+  courseMaterialDownloadUrl: (courseId: number, fileName: string) =>
+    appUrl(`/api/v1/courses/${courseId}/materials/file?name=${encodeURIComponent(fileName)}`),
   getGroups: () => requestJson<{ groups: ClassGroup[] }>('/api/v1/groups'),
 
   getRounds: (courseId?: number) =>
@@ -162,6 +169,8 @@ export const api = {
 
   angabeDownloadUrl: (roundId: number, inline = false) =>
     appUrl(`/api/v1/rounds/${roundId}/angabe${inline ? '?inline=1' : ''}`),
+  solutionDownloadUrl: (roundId: number, inline = false) =>
+    appUrl(`/api/v1/rounds/${roundId}/solution${inline ? '?inline=1' : ''}`),
   submissionDownloadUrl: (submissionId: number, inline = false) =>
     appUrl(`/api/v1/submissions/${submissionId}/file${inline ? '?inline=1' : ''}`),
   submissionFileDownloadUrl: (fileId: number, inline = false) =>
@@ -189,12 +198,22 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload ?? {}),
     }),
-  aiReviewSubmission: (submissionId: number, images: string[], text = '') =>
+  aiReviewSubmission: (
+    submissionId: number,
+    payload: {
+      images: string[];
+      text?: string;
+      angabeImages?: string[];
+      angabeText?: string;
+      solutionImages?: string[];
+      solutionText?: string;
+    },
+  ) =>
     requestJson<{ ok: boolean; submission: TeacherSubmissionRow }>(
       `/api/v1/submissions/${submissionId}/ai-review`,
       {
         method: 'POST',
-        body: JSON.stringify({ images, text }),
+        body: JSON.stringify(payload),
       },
     ),
 

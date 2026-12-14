@@ -21,6 +21,20 @@ use OCP\AppFramework\Db\Entity;
  * @method void setAngabeFilePath(?string $angabeFilePath)
  * @method string|null getAngabeFileName()
  * @method void setAngabeFileName(?string $angabeFileName)
+ * @method string|null getSolutionFilePath()
+ * @method void setSolutionFilePath(?string $solutionFilePath)
+ * @method string|null getSolutionFileName()
+ * @method void setSolutionFileName(?string $solutionFileName)
+ * @method string|null getSolutionNotes()
+ * @method void setSolutionNotes(?string $solutionNotes)
+ * @method string|null getBookFileName()
+ * @method void setBookFileName(?string $bookFileName)
+ * @method string|null getBookPages()
+ * @method void setBookPages(?string $bookPages)
+ * @method string|null getSolutionBookFileName()
+ * @method void setSolutionBookFileName(?string $solutionBookFileName)
+ * @method string|null getSolutionBookPages()
+ * @method void setSolutionBookPages(?string $solutionBookPages)
  * @method int getMaxPoints()
  * @method void setMaxPoints(int $maxPoints)
  * @method int getAllowLate()
@@ -38,6 +52,13 @@ class HueRound extends Entity {
 	protected ?string $description = null;
 	protected ?string $angabeFilePath = null;
 	protected ?string $angabeFileName = null;
+	protected ?string $solutionFilePath = null;
+	protected ?string $solutionFileName = null;
+	protected ?string $solutionNotes = null;
+	protected ?string $bookFileName = null;
+	protected ?string $bookPages = null;
+	protected ?string $solutionBookFileName = null;
+	protected ?string $solutionBookPages = null;
 	protected int $maxPoints = 2;
 	protected int $allowLate = 1;
 	protected string $createdBy = '';

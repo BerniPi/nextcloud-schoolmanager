@@ -192,7 +192,7 @@ class HomeworkWidget implements IAPIWidget, IAPIWidgetV2, IIconWidget {
 			}
 
 			$items[] = new WidgetItem(
-				$course->getClassName() . ' ' . $course->getSubject() . ' · ' . $round->getTitle(),
+				$course->getGroupId() . ' ' . $course->getSubject() . ' · ' . $round->getTitle(),
 				sprintf('%d/%d abgegeben · %d unbewertet', $uploaded, $total, max(0, $total - $graded)),
 				$appUrl,
 				$iconUrl,
