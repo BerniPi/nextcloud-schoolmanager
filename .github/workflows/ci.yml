@@ -64,3 +64,105 @@ jobs:
       - name: Syntaxprüfung über lib/ und appinfo/
         # xargs liefert einen Non-Exit-Code (123), sobald eine php -l Prüfung fehlschlägt.
         run: find lib appinfo -name '*.php' -print0 | xargs -0 -n1 php -l
+
+  integration:
+    name: Integration (echte Nextcloud + Smoke-Tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NC_CONTAINER: nc-schoolmanager-ci
+      BASE_URL: http://localhost:8080
+      CI_ADMIN_USER: admin
+      CI_TEACHER_USER: ci-teacher
+      CI_STUDENT_USER: ci-student
+      CI_CLASS_NAME: CI-Klasse
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Wegwerf-Zugangsdaten nur für diese ephemere CI-Instanz; alle Werte
+      # werden per ::add-mask:: vor jeder Log-Ausgabe geschützt.
+      - name: Wegwerf-Zugangsdaten erzeugen
+        run: |
+          ADMIN_PASS="$(openssl rand -hex 16)"
+          TEACHER_PASS="$(openssl rand -hex 16)"
+          STUDENT_PASS="$(openssl rand -hex 16)"
+          HUE_KEY="$(openssl rand -hex 24)"
+          echo "::add-mask::$ADMIN_PASS"
+          echo "::add-mask::$TEACHER_PASS"
+          echo "::add-mask::$STUDENT_PASS"
+          echo "::add-mask::$HUE_KEY"
+          {
+            echo "CI_ADMIN_PASS=$ADMIN_PASS"
+            echo "CI_TEACHER_PASS=$TEACHER_PASS"
+            echo "CI_STUDENT_PASS=$STUDENT_PASS"
+            echo "CI_HUE_KEY=$HUE_KEY"
+          } >> "$GITHUB_ENV"
+
+      # SQLite-Setup wie in der lokalen docker-compose.yml (bewährtes Muster).
+      # Das Image installiert beim ersten Start automatisch (NEXTCLOUD_ADMIN_*
+      # + SQLITE_DATABASE), die App liegt bereits als custom_apps-Mount bereit.
+      - name: Nextcloud-Container starten (SQLite)
+        run: |
+          docker run -d --name "$NC_CONTAINER" \
+            -p 8080:80 \
+            -e SQLITE_DATABASE=nextcloud \
+            -e NEXTCLOUD_ADMIN_USER="$CI_ADMIN_USER" \
+            -e NEXTCLOUD_ADMIN_PASSWORD="$CI_ADMIN_PASS" \
+            -e NEXTCLOUD_TRUSTED_DOMAINS=localhost \
+            -v "$GITHUB_WORKSPACE/schoolmanager:/var/www/html/custom_apps/schoolmanager" \
+            nextcloud:stable
+
+      - name: Warten bis Nextcloud installiert ist
+        run: |
+          for i in $(seq 1 90); do
+            RUNNING="$(docker inspect -f '{{.State.Running}}' "$NC_CONTAINER" 2>/dev/null || echo false)"
+            if [ "$RUNNING" != "true" ]; then
+              echo "Der Nextcloud-Container ist nicht mehr aktiv:" >&2
+              docker logs --tail 100 "$NC_CONTAINER" >&2
+              exit 1
+            fi
+            STATUS="$(curl -fsS "$BASE_URL/status.php" 2>/dev/null || true)"
+            if printf '%s' "$STATUS" | jq -e '.installed == true' >/dev/null 2>&1; then
+              echo "Nextcloud bereit: $STATUS"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Nextcloud wurde nicht innerhalb von 7,5 Minuten installiert." >&2
+          docker logs --tail 100 "$NC_CONTAINER" >&2
+          exit 1
+
+      # app:enable führt alle Migrationen 0001-0013 aus - damit ist dies die
+      # erste reale Ausführung von Version0012 + Version0013 (bisher nie auf
+      # einer echten Instanz getestet, siehe AGENTS.md).
+      - name: App aktivieren (Migrationen 0001-0013 laufen)
+        run: |
+          docker exec -u www-data "$NC_CONTAINER" php occ app:enable schoolmanager
+          docker exec -u www-data "$NC_CONTAINER" php occ app:list | grep -i schoolmanager
+
+      # 'occ user:add --group' legt fehlende Gruppen automatisch an; die
+      # Lehrkraft-Gruppe der App ist standardmäßig 'lehrer' (RoleService).
+      - name: Testbenutzer anlegen
+        run: |
+          docker exec -e OC_PASS="$CI_TEACHER_PASS" -u www-data "$NC_CONTAINER" \
+            php occ user:add --password-from-env --display-name="CI Lehrkraft" --group=lehrer "$CI_TEACHER_USER"
+          docker exec -e OC_PASS="$CI_STUDENT_PASS" -u www-data "$NC_CONTAINER" \
+            php occ user:add --password-from-env --display-name="CI Schüler" "$CI_STUDENT_USER"
+
+      - name: HÜ-API-Key konfigurieren
+        run: |
+          docker exec -u www-data "$NC_CONTAINER" php occ config:app:set schoolmanager hue_api_key --value="$CI_HUE_KEY"
+
+      - name: Smoke-Tests ausführen
+        run: bash .github/scripts/ci-smoke-test.sh
+
+      - name: Nextcloud-Logs bei Fehler sichern
+        if: failure()
+        run: |
+          docker logs --tail 200 "$NC_CONTAINER" || true
+          docker exec -u www-data "$NC_CONTAINER" sh -c 'tail -n 200 /var/www/html/data/nextcloud.log' || true
+
+      - name: Container entfernen
+        if: always()
+        run: docker rm --force "$NC_CONTAINER" || true

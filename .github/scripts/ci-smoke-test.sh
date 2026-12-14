@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+# Smoke tests for the SchoolManager Nextcloud app.
+#
+# Runs in CI (GitHub Actions, ubuntu-latest) against a freshly installed
+# Nextcloud (SQLite backend) with the app enabled from the repository
+# checkout. The point is to exercise the endpoints whose runtime behaviour
+# was broken before the selectAlias()/entity-marking fixes, so regressions
+# in lib/Db and lib/Service surface immediately:
+#
+#   - page#index           -> AssessmentReturnMapper::findPendingDueByTeacher/ByStudent
+#   - participation#index  -> ParticipationEntryMapper::countGroupedByStudent/countByCourse
+#   - participation#set    -> ParticipationEntry insert with value = entity default
+#   - assessment#create    -> Assessment insert with type = entity default
+#   - grade#evaluation     -> EarlyWarningMapper::countActiveByCourseStudent
+#   - grade#export         -> CSV export on top of the grade evaluation
+#   - hue_round#create     -> HueRound insert with default maxPoints/allowLate
+#   - Hue API auth         -> x-hue-api-key handling (valid + invalid)
+#   - role checks          -> teacher/student/admin permissions (403 negatives)
+#
+# Not covered here (documented limitation): course material upload/download
+# (fragile file seeding), AI endpoints (external service), student CSV import.
+#
+# Required environment (set by .github/workflows/ci.yml):
+#   BASE_URL, CI_TEACHER_USER, CI_TEACHER_PASS, CI_STUDENT_USER,
+#   CI_STUDENT_PASS, CI_ADMIN_USER, CI_ADMIN_PASS, CI_HUE_KEY
+# Optional: CI_CLASS_NAME (default "CI-Klasse")
+
+set -euo pipefail
+
+BASE_URL="${BASE_URL:-http://localhost:8080}"
+APP_URL="$BASE_URL/index.php/apps/schoolmanager"
+
+TEACHER_USER="${CI_TEACHER_USER:?CI_TEACHER_USER ist nicht gesetzt}"
+TEACHER_PASS="${CI_TEACHER_PASS:?CI_TEACHER_PASS ist nicht gesetzt}"
+STUDENT_USER="${CI_STUDENT_USER:?CI_STUDENT_USER ist nicht gesetzt}"
+STUDENT_PASS="${CI_STUDENT_PASS:?CI_STUDENT_PASS ist nicht gesetzt}"
+ADMIN_USER="${CI_ADMIN_USER:?CI_ADMIN_USER ist nicht gesetzt}"
+ADMIN_PASS="${CI_ADMIN_PASS:?CI_ADMIN_PASS ist nicht gesetzt}"
+HUE_KEY="${CI_HUE_KEY:?CI_HUE_KEY ist nicht gesetzt}"
+CLASS_NAME="${CI_CLASS_NAME:-CI-Klasse}"
+
+TODAY="$(date +%F)"
+DUE_FUTURE="$(date -u -d '+3 days' +%F)"
+
+WORKDIR="$(mktemp -d)"
+trap 'rm -rf "$WORKDIR"' EXIT
+BODY="$WORKDIR/last-response.txt"
+
+# Current session state, set by login_as().
+JAR=""
+TOKEN=""
+LAST_CODE=""
+PASSED=0
+
+fail() {
+	echo "FEHLER: $1" >&2
+	echo "--- Antwort-Body (erste 40 Zeilen) ---" >&2
+	sed -n '1,40p' "$BODY" >&2 || true
+	exit 1
+}
+
+ok() {
+	PASSED=$((PASSED + 1))
+	echo "OK: $1 (HTTP $2)"
+}
+
+# req <method> <url> [zusätzliche curl-Argumente]
+# Sendet die Anfrage, legt den Body in $BODY und liefert den HTTP-Statuscode.
+req() {
+	local method="$1" url="$2"
+	shift 2
+	local code
+	code=$(curl -sS -o "$BODY" -w '%{http_code}' -X "$method" "$@" "$url") || fail "curl-Fehler bei $method $url"
+	LAST_CODE="$code"
+	printf '%s' "$code"
+}
+
+expect() {
+	local expected="$1" code="$2" what="$3"
+	[ "$code" = "$expected" ] || fail "$what: erwartet HTTP $expected, bekommen $code"
+	ok "$what" "$code"
+}
+
+expect_json() {
+	local expr="$1" what="$2"
+	jq -e "$expr" "$BODY" >/dev/null 2>&1 || fail "$what: JSON-Prüfung fehlgeschlagen ($expr)"
+	ok "$what" "$LAST_CODE"
+}
+
+# login_as <user> <pass> <cookiejar>
+# Loggt sich ein, verifiziert den Login über die App-Seite und setzt
+# JAR (Cookie-Jar) + TOKEN (Session-Requesttoken für API-POSTs).
+login_as() {
+	local user="$1" pass="$2" jar="$3"
+	local page="$WORKDIR/login-$user.html"
+	local token code
+
+	curl -sS -L -c "$jar" -o "$page" "$BASE_URL/index.php/login" >/dev/null || fail "Login-Seite nicht erreichbar ($user)"
+	token="$(grep -o 'data-requesttoken="[^"]*"' "$page" | head -n 1 | cut -d '"' -f 2)"
+	[ -n "$token" ] || fail "Kein data-requesttoken auf der Login-Seite gefunden ($user)"
+
+	code=$(curl -sS -b "$jar" -c "$jar" -o "$BODY" -w '%{http_code}' \
+		--data-urlencode "user=$user" \
+		--data-urlencode "password=$pass" \
+		--data-urlencode "requesttoken=$token" \
+		"$BASE_URL/index.php/login") || fail "Login-POST fehlgeschlagen ($user)"
+	case "$code" in
+		302|303|307|308) ;;
+		*) fail "Login für $user fehlgeschlagen (HTTP $code)" ;;
+	esac
+
+	# Die App-Seite muss ohne Redirect erreichbar sein; sie liefert zugleich
+	# den frischen Session-Requesttoken für die API-POSTs.
+	code=$(curl -sS -b "$jar" -o "$page" -w '%{http_code}' "$APP_URL/") || fail "App-Seite nach Login nicht erreichbar ($user)"
+	[ "$code" = "200" ] || fail "App-Seite nach Login für $user nicht erreichbar (HTTP $code)"
+	token="$(grep -o 'data-requesttoken="[^"]*"' "$page" | head -n 1 | cut -d '"' -f 2)"
+	[ -n "$token" ] || fail "Kein data-requesttoken auf der App-Seite gefunden ($user)"
+
+	JAR="$jar"
+	TOKEN="$token"
+	ok "Login als $user" 200
+}
+
+echo "======================================================"
+echo " SchoolManager-Smoke-Tests gegen $BASE_URL"
+echo "======================================================"
+
+# --------------------------------------------------------------- Lehrkraft
+login_as "$TEACHER_USER" "$TEACHER_PASS" "$WORKDIR/teacher.cookies"
+
+# page#index löst beim Öffnen der App die Rücklauf-Frist-Abfrage aus
+# (AssessmentReturnMapper::findPendingDueByTeacher).
+code=$(req GET "$APP_URL/" -b "$JAR")
+expect 200 "$code" "Lehrkraft: App-Seite öffnen (page#index)"
+
+code=$(req GET "$APP_URL/api/v1/courses" -b "$JAR")
+expect 200 "$code" "Lehrkraft: Kursliste"
+expect_json '.courses | type == "array"' "Lehrkraft: Kursliste liefert 'courses'"
+
+code=$(req GET "$APP_URL/api/v1/groups" -b "$JAR")
+expect 200 "$code" "Lehrkraft: NC-Gruppenliste"
+expect_json '.groups | type == "array"' "Lehrkraft: Gruppenliste liefert 'groups'"
+
+code=$(req POST "$APP_URL/api/v1/courses" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "className=$CLASS_NAME" \
+	--data-urlencode "subject=Informatik" \
+	--data-urlencode "schoolYear=2026/27" \
+	--data-urlencode "studentUids[]=$STUDENT_USER")
+expect 201 "$code" "Lehrkraft: Kurs anlegen"
+COURSE_ID="$(jq -r '.course.id // empty' "$BODY")"
+[ -n "$COURSE_ID" ] || fail "Kurs-ID nicht in der Antwort gefunden"
+
+# Mitarbeit-Ansicht: countGroupedByStudent + countByCourse (selectAlias-Fix).
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/participation" -b "$JAR")
+expect 200 "$code" "Lehrkraft: Mitarbeit-Ansicht (leere Woche)"
+
+# Mitarbeit 'plus' == ParticipationEntry-Entitäts-Default: ohne Force-Marking
+# würde der INSERT die NOT-NULL-Spalte 'value' weglassen.
+code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/participation" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "studentUid=$STUDENT_USER" \
+	--data-urlencode "value=plus" \
+	--data-urlencode "date=$TODAY")
+expect 200 "$code" "Lehrkraft: Mitarbeit 'plus' setzen (Insert mit Entitäts-Default)"
+expect_json '.students[0].totals.plus == 1' "Lehrkraft: Mitarbeit wurde gespeichert (Total plus = 1)"
+
+# Schularbeit == Assessment-Entitäts-Default (gleiche Fehlerklasse wie oben).
+code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/assessments" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "title=CI Schularbeit" \
+	--data-urlencode "type=schularbeit" \
+	--data-urlencode "date=$TODAY" \
+	--data-urlencode "maxPoints=100" \
+	--data-urlencode "gradingScaleTemplate=austrian-standard")
+expect 201 "$code" "Lehrkraft: Schularbeit anlegen (type = Entitäts-Default)"
+expect_json '.assessment.type == "schularbeit"' "Lehrkraft: Schularbeit-Typ korrekt gespeichert"
+
+# Kontrolle: Typ ungleich Entitäts-Default.
+code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/assessments" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "title=CI Test" \
+	--data-urlencode "type=test" \
+	--data-urlencode "date=$TODAY" \
+	--data-urlencode "maxPoints=50" \
+	--data-urlencode "gradingScaleTemplate=austrian-standard")
+expect 201 "$code" "Lehrkraft: Test anlegen (type ≠ Entitäts-Default)"
+
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/assessments" -b "$JAR")
+expect 200 "$code" "Lehrkraft: Tests-Übersicht"
+expect_json '.assessments | length == 2' "Lehrkraft: beide Arbeiten gelistet"
+
+code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/observations" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "title=CI Überprüfung" \
+	--data-urlencode "date=$TODAY" \
+	--data-urlencode "maxPoints=10")
+expect 201 "$code" "Lehrkraft: Überprüfung anlegen"
+
+# grade#evaluation ruft EarlyWarningMapper::countActiveByCourseStudent auf
+# (selectAlias-Fix) und bewertet die Arbeit mit teils leeren Datenbereichen.
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-evaluation" -b "$JAR")
+expect 200 "$code" "Lehrkraft: Noten-Vorschlag (grade#evaluation)"
+expect_json '.evaluation | type == "object"' "Lehrkraft: Evaluation liefert 'evaluation'"
+
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-export" -b "$JAR")
+expect 200 "$code" "Lehrkraft: CSV-Export (grade#export)"
+grep -q 'SchKz' "$BODY" || fail "CSV-Export enthält keine Kopfzeile (SchKz)"
+ok "Lehrkraft: CSV-Export-Kopfzeile vorhanden" "$LAST_CODE"
+
+# HÜ-Runde anlegen: Insert mit Default-maxPoints (2) und Default-allowLate (1);
+# beide Spalten haben DB-Defaults, die Anfrage muss trotzdem funktionieren.
+code=$(req POST "$APP_URL/api/v1/rounds" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "courseId=$COURSE_ID" \
+	--data-urlencode "title=CI HÜ-Runde" \
+	--data-urlencode "dueDate=$DUE_FUTURE")
+expect 201 "$code" "Lehrkraft: HÜ-Runde anlegen"
+
+code=$(req GET "$APP_URL/api/v1/rounds" -b "$JAR")
+expect 200 "$code" "Lehrkraft: HÜ-Runden-Liste"
+expect_json '.rounds | length >= 1' "Lehrkraft: HÜ-Runde in der Liste"
+
+# Rollen-Negativtest: die CI-Lehrkraft ist Mitglied der Gruppe 'lehrer',
+# aber kein Nextcloud-Admin -> Einstellungen dürfen nicht gelesen werden.
+code=$(req GET "$APP_URL/api/v1/settings" -b "$JAR")
+expect 403 "$code" "Lehrkraft: Einstellungen verweigert (403)"
+
+# --------------------------------------------------------------- Schüler
+login_as "$STUDENT_USER" "$STUDENT_PASS" "$WORKDIR/student.cookies"
+
+# page#index löst die Schüler-Rücklauf-Abfrage aus (findPendingDueByStudent).
+code=$(req GET "$APP_URL/" -b "$JAR")
+expect 200 "$code" "Schüler: App-Seite öffnen (page#index)"
+
+code=$(req GET "$APP_URL/api/v1/meine-noten" -b "$JAR")
+expect 200 "$code" "Schüler: eigene Noten"
+expect_json '.courses | type == "array"' "Schüler: eigene Noten liefern 'courses'"
+
+code=$(req GET "$APP_URL/api/v1/courses" -b "$JAR")
+expect 200 "$code" "Schüler: Kursliste (eigene Kurse)"
+
+code=$(req POST "$APP_URL/api/v1/courses" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "className=$CLASS_NAME" \
+	--data-urlencode "subject=Informatik")
+expect 403 "$code" "Schüler: Kurs-Anlegen verweigert (403)"
+
+code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/participation" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "studentUid=$STUDENT_USER" \
+	--data-urlencode "value=plus")
+expect 403 "$code" "Schüler: Mitarbeit erfassen verweigert (403)"
+
+code=$(req GET "$APP_URL/api/v1/settings" -b "$JAR")
+expect 403 "$code" "Schüler: Einstellungen verweigert (403)"
+
+# ------------------------------------------------------- HÜ-API (ohne Session)
+code=$(req GET "$APP_URL/api/hue/rounds" -H "x-hue-api-key: ci-falscher-schluessel")
+expect 401 "$code" "HÜ-API: falscher API-Key abgelehnt (401)"
+
+code=$(req GET "$APP_URL/api/hue/rounds" -H "x-hue-api-key: $HUE_KEY")
+expect 200 "$code" "HÜ-API: gültiger API-Key akzeptiert"
+expect_json '.rounds | type == "array"' "HÜ-API: liefert 'rounds'"
+
+# --------------------------------------------------------------- Admin
+login_as "$ADMIN_USER" "$ADMIN_PASS" "$WORKDIR/admin.cookies"
+
+code=$(req GET "$APP_URL/api/v1/settings" -b "$JAR")
+expect 200 "$code" "Admin: Einstellungen abrufbar"
+expect_json '.hasHueApiKey == true' "Admin: HÜ-API-Key ist konfiguriert"
+
+echo "======================================================"
+echo " Alle $PASSED Prüfungen bestanden."
+echo "======================================================"
