@@ -95,4 +95,36 @@ class NotificationService {
 			]);
 		$this->notificationManager->notify($notification);
 	}
+
+	public function notifyReturnDue(string $ncUid, int $assessmentId, string $subject, string $title, string $dueDate, bool $overdue): void {
+		$notification = $this->notificationManager->createNotification();
+		$notification
+			->setApp(Application::APP_ID)
+			->setUser($ncUid)
+			->setDateTime(new \DateTime())
+			->setObject('assessment', (string)$assessmentId)
+			->setSubject('assessment_return_due', [
+				'subject' => $subject,
+				'title' => $title,
+				'dueDate' => $dueDate,
+				'overdue' => $overdue ? '1' : '0',
+			]);
+		$this->notificationManager->notify($notification);
+	}
+
+	public function notifyReturnsOverdue(string $ncUid, int $assessmentId, string $subject, string $title, int $openCount, string $dueDate): void {
+		$notification = $this->notificationManager->createNotification();
+		$notification
+			->setApp(Application::APP_ID)
+			->setUser($ncUid)
+			->setDateTime(new \DateTime())
+			->setObject('assessment', (string)$assessmentId)
+			->setSubject('assessment_returns_overdue', [
+				'subject' => $subject,
+				'title' => $title,
+				'dueDate' => $dueDate,
+				'openCount' => (string)$openCount,
+			]);
+		$this->notificationManager->notify($notification);
+	}
 }

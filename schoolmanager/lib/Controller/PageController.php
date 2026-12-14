@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace OCA\SchoolManager\Controller;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use OCA\SchoolManager\AppInfo\Application;
+use OCA\SchoolManager\Db\AssessmentReturnMapper;
 use OCA\SchoolManager\Service\AiReviewService;
 use OCA\SchoolManager\Service\HueFileService;
+use OCA\SchoolManager\Service\NotificationService;
 use OCA\SchoolManager\Service\RoleService;
 use OCA\SchoolManager\Service\StudentService;
 use OCP\AppFramework\Controller;
@@ -26,6 +30,8 @@ class PageController extends Controller {
 		private readonly HueFileService $fileService,
 		private readonly StudentService $studentService,
 		private readonly AiReviewService $aiReviewService,
+		private readonly AssessmentReturnMapper $assessmentReturnMapper,
+		private readonly NotificationService $notificationService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -38,8 +44,9 @@ class PageController extends Controller {
 		$displayName = $user?->getDisplayName() ?? $uid;
 
 		$role = $uid !== '' ? $this->roleService->getRole($uid) : 'student';
+		$studentKey = '';
 		if ($user !== null && $role === 'student') {
-			$this->studentService->resolveStudentKeyForUser($user);
+			$studentKey = $this->studentService->resolveStudentKeyForUser($user);
 		}
 
 		$this->initialState->provideInitialState('config', [
@@ -52,6 +59,8 @@ class PageController extends Controller {
 			'aiEnabled' => $this->aiReviewService->isReady(),
 		]);
 
+		$this->sendDueReturnNotifications($role, $uid, $studentKey);
+
 		return new TemplateResponse(Application::APP_ID, 'main', [
 			// Das Lehrkräfte-PDF-Bundle (js/schoolmanager-pdf.js, pdfjs-dist) wird
 			// nur für Lehrkräfte eingebunden; Schüler sollen es nicht laden.
@@ -59,5 +68,51 @@ class PageController extends Controller {
 			// Rolle im Template nicht wie erwartet durchgereicht wird.
 			'role' => $role,
 		]);
+	}
+
+	/**
+	 * Rücklauf-Fristen-Abgleich beim Öffnen der App (bewusst ohne Server-Cron,
+	 * damit er auf jeder Nextcloud-Instanz läuft): Schüler werden zu ihren
+	 * offenen Rückläufen erinnert (pro Eintrag nur einmal, gemerkt via
+	 * notified_at), Lehrkräfte aggregiert je Arbeit. Ein Fehler darf die
+	 * Seitenladung niemals stören.
+	 */
+	private function sendDueReturnNotifications(string $role, string $uid, string $studentKey): void {
+		if ($uid === '' || ($role !== 'teacher' && $studentKey === '')) {
+			return;
+		}
+		try {
+			$today = (new DateTimeImmutable('now', new DateTimeZone('Europe/Vienna')))->format('Y-m-d');
+			$notifiedAt = (int)(microtime(true) * 1000);
+
+			if ($role === 'teacher') {
+				foreach ($this->assessmentReturnMapper->findPendingDueByTeacher($uid, $today) as $row) {
+					$this->notificationService->notifyReturnsOverdue(
+						$uid,
+						$row['assessmentId'],
+						$row['subject'],
+						$row['title'],
+						$row['openCount'],
+						$row['dueDate'],
+					);
+					$this->assessmentReturnMapper->markNotifiedByAssessment($row['assessmentId'], $today, $notifiedAt);
+				}
+				return;
+			}
+
+			foreach ($this->assessmentReturnMapper->findPendingDueByStudent($studentKey, $today) as $row) {
+				$this->notificationService->notifyReturnDue(
+					$uid,
+					$row['assessmentId'],
+					$row['subject'],
+					$row['title'],
+					$row['dueDate'],
+					$row['dueDate'] < $today,
+				);
+				$this->assessmentReturnMapper->markNotifiedById($row['id'], $notifiedAt);
+			}
+		} catch (\Throwable) {
+			// Benachrichtigungen dürfen die App-Seite niemals abwürgen.
+		}
 	}
 }

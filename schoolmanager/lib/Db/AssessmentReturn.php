@@ -21,6 +21,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setIsSigned(int $isSigned)
  * @method string|null getSignedDate()
  * @method void setSignedDate(?string $signedDate)
+ * @method int|null getNotifiedAt()
+ * @method void setNotifiedAt(?int $notifiedAt)
  */
 class AssessmentReturn extends Entity {
 	protected int $assessmentId = 0;
@@ -29,11 +31,13 @@ class AssessmentReturn extends Entity {
 	protected string $dueDate = '';
 	protected int $isSigned = 0;
 	protected ?string $signedDate = null;
+	protected ?int $notifiedAt = null;
 
 	public function __construct() {
 		$this->addType('id', 'integer');
 		$this->addType('assessmentId', 'integer');
 		$this->addType('isSigned', 'integer');
+		$this->addType('notifiedAt', 'integer');
 	}
 
 	public function isSigned(): bool {

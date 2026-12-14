@@ -84,6 +84,32 @@ class Notifier implements INotifier {
 					->setParsedMessage(sprintf('Deine Note für „%s“ wurde eingetragen.', $title));
 				return $notification;
 
+			case 'assessment_return_due':
+				$subject = (string)($params['subject'] ?? '');
+				$title = (string)($params['title'] ?? '');
+				$dueDate = (string)($params['dueDate'] ?? '');
+				$overdue = ($params['overdue'] ?? '0') === '1';
+				if ($overdue) {
+					$notification
+						->setParsedSubject(sprintf('Rücklauf überfällig (%s)', $subject))
+						->setParsedMessage(sprintf('Das Blatt zur „%s“ wurde nicht unterschrieben – Frist war: %s. Bitte zeitnah nachholen.', $title, $dueDate));
+				} else {
+					$notification
+						->setParsedSubject(sprintf('Rücklauf-Frist heute (%s)', $subject))
+						->setParsedMessage(sprintf('Bitte unterschreibe das Blatt zur „%s“ heute und bring es in der Schule ab.', $title));
+				}
+				return $notification;
+
+			case 'assessment_returns_overdue':
+				$subject = (string)($params['subject'] ?? '');
+				$title = (string)($params['title'] ?? '');
+				$openCount = (int)($params['openCount'] ?? 0);
+				$dueDate = (string)($params['dueDate'] ?? '');
+				$notification
+					->setParsedSubject(sprintf('Offene Rückläufe (%s): %s', $subject, $title))
+					->setParsedMessage(sprintf('%d Schüler ohne Unterschrift – Rücklauf-Frist: %s.', $openCount, $dueDate));
+				return $notification;
+
 			default:
 				throw new UnknownNotificationException('Unknown notification subject: ' . $notification->getSubject());
 		}

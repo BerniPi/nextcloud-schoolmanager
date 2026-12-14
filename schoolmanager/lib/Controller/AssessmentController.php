@@ -300,6 +300,8 @@ class AssessmentController extends Controller {
 		$existing->setDueDate($parsedDue);
 		$existing->setIsSigned(0);
 		$existing->setSignedDate(null);
+		// Neue Frist gesetzt ⇒ der Schüler soll erneut erinnert werden.
+		$existing->setNotifiedAt(null);
 
 		if ($existing->getId() > 0) {
 			$this->assessmentReturnMapper->update($existing);

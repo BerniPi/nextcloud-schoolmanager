@@ -23,12 +23,13 @@ Vollständiger Hausübungs- und Abgabe-Workflow:
 - **Überprüfungen**: punktuelle Mitarbeitsbeobachtungen (Titel, Datum, Maximalpunkte, Beschreibung) mit Punkten je Schüler.
 - **Noten & Frühwarnung**: gewichteter Notenvorschlag (Schularbeiten/Tests/Mitarbeit/Beobachtungen/HÜ; Normalisierung auf die Bereiche mit Daten; Notenschlüssel-Threshold 88/75/60/50 %), Semester-Endnoten (manuell, pro Semester), Frühwarnungen gem. § 19 Abs 4 SchUG (Vorschlagsgründe, ausstellen, signieren, auflösbar, löschbar), CSV-Export im WebUntis-Format (UTF-8-BOM, Semikolon, Spalten SchKz/Familienname/Vorname/E-Mail/Notenvorschlag/Endnote/Bemerkung).
 - **Schüleransicht**: Tab „Noten" – eigene bewertete Schularbeiten/Tests + Endnote je Kurs (keine internen Notizen, Beobachtungen oder Frühwarnungen – wie Notenmanager `/meine-noten`).
-- **Ausstehend für den Live-Test**: PHP-Syntax-Prüfung (`php -l`) und Migration noch nicht in der Docker-Test-Instanz ausgeführt (Docker auf dem Entwickler-PC derzeit nicht verfügbar). Frontend: `typecheck`, `test` (33), `build` grün. Deployment erst nach ausdrücklichem OK des Nutzers.
+- **Benachrichtigungen (nachgereicht 14.12.)**: Neue Test-/Schularbeitsnote → Hinweis an den Schüler (nur bei echter Notenänderung, erneutes Speichern mit gleichem Wert spammt nicht). Rücklauf-Frist erreicht/abgelaufen → Erinnerung an den Schüler (pro Rücklauf einmalig, gemerkt via `notified_at` aus Migration `Version0013Date20261214210000`) + aggregierte Übersicht an die Lehrkraft (je Arbeit, Anzahl offener Schüler). Prüfung beim Öffnen der App (kein Server-Cron); Fehler werden geschluckt, damit die Seite nie ausfällt.
+- **Ausstehend für den Live-Test**: PHP-Syntax-Prüfung (`php -l`) und die Migrationen `Version0012` + `Version0013` noch nicht in der Docker-Test-Instanz ausgeführt (Docker auf dem Entwickler-PC derzeit nicht verfügbar). Frontend: `typecheck`, `test` (33), `build` grün. Deployment erst nach ausdrücklichem OK des Nutzers.
 
 ### Roadmap (weitere Meilensteine)
 - Stundeneinträge & Schülernotizen
 - WebUntis-Stundenplan (ICS-Abo)
-- Nextcloud-Benachrichtigungen für die neuen Module (Bewertung, Frühwarnung)
+- Frühwarnungs-Benachrichtigung als letzter Roadmap-Rest (Test-/Schularbeitsnoten und Rücklauf-Frist sind bereits abgedeckt – siehe Meilenstein 2)
 
 ## Technik
 - App-ID: `schoolmanager`, Namespace: `OCA\SchoolManager`, Quellcode in `schoolmanager/`.
