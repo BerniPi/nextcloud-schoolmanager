@@ -38,6 +38,7 @@ Vollständiger Hausübungs- und Abgabe-Workflow:
 - Der Betreiber ist selbst Admin der Schul-Nextcloud; die App wird dort installiert.
 
 ## Entwicklungsumgebung
+- Alte manuelle Deployment-Zips (`schoolmanager-0.1.0.zip` … `0.2.7.zip`) liegen gebündelt in `archive/` (ungetrackt, per `*.zip`-Regel in `.gitignore`). Das aktuelle Deployment läuft über das GitHub-Tarball + `scripts/update-schoolmanager.sh`.
 - Lokale Test-Nextcloud per Docker (`docker-compose.yml`), erreichbar unter http://localhost:8080.
 - Test-Zugangsdaten stehen in `docker-compose.yml` (nur lokal, keine echten Daten).
 - Der Ordner `schoolmanager/` wird als `custom_apps/schoolmanager` in den Container eingehängt.
