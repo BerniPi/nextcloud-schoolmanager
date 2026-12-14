@@ -29,8 +29,8 @@ class StudentController extends Controller {
 	#[NoAdminRequired]
 	public function index(): JSONResponse {
 		$uid = $this->userSession->getUser()?->getUID() ?? '';
-		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
-			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen die Schülerliste abrufen.'], Http::STATUS_FORBIDDEN);
+		if ($uid === '' || !$this->roleService->isAdmin($uid)) {
+			return new JSONResponse(['error' => 'Nur Admins dürfen die Schülerliste abrufen.'], Http::STATUS_FORBIDDEN);
 		}
 
 		$students = $this->studentMapper->findAllActive();
@@ -61,8 +61,8 @@ class StudentController extends Controller {
 	#[NoAdminRequired]
 	public function import(): JSONResponse {
 		$uid = $this->userSession->getUser()?->getUID() ?? '';
-		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
-			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Schülerlisten importieren.'], Http::STATUS_FORBIDDEN);
+		if ($uid === '' || !$this->roleService->isAdmin($uid)) {
+			return new JSONResponse(['error' => 'Nur Admins dürfen Schülerlisten importieren.'], Http::STATUS_FORBIDDEN);
 		}
 
 		$csvContent = '';

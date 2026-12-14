@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
+import { parseThreshold } from '../../utils/assessment-grade';
 import { formatDateDe, formatNumber, gradeLabel } from '../../utils/grades';
-import type { Course, CourseStudentEvaluation, EarlyWarningRow, EvaluationHomework, GradeEvaluation } from '../../types';
+import type { Course, CourseStudentEvaluation, CourseWeights, EarlyWarningRow, EvaluationHomework, GradeEvaluation } from '../../types';
 
 interface FinalGradeDraft {
   manualGrade: string;
@@ -20,7 +21,8 @@ const successMsg = ref<string | null>(null);
 const evaluation = ref<GradeEvaluation | null>(null);
 const gradeLabels = ref<Record<number, string>>({});
 
-const weightsDraft = reactive({
+// type="number" liefert nach einer Eingabe Zahlen, leer ''.
+const weightsDraft = reactive<Record<keyof CourseWeights, string | number>>({
   weightSchularbeiten: '40',
   weightTests: '20',
   weightParticipation: '25',
@@ -88,21 +90,14 @@ function initFinalGradeDrafts(ev: GradeEvaluation) {
   }
 }
 
-function parseWeight(raw: string): number | null {
-  const normalized = raw.trim().replace(',', '.');
-  if (normalized === '') return null;
-  const value = Number(normalized);
-  return Number.isFinite(value) ? value : null;
-}
-
 async function saveWeights() {
   if (!evaluation.value) return;
   const weights = {
-    weightSchularbeiten: parseWeight(weightsDraft.weightSchularbeiten),
-    weightTests: parseWeight(weightsDraft.weightTests),
-    weightParticipation: parseWeight(weightsDraft.weightParticipation),
-    weightObservations: parseWeight(weightsDraft.weightObservations),
-    weightHomework: parseWeight(weightsDraft.weightHomework),
+    weightSchularbeiten: parseThreshold(weightsDraft.weightSchularbeiten),
+    weightTests: parseThreshold(weightsDraft.weightTests),
+    weightParticipation: parseThreshold(weightsDraft.weightParticipation),
+    weightObservations: parseThreshold(weightsDraft.weightObservations),
+    weightHomework: parseThreshold(weightsDraft.weightHomework),
   };
   for (const [key, value] of Object.entries(weights)) {
     if (value === null || value < 0 || value > 100) {
@@ -160,6 +155,7 @@ async function saveFinalGrade(student: CourseStudentEvaluation) {
 }
 
 function openWarningModal(student: CourseStudentEvaluation) {
+  error.value = null;
   warningModal.show = true;
   warningModal.studentUid = student.studentUid;
   warningModal.studentName = student.displayName;
@@ -259,11 +255,11 @@ const activeWarnings = computed(
 
 const weightsSum = computed(() => {
   const values = [
-    parseWeight(weightsDraft.weightSchularbeiten),
-    parseWeight(weightsDraft.weightTests),
-    parseWeight(weightsDraft.weightParticipation),
-    parseWeight(weightsDraft.weightObservations),
-    parseWeight(weightsDraft.weightHomework),
+    parseThreshold(weightsDraft.weightSchularbeiten),
+    parseThreshold(weightsDraft.weightTests),
+    parseThreshold(weightsDraft.weightParticipation),
+    parseThreshold(weightsDraft.weightObservations),
+    parseThreshold(weightsDraft.weightHomework),
   ];
   return values.every((v) => v !== null) ? values.reduce((sum, v) => sum + (v ?? 0), 0) : null;
 });
@@ -511,6 +507,7 @@ const weightsSum = computed(() => {
     <div v-if="warningModal.show" class="sm-modal-backdrop" @click.self="warningModal.show = false">
       <div class="sm-modal" style="max-width: 560px">
         <h2>Frühwarnung ausstellen</h2>
+        <div v-if="error" class="sm-alert sm-alert-error">{{ error }}</div>
         <p class="sm-muted" style="margin: 0 0 12px; font-size: 13px">
           Schüler: <strong>{{ warningModal.studentName }}</strong> · Semester {{ warningModal.semester }}
         </p>

@@ -106,7 +106,7 @@ defineExpose({ open });
             v-model:selected-uids="selectedUids"
             :initial-group-filter="initialGroupFilter"
             prompt-text="Bitte oben eine Klasse wählen oder einen Namen suchen."
-            empty-text="Keine Schüler in dieser Auswahl gefunden. Bitte zuerst im Tab „Schülerliste“ eine CSV-Datei importieren."
+            empty-text="Keine Schüler in dieser Auswahl gefunden. Die Schülerliste wird von der Administration importiert."
             @group-change="onGroupChange"
           />
         </div>

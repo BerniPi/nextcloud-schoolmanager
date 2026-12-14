@@ -355,6 +355,8 @@ expect_json '.rounds | type == "array"' "HÜ-API: liefert 'rounds'"
 
 # --------------------------------------------------------------- Admin
 login_as "$ADMIN_USER" "$ADMIN_PASS" "$WORKDIR/admin.cookies"
+ADMIN_JAR="$JAR"
+ADMIN_TOKEN="$TOKEN"
 
 code=$(req GET "$APP_URL/api/v1/settings" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Admin: Einstellungen abrufbar"
@@ -379,8 +381,8 @@ create_user() {
 # expect_link <email> <erwartete nc_uid> <Beschreibung>
 expect_link() {
 	local code
-	code=$(req GET "$APP_URL/api/v1/students" -b "$TEACHER_JAR" -H "requesttoken: $TEACHER_TOKEN")
-	expect 200 "$code" "Lehrkraft: Schülerliste abrufen"
+	code=$(req GET "$APP_URL/api/v1/students" -b "$ADMIN_JAR" -H "requesttoken: $ADMIN_TOKEN")
+	expect 200 "$code" "Admin: Schülerliste abrufen"
 	expect_json "[.students[] | select(.email == \"$1\" and .ncUid == \"$2\")] | length == 1" "$3"
 }
 
@@ -390,12 +392,23 @@ create_user ci-angreifer "ci-angreifer@example.com"
 login_as "$TEACHER_USER" "$TEACHER_PASS" "$WORKDIR/teacher-link.cookies"
 TEACHER_JAR="$JAR"
 TEACHER_TOKEN="$TOKEN"
+
+# Schülerliste und Import sind Admins vorbehalten.
+code=$(req GET "$APP_URL/api/v1/students" -b "$TEACHER_JAR" -H "requesttoken: $TEACHER_TOKEN")
+expect 403 "$code" "Lehrkraft: Schülerliste verweigert (403)"
 code=$(req POST "$APP_URL/api/v1/students/import" -b "$TEACHER_JAR" -H "requesttoken: $TEACHER_TOKEN" \
+	--data-urlencode "csv=Vorname;Nachname;Klasse;E-Mail
+Nina;Nein;CI;ci-nein@example.com")
+expect 403 "$code" "Lehrkraft: Schülerimport verweigert (403)"
+code=$(req GET "$APP_URL/api/v1/groups" -b "$TEACHER_JAR" -H "requesttoken: $TEACHER_TOKEN")
+expect 200 "$code" "Lehrkraft: Schülerauswahl für Kurse bleibt verfügbar"
+
+code=$(req POST "$APP_URL/api/v1/students/import" -b "$ADMIN_JAR" -H "requesttoken: $ADMIN_TOKEN" \
 	--data-urlencode "csv=Vorname;Nachname;Klasse;E-Mail
 Olga;Opfer;CI;$VICTIM_MAIL
 Sam;Spaet;CI;$LATE_MAIL")
-expect 200 "$code" "Lehrkraft: Schülerliste importieren"
-expect_json '.imported == 2 and .linked == 1' "Lehrkraft: Import verknüpft vorhandenes Konto"
+expect 200 "$code" "Admin: Schülerliste importieren"
+expect_json '.imported == 2 and .linked == 1' "Admin: Import verknüpft vorhandenes Konto"
 
 code=$(req PUT "$OCS_USERS/ci-angreifer?format=json" -u "$ADMIN_USER:$ADMIN_PASS" -H "OCS-APIRequest: true" \
 	--data-urlencode "key=email" --data-urlencode "value=$VICTIM_MAIL")
@@ -417,17 +430,17 @@ expect 200 "$code" "Admin: E-Mail des Schülers setzen"
 
 JAR="$TEACHER_JAR"
 TOKEN="$TEACHER_TOKEN"
-code=$(req POST "$APP_URL/api/v1/students/import" -b "$JAR" -H "requesttoken: $TOKEN" \
+code=$(req POST "$APP_URL/api/v1/students/import" -b "$ADMIN_JAR" -H "requesttoken: $ADMIN_TOKEN" \
 	--data-urlencode "csv=Vorname;Nachname;Klasse;E-Mail
 Stefan;Student;CI;$STUDENT_MAIL")
-expect 200 "$code" "Lehrkraft: bereits eingetragenen Schüler importieren"
+expect 200 "$code" "Admin: bereits eingetragenen Schüler importieren"
 expect_json '.linked == 1 and .migrated == 1' "Import übernimmt die bisherigen Daten"
 
 # Erneuter Import mit SchKz ergänzt nur die Kennzahl, kein doppelter Schüler.
-code=$(req POST "$APP_URL/api/v1/students/import" -b "$JAR" -H "requesttoken: $TOKEN" \
+code=$(req POST "$APP_URL/api/v1/students/import" -b "$ADMIN_JAR" -H "requesttoken: $ADMIN_TOKEN" \
 	--data-urlencode "csv=Vorname;Nachname;Klasse;E-Mail;SchKz
 Stefan;Student;CI;$STUDENT_MAIL;CI-4711")
-expect 200 "$code" "Lehrkraft: denselben Schüler mit SchKz importieren"
+expect 200 "$code" "Admin: denselben Schüler mit SchKz importieren"
 expect_json '.imported == 0 and .updated == 1 and .skipped == 0' "SchKz wird beim vorhandenen Schüler ergänzt"
 
 code=$(req GET "$APP_URL/api/v1/assessments/$POINT_ID" -b "$JAR" -H "requesttoken: $TOKEN")

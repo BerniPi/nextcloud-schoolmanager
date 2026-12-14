@@ -105,6 +105,7 @@ function openCreateModal() {
   assessmentForm.title = '';
   assessmentForm.type = 'schularbeit';
   assessmentForm.date = todayIso();
+  error.value = null;
   assessmentForm.maxPoints = '20';
   assessmentForm.note = '';
   assessmentForm.isCounted = true;
@@ -123,6 +124,7 @@ function openEditModal(assessment: AssessmentSummary) {
   assessmentForm.title = assessment.title;
   assessmentForm.type = assessment.type;
   assessmentForm.date = assessment.date;
+  error.value = null;
   assessmentForm.maxPoints = String(assessment.maxPoints);
   assessmentForm.note = assessment.note ?? '';
   assessmentForm.isCounted = assessment.isCounted;
@@ -457,6 +459,7 @@ const templateMaxPointsHint = computed(() => {
     <div v-if="showAssessmentModal" class="sm-modal-backdrop" @click.self="showAssessmentModal = false">
       <div class="sm-modal" style="max-width: 620px">
         <h2>{{ editingAssessmentId ? 'Arbeit bearbeiten' : 'Neue Arbeit anlegen' }}</h2>
+        <div v-if="error" class="sm-alert sm-alert-error">{{ error }}</div>
         <form @submit.prevent="saveAssessment">
           <div v-if="scaleError" class="sm-alert sm-alert-error" style="margin-bottom: 12px; padding: 8px 10px; font-size: 13px">
             {{ scaleError }}

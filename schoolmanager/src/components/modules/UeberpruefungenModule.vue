@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
+import { parseThreshold } from '../../utils/assessment-grade';
 import { formatDateDe, formatNumber } from '../../utils/grades';
 import type { Course, ObservationRow } from '../../types';
 
 interface ScoreDraft {
-  points: string;
+  // type="number" liefert nach einer Eingabe Zahlen, leer ''.
+  points: string | number;
   note: string;
   saving: boolean;
 }
@@ -27,7 +29,7 @@ const savingObservation = ref(false);
 const observationForm = reactive({
   title: '',
   date: '',
-  maxPoints: '10',
+  maxPoints: '10' as string | number,
   description: '',
   note: '',
 });
@@ -68,6 +70,7 @@ function scoreKey(observationId: number, studentUid: string): string {
 }
 
 function openCreateModal() {
+  error.value = null;
   editingObservationId.value = null;
   observationForm.title = '';
   observationForm.date = todayIso();
@@ -78,6 +81,7 @@ function openCreateModal() {
 }
 
 function openEditModal(observation: ObservationRow) {
+  error.value = null;
   editingObservationId.value = observation.id;
   observationForm.title = observation.title;
   observationForm.date = observation.date;
@@ -92,8 +96,8 @@ async function saveObservation() {
     error.value = 'Bitte einen Titel angeben.';
     return;
   }
-  const maxPoints = Number(observationForm.maxPoints.replace(',', '.'));
-  if (!Number.isFinite(maxPoints) || maxPoints <= 0 || maxPoints > 1000) {
+  const maxPoints = parseThreshold(observationForm.maxPoints);
+  if (maxPoints === null || maxPoints <= 0 || maxPoints > 1000) {
     error.value = 'Maximalpunkte müssen zwischen 0,1 und 1000 liegen.';
     return;
   }
@@ -146,13 +150,12 @@ async function saveScore(observation: ObservationRow, studentUid: string) {
   const draft = scoreDrafts[scoreKey(observation.id, studentUid)];
   if (!draft) return;
 
-  const raw = draft.points.trim();
-  if (raw === '') {
+  const points = parseThreshold(draft.points);
+  if (points === null) {
     error.value = 'Bitte Punkte eingeben (0 bis Maximum) oder leeren Wert entfernen.';
     return;
   }
-  const points = Number(raw.replace(',', '.'));
-  if (!Number.isFinite(points) || points < 0 || points > observation.maxPoints) {
+  if (points < 0 || points > observation.maxPoints) {
     error.value = `Punkte müssen zwischen 0 und ${formatNumber(observation.maxPoints, 2)} liegen.`;
     return;
   }
@@ -297,6 +300,7 @@ function todayIso(): string {
     <div v-if="showObservationModal" class="sm-modal-backdrop" @click.self="showObservationModal = false">
       <div class="sm-modal" style="max-width: 560px">
         <h2>{{ editingObservationId ? 'Überprüfung bearbeiten' : 'Neue Überprüfung anlegen' }}</h2>
+        <div v-if="error" class="sm-alert sm-alert-error">{{ error }}</div>
         <form @submit.prevent="saveObservation">
           <div class="sm-field">
             <label>Titel</label>

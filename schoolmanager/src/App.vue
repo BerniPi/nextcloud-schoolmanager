@@ -119,7 +119,7 @@ function handleCourseDeleted(courseId: number) {
         </button>
       </div>
 
-      <div class="sm-nav-section">
+      <div v-if="config.isAdmin" class="sm-nav-section">
         <div class="sm-nav-section-header">
           <span class="sm-nav-section-title">Verwaltung</span>
         </div>
@@ -132,7 +132,6 @@ function handleCourseDeleted(courseId: number) {
           <span class="sm-nav-item-label">Schülerliste (CSV)</span>
         </button>
         <button
-          v-if="config.isAdmin"
           type="button"
           class="sm-nav-item"
           :class="{ active: activeSection === 'settings' }"
@@ -152,7 +151,7 @@ function handleCourseDeleted(courseId: number) {
       </div>
 
       <SettingsView v-if="activeSection === 'settings' && config.isAdmin" />
-      <StudentsImportView v-else-if="activeSection === 'students'" />
+      <StudentsImportView v-else-if="activeSection === 'students' && config.isAdmin" />
       <TeacherHomeworkView
         v-else
         ref="teacherViewRef"
