@@ -320,31 +320,65 @@ class HueFileService {
 	public function listCourseMaterials(Course $course): array {
 		$folder = $this->ensureUserFolder($course->getTeacherUid(), $this->buildCourseMaterialSegments($course));
 		$files = [];
-		foreach ($folder->getDirectoryListing() as $node) {
-			if (!($node instanceof File)) {
-				continue;
-			}
-			$name = $node->getName();
-			if (!$this->isAllowedExtension($name)) {
-				continue;
-			}
-			$files[] = [
-				'name' => $name,
-				'size' => (int)$node->getSize(),
-			];
-		}
+		$this->collectMaterialFiles($folder, '', 0, $files);
 		usort($files, static fn(array $a, array $b): int => strnatcasecmp($a['name'], $b['name']));
 		return $files;
 	}
 
+	/**
+	 * @param array<int, array{name: string, size: int}> $out
+	 */
+	private function collectMaterialFiles(Folder $folder, string $prefix, int $depth, array &$out): void {
+		if ($depth > 4) {
+			return;
+		}
+		foreach ($folder->getDirectoryListing() as $node) {
+			$name = $node->getName();
+			$relPath = $prefix !== '' ? $prefix . '/' . $name : $name;
+			if ($node instanceof Folder) {
+				$this->collectMaterialFiles($node, $relPath, $depth + 1, $out);
+				continue;
+			}
+			if (!($node instanceof File) || !$this->isAllowedExtension($name)) {
+				continue;
+			}
+			$out[] = [
+				'name' => $relPath,
+				'size' => (int)$node->getSize(),
+			];
+		}
+	}
+
 	public function readCourseMaterial(Course $course, string $fileName): string {
 		$clean = trim($fileName);
-		if ($clean === '' || str_contains($clean, '/') || str_contains($clean, '\\') || str_contains($clean, '..')) {
+		if (
+			$clean === ''
+			|| str_starts_with($clean, '/')
+			|| str_ends_with($clean, '/')
+			|| str_contains($clean, '\\')
+			|| str_contains($clean, '..')
+			|| preg_match('/[\x00-\x1f]/', $clean) === 1
+		) {
 			throw new RuntimeException('Ungültiger Dateiname.');
 		}
+		$segments = explode('/', $clean);
+		foreach ($segments as $seg) {
+			if ($seg === '' || $seg === '.' || $seg === '..') {
+				throw new RuntimeException('Ungültiger Dateiname.');
+			}
+		}
+
 		$folder = $this->ensureUserFolder($course->getTeacherUid(), $this->buildCourseMaterialSegments($course));
 		try {
-			$file = $folder->getFile($clean);
+			$fileNameOnly = array_pop($segments);
+			foreach ($segments as $sub) {
+				$subNode = $folder->get($sub);
+				if (!$subNode instanceof Folder) {
+					throw new RuntimeException('Material-Datei nicht gefunden.');
+				}
+				$folder = $subNode;
+			}
+			$file = $folder->getFile($fileNameOnly);
 			return (string)$file->getContent();
 		} catch (NotFoundException | NotPermittedException) {
 			throw new RuntimeException('Material-Datei nicht gefunden.');

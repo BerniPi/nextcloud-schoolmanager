@@ -32,6 +32,7 @@ export interface Course {
   schoolYear: string;
   studentCount: number;
   studentUids?: string[];
+  aiPrompt?: string | null;
   createdAt: number;
 }
 

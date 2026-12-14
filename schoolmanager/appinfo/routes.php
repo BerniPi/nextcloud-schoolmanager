@@ -11,6 +11,7 @@ return [
 		['name' => 'course#index', 'url' => '/api/v1/courses', 'verb' => 'GET'],
 		['name' => 'course#create', 'url' => '/api/v1/courses', 'verb' => 'POST'],
 		['name' => 'course#updateStudents', 'url' => '/api/v1/courses/{id}/students', 'verb' => 'PUT'],
+		['name' => 'course#updateAiPrompt', 'url' => '/api/v1/courses/{id}/ai-prompt', 'verb' => 'PUT'],
 		['name' => 'course#destroy', 'url' => '/api/v1/courses/{id}', 'verb' => 'DELETE'],
 		['name' => 'course#materials', 'url' => '/api/v1/courses/{id}/materials', 'verb' => 'GET'],
 		['name' => 'course#downloadMaterial', 'url' => '/api/v1/courses/{id}/materials/file', 'verb' => 'GET'],
@@ -43,6 +44,8 @@ return [
 		['name' => 'settings#get', 'url' => '/api/v1/settings', 'verb' => 'GET'],
 		['name' => 'settings#update', 'url' => '/api/v1/settings', 'verb' => 'POST'],
 		['name' => 'settings#testAi', 'url' => '/api/v1/settings/test-ai', 'verb' => 'POST'],
+		['name' => 'settings#getTeacherAiPrompt', 'url' => '/api/v1/teacher/ai-prompt', 'verb' => 'GET'],
+		['name' => 'settings#updateTeacherAiPrompt', 'url' => '/api/v1/teacher/ai-prompt', 'verb' => 'POST'],
 
 		// HÜ-KI-API (stateless x-hue-api-key auth, compatible with Notenmanager)
 		['name' => 'hue_api#rounds', 'url' => '/api/hue/rounds', 'verb' => 'GET'],

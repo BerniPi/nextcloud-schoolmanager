@@ -43,6 +43,31 @@ class AiReviewService {
 		return $val !== '' ? $val : self::DEFAULT_SYSTEM_PROMPT;
 	}
 
+	public function getTeacherPrompt(string $teacherUid): string {
+		return trim($this->config->getUserValue($teacherUid, Application::APP_ID, 'ai_prompt', ''));
+	}
+
+	public function setTeacherPrompt(string $teacherUid, string $prompt): void {
+		$clean = trim($prompt);
+		if ($clean === '') {
+			$this->config->deleteUserValue($teacherUid, Application::APP_ID, 'ai_prompt');
+		} else {
+			$this->config->setUserValue($teacherUid, Application::APP_ID, 'ai_prompt', mb_substr($clean, 0, 8000));
+		}
+	}
+
+	public function resolveSystemPromptForCourse(Course $course): string {
+		$coursePrompt = trim((string)($course->getAiPrompt() ?? ''));
+		$teacherPrompt = $this->getTeacherPrompt($course->getTeacherUid());
+		$chosen = $coursePrompt !== '' ? $coursePrompt : ($teacherPrompt !== '' ? $teacherPrompt : $this->getSystemPrompt());
+
+		if (!str_contains($chosen, '"grade"') || !str_contains($chosen, '"comment"')) {
+			$chosen .= "\n\nAntworte ausschließlich als gültiges JSON-Objekt ohne zusätzlichen Text im Format:\n"
+				. '{"grade": <ganze Zahl von 0 bis maxPoints, oder null falls maxPoints 0 ist>, "comment": "<kurzes, konstruktives Feedback auf Deutsch für den Schüler/die Schülerin>"}';
+		}
+		return $chosen;
+	}
+
 	public function isReady(): bool {
 		return $this->isEnabled() && $this->getBaseUrl() !== '' && $this->getModel() !== '';
 	}
@@ -285,7 +310,7 @@ class AiReviewService {
 			'messages' => [
 				[
 					'role' => 'system',
-					'content' => $this->getSystemPrompt(),
+					'content' => $this->resolveSystemPromptForCourse($course),
 				],
 				[
 					'role' => 'user',

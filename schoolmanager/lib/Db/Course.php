@@ -25,6 +25,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setWeightObservations(float $weight)
  * @method float getWeightHomework()
  * @method void setWeightHomework(float $weight)
+ * @method string|null getAiPrompt()
+ * @method void setAiPrompt(?string $aiPrompt)
  * @method int getCreatedAt()
  * @method void setCreatedAt(int $createdAt)
  */
@@ -38,6 +40,7 @@ class Course extends Entity {
 	protected float $weightParticipation = 25.0;
 	protected float $weightObservations = 10.0;
 	protected float $weightHomework = 5.0;
+	protected ?string $aiPrompt = null;
 	protected int $createdAt = 0;
 
 	public function __construct() {
@@ -62,6 +65,7 @@ class Course extends Entity {
 			'weightParticipation' => $this->getWeightParticipation(),
 			'weightObservations' => $this->getWeightObservations(),
 			'weightHomework' => $this->getWeightHomework(),
+			'aiPrompt' => $this->getAiPrompt(),
 			'createdAt' => $this->getCreatedAt(),
 		];
 	}

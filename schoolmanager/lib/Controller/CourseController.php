@@ -66,6 +66,8 @@ class CourseController extends Controller {
 			$data['studentCount'] = count($studentUids);
 			if ($isTeacher) {
 				$data['studentUids'] = $studentUids;
+			} else {
+				unset($data['aiPrompt']);
 			}
 			return $data;
 		}, $courses);
@@ -236,9 +238,36 @@ class CourseController extends Controller {
 		$name = trim((string)$this->request->getParam('name', ''));
 		try {
 			$content = $this->fileService->readCourseMaterial($course, $name);
-			return new DataDownloadResponse($content, $name, $this->fileService->contentTypeForFileName($name));
+			$downloadName = basename(str_replace('\\', '/', $name)) ?: 'material';
+			return new DataDownloadResponse($content, $downloadName, $this->fileService->contentTypeForFileName($downloadName));
 		} catch (RuntimeException $e) {
 			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_NOT_FOUND);
 		}
+	}
+
+	#[NoAdminRequired]
+	public function updateAiPrompt(int $id): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Kurs-Regeln ändern.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$course = $this->courseMapper->findById($id);
+		if ($course === null || $course->getTeacherUid() !== $uid) {
+			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		$raw = trim((string)$this->request->getParam('aiPrompt', ''));
+		$course->setAiPrompt($raw !== '' ? mb_substr($raw, 0, 8000) : null);
+		/** @var Course $updated */
+		$updated = $this->courseMapper->update($course);
+
+		$studentUids = $this->courseStudentMapper->findStudentUidsByCourseId($updated->getId());
+		$data = $updated->toArray();
+		$data['groupDisplayName'] = $updated->getGroupId();
+		$data['studentCount'] = count($studentUids);
+		$data['studentUids'] = $studentUids;
+
+		return new JSONResponse(['course' => $data]);
 	}
 }

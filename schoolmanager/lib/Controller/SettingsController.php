@@ -10,6 +10,7 @@ use OCA\SchoolManager\Service\HueFileService;
 use OCA\SchoolManager\Service\RoleService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
+use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\IConfig;
 use OCP\IRequest;
@@ -115,5 +116,34 @@ class SettingsController extends Controller {
 		} catch (RuntimeException $e) {
 			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
 		}
+	}
+
+	#[NoAdminRequired]
+	public function getTeacherAiPrompt(): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen KI-Regeln abrufen.'], Http::STATUS_FORBIDDEN);
+		}
+
+		return new JSONResponse([
+			'teacherPrompt' => $this->aiReviewService->getTeacherPrompt($uid),
+			'defaultPrompt' => $this->aiReviewService->getSystemPrompt(),
+		]);
+	}
+
+	#[NoAdminRequired]
+	public function updateTeacherAiPrompt(): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen KI-Regeln speichern.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$prompt = (string)$this->request->getParam('teacherPrompt', '');
+		$this->aiReviewService->setTeacherPrompt($uid, $prompt);
+
+		return new JSONResponse([
+			'teacherPrompt' => $this->aiReviewService->getTeacherPrompt($uid),
+			'defaultPrompt' => $this->aiReviewService->getSystemPrompt(),
+		]);
 	}
 }

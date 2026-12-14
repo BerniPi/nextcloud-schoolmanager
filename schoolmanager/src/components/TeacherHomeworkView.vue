@@ -115,6 +115,14 @@ const courseMaterials = ref<CourseMaterialFile[]>([]);
 const courseMaterialFolder = ref('');
 const loadingMaterials = ref(false);
 
+// Teacher & Course AI Rules modal
+const showAiPromptModal = ref(false);
+const loadingAiPrompts = ref(false);
+const savingAiPrompts = ref(false);
+const courseAiPromptDraft = ref('');
+const teacherAiPromptDraft = ref('');
+const schoolDefaultAiPrompt = ref('');
+
 const selectedCourse = computed(
   () => props.courses.find((c) => c.id === props.selectedCourseId) ?? null,
 );
@@ -703,6 +711,43 @@ function onSolutionChange(event: Event) {
   solutionFile.value = input.files?.[0] ?? null;
 }
 
+async function openAiPromptModal() {
+  if (!selectedCourse.value) return;
+  courseAiPromptDraft.value = selectedCourse.value.aiPrompt ?? '';
+  teacherAiPromptDraft.value = '';
+  schoolDefaultAiPrompt.value = '';
+  showAiPromptModal.value = true;
+  loadingAiPrompts.value = true;
+  try {
+    const res = await api.getTeacherAiPrompt();
+    teacherAiPromptDraft.value = res.teacherPrompt;
+    schoolDefaultAiPrompt.value = res.defaultPrompt;
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'KI-Regeln konnten nicht geladen werden.';
+  } finally {
+    loadingAiPrompts.value = false;
+  }
+}
+
+async function saveAiPrompts() {
+  if (!selectedCourse.value) return;
+  savingAiPrompts.value = true;
+  error.value = null;
+  try {
+    const [courseRes] = await Promise.all([
+      api.updateCourseAiPrompt(selectedCourse.value.id, courseAiPromptDraft.value),
+      api.updateTeacherAiPrompt(teacherAiPromptDraft.value),
+    ]);
+    emit('courseUpdated', courseRes.course);
+    showAiPromptModal.value = false;
+    successMsg.value = 'KI-Korrekturregeln gespeichert.';
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'KI-Regeln konnten nicht gespeichert werden.';
+  } finally {
+    savingAiPrompts.value = false;
+  }
+}
+
 const activeModuleMeta = computed(
   () => moduleTabs.find((t) => t.id === activeModule.value),
 );
@@ -752,6 +797,9 @@ const activeModuleMeta = computed(
         </div>
 
         <div class="sm-flex-gap">
+          <button v-if="aiEnabled" type="button" class="sm-btn sm-btn-sm" @click="openAiPromptModal">
+            KI-Regeln
+          </button>
           <button class="sm-btn sm-btn-sm" @click="openEditStudentsModal">
             Schüler ({{ selectedCourse.studentCount }})
           </button>
@@ -1472,6 +1520,52 @@ const activeModuleMeta = computed(
                     ? 'Änderungen speichern'
                     : 'Hausübung erstellen'
               }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Teacher & Course AI Rules Modal -->
+    <div v-if="showAiPromptModal && selectedCourse" class="sm-modal-backdrop" @click.self="showAiPromptModal = false">
+      <div class="sm-modal" style="max-width: 640px">
+        <h2>KI-Korrekturregeln</h2>
+        <p class="sm-muted" style="margin: 0 0 12px; font-size: 13px">
+          Reihenfolge: <strong>1. Kurs-Regeln</strong> (falls ausgefüllt) → <strong>2. Deine Standard-Regeln</strong> → <strong>3. Schul-Standard</strong>.
+          Das JSON-Ausgabeformat wird automatisch ergänzt.
+        </p>
+
+        <div v-if="loadingAiPrompts" class="sm-muted">Lade Regeln …</div>
+        <form v-else @submit.prevent="saveAiPrompts">
+          <div class="sm-field">
+            <label>Regeln nur für diesen Kurs ({{ selectedCourse.groupDisplayName }} · {{ selectedCourse.subject }})</label>
+            <textarea
+              v-model="courseAiPromptDraft"
+              class="sm-textarea"
+              rows="4"
+              placeholder="Leer lassen, um deine Standard-Regeln zu verwenden. z. B. In Mathematik zählt der Rechenweg; bei fehlendem Lösungsweg max. 1 Punkt."
+            ></textarea>
+          </div>
+
+          <div class="sm-field">
+            <label>Meine Standard-Regeln (für alle meine Kurse ohne eigene Kurs-Regel)</label>
+            <textarea
+              v-model="teacherAiPromptDraft"
+              class="sm-textarea"
+              rows="4"
+              placeholder="Leer lassen, um den Schul-Standard zu verwenden …"
+            ></textarea>
+          </div>
+
+          <details v-if="schoolDefaultAiPrompt" style="margin-bottom: 14px; font-size: 12px">
+            <summary class="sm-muted" style="cursor: pointer">Aktueller Schul-Standard-Prompt anzeigen</summary>
+            <pre style="white-space: pre-wrap; margin: 6px 0 0; padding: 8px; border-radius: 6px; background: var(--sm-bg-hover)">{{ schoolDefaultAiPrompt }}</pre>
+          </details>
+
+          <div class="sm-flex-gap" style="justify-content: flex-end">
+            <button type="button" class="sm-btn" @click="showAiPromptModal = false">Abbrechen</button>
+            <button type="submit" class="sm-btn sm-btn-primary" :disabled="savingAiPrompts">
+              {{ savingAiPrompts ? 'Speichern …' : 'KI-Regeln speichern' }}
             </button>
           </div>
         </form>

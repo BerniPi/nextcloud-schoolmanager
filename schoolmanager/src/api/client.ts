@@ -91,6 +91,18 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ studentUids }),
     }),
+  updateCourseAiPrompt: (id: number, aiPrompt: string) =>
+    requestJson<{ course: Course }>(`/api/v1/courses/${id}/ai-prompt`, {
+      method: 'PUT',
+      body: JSON.stringify({ aiPrompt }),
+    }),
+  getTeacherAiPrompt: () =>
+    requestJson<{ teacherPrompt: string; defaultPrompt: string }>('/api/v1/teacher/ai-prompt'),
+  updateTeacherAiPrompt: (teacherPrompt: string) =>
+    requestJson<{ teacherPrompt: string; defaultPrompt: string }>('/api/v1/teacher/ai-prompt', {
+      method: 'POST',
+      body: JSON.stringify({ teacherPrompt }),
+    }),
   deleteCourse: (id: number) =>
     requestJson<{ ok: boolean }>(`/api/v1/courses/${id}`, { method: 'DELETE' }),
   getCourseMaterials: (courseId: number) =>
