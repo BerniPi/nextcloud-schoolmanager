@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  frontend:
+    name: Typecheck, Tests & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: schoolmanager
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node einrichten
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: schoolmanager/package-lock.json
+
+      - name: Abhängigkeiten installieren
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Tests
+        run: npm run test
+
+      - name: Build
+        run: npm run build
+
+      - name: Build-Artefakte vorhanden
+        run: |
+          test -f js/schoolmanager-main.js || (echo "js/schoolmanager-main.js fehlt" && exit 1)
+          test -f css/schoolmanager-main.css || (echo "css/schoolmanager-main.css fehlt" && exit 1)
+
+  php-syntax:
+    name: PHP-Syntax (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: ['8.2', '8.3']
+    defaults:
+      run:
+        working-directory: schoolmanager
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: PHP einrichten
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: json, mbstring
+
+      - name: Syntaxprüfung über lib/ und appinfo/
+        # xargs liefert einen Non-Exit-Code (123), sobald eine php -l Prüfung fehlschlägt.
+        run: find lib appinfo -name '*.php' -print0 | xargs -0 -n1 php -l
