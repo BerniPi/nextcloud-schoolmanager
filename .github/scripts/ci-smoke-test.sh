@@ -16,10 +16,11 @@
 #   - grade#export         -> CSV export on top of the grade evaluation
 #   - hue_round#create     -> HueRound insert with default maxPoints/allowLate
 #   - Hue API auth         -> x-hue-api-key handling (valid + invalid)
+#   - student linking      -> no account takeover via changed e-mail address
 #   - role checks          -> teacher/student/admin permissions (403 negatives)
 #
 # Not covered here (documented limitation): course material upload/download
-# (fragile file seeding), AI endpoints (external service), student CSV import.
+# (fragile file seeding), AI endpoints (external service).
 #
 # Required environment (set by .github/workflows/ci.yml):
 #   BASE_URL, CI_TEACHER_USER, CI_TEACHER_PASS, CI_STUDENT_USER,
@@ -291,6 +292,53 @@ login_as "$ADMIN_USER" "$ADMIN_PASS" "$WORKDIR/admin.cookies"
 code=$(req GET "$APP_URL/api/v1/settings" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Admin: Einstellungen abrufbar"
 expect_json '.hasHueApiKey == true' "Admin: HÜ-API-Key ist konfiguriert"
+
+# ------------------------------------- Schülerverknüpfung (Identitätsschutz)
+# Die E-Mail ist von Benutzern änderbar und damit kein Identitätsnachweis: ein
+# zweites Konto mit derselben Adresse darf keinen Schüler übernehmen.
+OCS_USERS="$BASE_URL/ocs/v2.php/cloud/users"
+VICTIM_MAIL="ci-opfer@example.com"
+LATE_MAIL="ci-spaet@example.com"
+LINK_PASS="$(openssl rand -hex 16)"
+
+# create_user <uid> <email>
+create_user() {
+	local code
+	code=$(req POST "$OCS_USERS?format=json" -u "$ADMIN_USER:$ADMIN_PASS" -H "OCS-APIRequest: true" \
+		--data-urlencode "userid=$1" --data-urlencode "password=$LINK_PASS" --data-urlencode "email=$2")
+	expect 200 "$code" "Admin: Benutzer $1 anlegen"
+}
+
+# expect_link <email> <erwartete nc_uid> <Beschreibung>
+expect_link() {
+	local code
+	code=$(req GET "$APP_URL/api/v1/students" -b "$TEACHER_JAR" -H "requesttoken: $TEACHER_TOKEN")
+	expect 200 "$code" "Lehrkraft: Schülerliste abrufen"
+	expect_json "[.students[] | select(.email == \"$1\" and .ncUid == \"$2\")] | length == 1" "$3"
+}
+
+create_user ci-opfer "$VICTIM_MAIL"
+create_user ci-angreifer "ci-angreifer@example.com"
+
+login_as "$TEACHER_USER" "$TEACHER_PASS" "$WORKDIR/teacher-link.cookies"
+TEACHER_JAR="$JAR"
+TEACHER_TOKEN="$TOKEN"
+code=$(req POST "$APP_URL/api/v1/students/import" -b "$TEACHER_JAR" -H "requesttoken: $TEACHER_TOKEN" \
+	--data-urlencode "csv=Vorname;Nachname;Klasse;E-Mail
+Olga;Opfer;CI;$VICTIM_MAIL
+Sam;Spaet;CI;$LATE_MAIL")
+expect 200 "$code" "Lehrkraft: Schülerliste importieren"
+expect_json '.imported == 2 and .linked == 1' "Lehrkraft: Import verknüpft vorhandenes Konto"
+
+code=$(req PUT "$OCS_USERS/ci-angreifer?format=json" -u "$ADMIN_USER:$ADMIN_PASS" -H "OCS-APIRequest: true" \
+	--data-urlencode "key=email" --data-urlencode "value=$VICTIM_MAIL")
+expect 200 "$code" "Angreifer erhält die E-Mail-Adresse des Opfers"
+login_as ci-angreifer "$LINK_PASS" "$WORKDIR/attacker.cookies"
+expect_link "$VICTIM_MAIL" ci-opfer "Bestehende Verknüpfung bleibt beim Opfer"
+
+create_user ci-spaet "$LATE_MAIL"
+login_as ci-spaet "$LINK_PASS" "$WORKDIR/late.cookies"
+expect_link "$LATE_MAIL" ci-spaet "Erste Anmeldung verknüpft weiterhin automatisch"
 
 echo "======================================================"
 echo " Alle $PASSED Prüfungen bestanden."

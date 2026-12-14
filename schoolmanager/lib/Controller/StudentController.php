@@ -100,6 +100,9 @@ class StudentController extends Controller {
 		}
 
 		$student->setIsActive(0);
+		// Verknüpfung lösen: einziger Weg, einen Schüler nach erneutem CSV-Import
+		// mit einem neuen Nextcloud-Konto zu verbinden (Daten hängen an der Schüler-ID).
+		$student->setNcUid(null);
 		$this->studentMapper->update($student);
 
 		return new JSONResponse(['ok' => true]);

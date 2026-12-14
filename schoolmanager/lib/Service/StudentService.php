@@ -21,6 +21,11 @@ class StudentService {
 	 * Resolves the canonical student key for a logged-in Nextcloud user.
 	 * Matches by nc_uid first, then by lowercase e-mail (auto-linking nc_uid on first M365 login).
 	 * Falls back to the Nextcloud UID if no imported student matches.
+	 *
+	 * Security: users may be able to change their own e-mail address, so it is no proof of
+	 * identity. An existing link is never overwritten, and a student is only auto-linked if
+	 * exactly one account uses the address (see findNcUidByEmail()). To re-link a student to
+	 * a new account, an admin deactivates the student and the CSV list is imported again.
 	 */
 	public function resolveStudentKeyForUser(IUser $user): string {
 		$uid = $user->getUID();
@@ -32,11 +37,14 @@ class StudentService {
 		$email = strtolower(trim((string)$user->getEMailAddress()));
 		if ($email !== '') {
 			$byEmail = $this->studentMapper->findByEmail($email);
-			if ($byEmail !== null && $byEmail->getIsActive() === 1) {
-				if ($byEmail->getNcUid() !== $uid) {
-					$byEmail->setNcUid($uid);
-					$this->studentMapper->update($byEmail);
-				}
+			if (
+				$byEmail !== null
+				&& $byEmail->getIsActive() === 1
+				&& ($byEmail->getNcUid() === null || $byEmail->getNcUid() === '')
+				&& $this->findNcUidByEmail($email) === $uid
+			) {
+				$byEmail->setNcUid($uid);
+				$this->studentMapper->update($byEmail);
 				return $byEmail->getStudentKey();
 			}
 		}
@@ -356,11 +364,20 @@ class StudentService {
 		];
 	}
 
+	/**
+	 * Returns the only enabled student account using this e-mail address, or null if the
+	 * address is ambiguous or the account is already linked to an imported student.
+	 */
 	private function findNcUidByEmail(string $email): ?string {
 		$matches = $this->userManager->getByEmail($email);
 		if (count($matches) === 1) {
 			$user = $matches[0];
-			if ($user instanceof IUser && $user->isEnabled() && !$this->roleService->isTeacher($user->getUID())) {
+			if (
+				$user instanceof IUser
+				&& $user->isEnabled()
+				&& !$this->roleService->isTeacher($user->getUID())
+				&& $this->studentMapper->findByNcUid($user->getUID()) === null
+			) {
 				return $user->getUID();
 			}
 		}
