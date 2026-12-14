@@ -1,0 +1,7 @@
+node_modules/
+vendor/
+schoolmanager/node_modules/
+schoolmanager/vendor/
+schoolmanager/.vite/
+.env
+*.zip
