@@ -20,6 +20,7 @@ use OCA\SchoolManager\Service\RoleService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
+use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCP\AppFramework\Http\DataDownloadResponse;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
@@ -265,6 +266,7 @@ class GradeController extends Controller {
 	}
 
 	#[NoAdminRequired]
+	#[NoCSRFRequired]
 	public function export(int $id): DataDownloadResponse|JSONResponse {
 		$course = $this->requireOwnCourse($id);
 		if ($course instanceof JSONResponse) {

@@ -5,13 +5,23 @@ declare(strict_types=1);
 namespace OCA\SchoolManager\Controller;
 
 use OCA\SchoolManager\AppInfo\Application;
+use OCA\SchoolManager\Db\Assessment;
+use OCA\SchoolManager\Db\AssessmentMapper;
+use OCA\SchoolManager\Db\AssessmentResultMapper;
+use OCA\SchoolManager\Db\AssessmentReturnMapper;
 use OCA\SchoolManager\Db\Course;
+use OCA\SchoolManager\Db\CourseFinalGradeMapper;
 use OCA\SchoolManager\Db\CourseMapper;
 use OCA\SchoolManager\Db\CourseStudentMapper;
+use OCA\SchoolManager\Db\EarlyWarningMapper;
 use OCA\SchoolManager\Db\HueEventMapper;
 use OCA\SchoolManager\Db\HueRoundMapper;
 use OCA\SchoolManager\Db\HueSubmissionFileMapper;
 use OCA\SchoolManager\Db\HueSubmissionMapper;
+use OCA\SchoolManager\Db\Observation;
+use OCA\SchoolManager\Db\ObservationMapper;
+use OCA\SchoolManager\Db\ObservationScoreMapper;
+use OCA\SchoolManager\Db\ParticipationEntryMapper;
 use OCA\SchoolManager\Service\HueFileService;
 use OCA\SchoolManager\Service\RoleService;
 use OCA\SchoolManager\Service\StudentService;
@@ -36,6 +46,14 @@ class CourseController extends Controller {
 		private readonly HueSubmissionMapper $submissionMapper,
 		private readonly HueSubmissionFileMapper $submissionFileMapper,
 		private readonly HueEventMapper $eventMapper,
+		private readonly ParticipationEntryMapper $participationEntryMapper,
+		private readonly AssessmentMapper $assessmentMapper,
+		private readonly AssessmentResultMapper $assessmentResultMapper,
+		private readonly AssessmentReturnMapper $assessmentReturnMapper,
+		private readonly ObservationMapper $observationMapper,
+		private readonly ObservationScoreMapper $observationScoreMapper,
+		private readonly EarlyWarningMapper $earlyWarningMapper,
+		private readonly CourseFinalGradeMapper $courseFinalGradeMapper,
 		private readonly HueFileService $fileService,
 		private readonly StudentService $studentService,
 	) {
@@ -184,6 +202,32 @@ class CourseController extends Controller {
 			$this->submissionMapper->deleteByRoundId($round->getId());
 		}
 		$this->roundMapper->deleteByCourseId($course->getId());
+
+		// Milestone 2 data: clean up all related rows so deleting a course
+		// does not leave orphaned entries behind.
+		$assessmentIds = array_map(
+			static fn (Assessment $assessment): int => $assessment->getId(),
+			$this->assessmentMapper->findByCourseId($course->getId())
+		);
+		foreach ($assessmentIds as $assessmentId) {
+			$this->assessmentResultMapper->deleteByAssessmentId($assessmentId);
+			$this->assessmentReturnMapper->deleteByAssessmentId($assessmentId);
+		}
+		$this->assessmentMapper->deleteByCourseId($course->getId());
+
+		$observationIds = array_map(
+			static fn (Observation $observation): int => $observation->getId(),
+			$this->observationMapper->findByCourseId($course->getId())
+		);
+		foreach ($observationIds as $observationId) {
+			$this->observationScoreMapper->deleteByObservationId($observationId);
+		}
+		$this->observationMapper->deleteByCourseId($course->getId());
+
+		$this->participationEntryMapper->deleteByCourseId($course->getId());
+		$this->earlyWarningMapper->deleteByCourseId($course->getId());
+		$this->courseFinalGradeMapper->deleteByCourseId($course->getId());
+
 		$this->courseStudentMapper->deleteByCourseId($course->getId());
 		$this->courseMapper->delete($course);
 
