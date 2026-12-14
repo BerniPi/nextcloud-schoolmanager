@@ -1,0 +1,77 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OCA\SchoolManager\Service;
+
+use OCA\SchoolManager\AppInfo\Application;
+use OCA\SchoolManager\Db\Course;
+use OCA\SchoolManager\Db\CourseStudentMapper;
+use OCA\SchoolManager\Db\HueRound;
+use OCP\Notification\IManager;
+
+class NotificationService {
+	public function __construct(
+		private readonly IManager $notificationManager,
+		private readonly CourseStudentMapper $courseStudentMapper,
+		private readonly StudentService $studentService,
+	) {
+	}
+
+	public function notifyRoundCreated(Course $course, HueRound $round): void {
+		$studentKeys = $this->courseStudentMapper->findStudentUidsByCourseId($course->getId());
+		foreach ($studentKeys as $studentKey) {
+			$ncUid = $this->studentService->resolveNotificationUid($studentKey);
+			if ($ncUid === null) {
+				continue;
+			}
+			$notification = $this->notificationManager->createNotification();
+			$notification
+				->setApp(Application::APP_ID)
+				->setUser($ncUid)
+				->setDateTime(new \DateTime())
+				->setObject('hue_round', (string)$round->getId())
+				->setSubject('hue_created', [
+					'subject' => $course->getSubject(),
+					'title' => $round->getTitle(),
+					'dueDate' => $round->getDueDate(),
+				]);
+			$this->notificationManager->notify($notification);
+		}
+	}
+
+	public function notifySubmissionUploaded(Course $course, HueRound $round, string $studentName): void {
+		$notification = $this->notificationManager->createNotification();
+		$notification
+			->setApp(Application::APP_ID)
+			->setUser($course->getTeacherUid())
+			->setDateTime(new \DateTime())
+			->setObject('hue_round', (string)$round->getId())
+			->setSubject('hue_submitted', [
+				'subject' => $course->getSubject(),
+				'title' => $round->getTitle(),
+				'studentName' => $studentName,
+			]);
+		$this->notificationManager->notify($notification);
+	}
+
+	public function notifySubmissionGraded(Course $course, HueRound $round, string $studentKey, ?int $grade): void {
+		$ncUid = $this->studentService->resolveNotificationUid($studentKey);
+		if ($ncUid === null) {
+			return;
+		}
+		$notification = $this->notificationManager->createNotification();
+		$notification
+			->setApp(Application::APP_ID)
+			->setUser($ncUid)
+			->setDateTime(new \DateTime())
+			->setObject('hue_round', (string)$round->getId())
+			->setSubject('hue_graded', [
+				'subject' => $course->getSubject(),
+				'title' => $round->getTitle(),
+				'grade' => $grade !== null ? (string)$grade : '',
+				'maxPoints' => (string)$round->getMaxPoints(),
+			]);
+		$this->notificationManager->notify($notification);
+	}
+}
