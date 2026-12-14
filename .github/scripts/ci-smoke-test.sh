@@ -143,11 +143,11 @@ login_as "$TEACHER_USER" "$TEACHER_PASS" "$WORKDIR/teacher.cookies"
 code=$(req GET "$APP_URL/" -b "$JAR")
 expect 200 "$code" "Lehrkraft: App-Seite öffnen (page#index)"
 
-code=$(req GET "$APP_URL/api/v1/courses" -b "$JAR")
+code=$(req GET "$APP_URL/api/v1/courses" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: Kursliste"
 expect_json '.courses | type == "array"' "Lehrkraft: Kursliste liefert 'courses'"
 
-code=$(req GET "$APP_URL/api/v1/groups" -b "$JAR")
+code=$(req GET "$APP_URL/api/v1/groups" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: NC-Gruppenliste"
 expect_json '.groups | type == "array"' "Lehrkraft: Gruppenliste liefert 'groups'"
 
@@ -161,7 +161,7 @@ COURSE_ID="$(jq -r '.course.id // empty' "$BODY")"
 [ -n "$COURSE_ID" ] || fail "Kurs-ID nicht in der Antwort gefunden"
 
 # Mitarbeit-Ansicht: countGroupedByStudent + countByCourse (selectAlias-Fix).
-code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/participation" -b "$JAR")
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/participation" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: Mitarbeit-Ansicht (leere Woche)"
 
 # Mitarbeit 'plus' == ParticipationEntry-Entitäts-Default: ohne Force-Marking
@@ -212,7 +212,7 @@ code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/assessments" -b "$JAR" -H "r
 	--data-urlencode "gradingScaleTemplate=austrian-standard")
 expect 201 "$code" "Lehrkraft: Test anlegen (type ≠ Entitäts-Default)"
 
-code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/assessments" -b "$JAR")
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/assessments" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: Tests-Übersicht"
 expect_json '.assessments | length == 2' "Lehrkraft: beide Arbeiten gelistet"
 
@@ -224,11 +224,11 @@ expect 201 "$code" "Lehrkraft: Überprüfung anlegen"
 
 # grade#evaluation ruft EarlyWarningMapper::countActiveByCourseStudent auf
 # (selectAlias-Fix) und bewertet die Arbeit mit teils leeren Datenbereichen.
-code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-evaluation" -b "$JAR")
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-evaluation" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: Noten-Vorschlag (grade#evaluation)"
 expect_json '.evaluation | type == "object"' "Lehrkraft: Evaluation liefert 'evaluation'"
 
-code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-export" -b "$JAR")
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-export" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: CSV-Export (grade#export)"
 grep -q 'SchKz' "$BODY" || fail "CSV-Export enthält keine Kopfzeile (SchKz)"
 ok "Lehrkraft: CSV-Export-Kopfzeile vorhanden" "$LAST_CODE"
@@ -241,13 +241,13 @@ code=$(req POST "$APP_URL/api/v1/rounds" -b "$JAR" -H "requesttoken: $TOKEN" \
 	--data-urlencode "dueDate=$DUE_FUTURE")
 expect 201 "$code" "Lehrkraft: HÜ-Runde anlegen"
 
-code=$(req GET "$APP_URL/api/v1/rounds" -b "$JAR")
+code=$(req GET "$APP_URL/api/v1/rounds" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: HÜ-Runden-Liste"
 expect_json '.rounds | length >= 1' "Lehrkraft: HÜ-Runde in der Liste"
 
 # Rollen-Negativtest: die CI-Lehrkraft ist Mitglied der Gruppe 'lehrer',
 # aber kein Nextcloud-Admin -> Einstellungen dürfen nicht gelesen werden.
-code=$(req GET "$APP_URL/api/v1/settings" -b "$JAR")
+code=$(req GET "$APP_URL/api/v1/settings" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 403 "$code" "Lehrkraft: Einstellungen verweigert (403)"
 
 # --------------------------------------------------------------- Schüler
@@ -257,11 +257,11 @@ login_as "$STUDENT_USER" "$STUDENT_PASS" "$WORKDIR/student.cookies"
 code=$(req GET "$APP_URL/" -b "$JAR")
 expect 200 "$code" "Schüler: App-Seite öffnen (page#index)"
 
-code=$(req GET "$APP_URL/api/v1/meine-noten" -b "$JAR")
+code=$(req GET "$APP_URL/api/v1/meine-noten" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Schüler: eigene Noten"
 expect_json '.courses | type == "array"' "Schüler: eigene Noten liefern 'courses'"
 
-code=$(req GET "$APP_URL/api/v1/courses" -b "$JAR")
+code=$(req GET "$APP_URL/api/v1/courses" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Schüler: Kursliste (eigene Kurse)"
 
 code=$(req POST "$APP_URL/api/v1/courses" -b "$JAR" -H "requesttoken: $TOKEN" \
@@ -274,7 +274,7 @@ code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/participation" -b "$JAR" -H 
 	--data-urlencode "value=plus")
 expect 403 "$code" "Schüler: Mitarbeit erfassen verweigert (403)"
 
-code=$(req GET "$APP_URL/api/v1/settings" -b "$JAR")
+code=$(req GET "$APP_URL/api/v1/settings" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 403 "$code" "Schüler: Einstellungen verweigert (403)"
 
 # ------------------------------------------------------- HÜ-API (ohne Session)
@@ -288,7 +288,7 @@ expect_json '.rounds | type == "array"' "HÜ-API: liefert 'rounds'"
 # --------------------------------------------------------------- Admin
 login_as "$ADMIN_USER" "$ADMIN_PASS" "$WORKDIR/admin.cookies"
 
-code=$(req GET "$APP_URL/api/v1/settings" -b "$JAR")
+code=$(req GET "$APP_URL/api/v1/settings" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Admin: Einstellungen abrufbar"
 expect_json '.hasHueApiKey == true' "Admin: HÜ-API-Key ist konfiguriert"
 
