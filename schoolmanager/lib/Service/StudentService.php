@@ -14,6 +14,7 @@ class StudentService {
 		private readonly StudentMapper $studentMapper,
 		private readonly RoleService $roleService,
 		private readonly IUserManager $userManager,
+		private readonly StudentKeyMigrationService $keyMigrationService,
 	) {
 	}
 
@@ -43,8 +44,7 @@ class StudentService {
 				&& ($byEmail->getNcUid() === null || $byEmail->getNcUid() === '')
 				&& $this->findNcUidByEmail($email) === $uid
 			) {
-				$byEmail->setNcUid($uid);
-				$this->studentMapper->update($byEmail);
+				$this->keyMigrationService->link($byEmail, $uid);
 				return $byEmail->getStudentKey();
 			}
 		}
@@ -154,12 +154,28 @@ class StudentService {
 		}
 
 		if ($ncCandidates !== []) {
+			$keysByNcUid = $this->getLinkedKeysByNcUid();
 			foreach ($this->roleService->filterValidStudentUids($ncCandidates) as $uid) {
-				$valid[$uid] = true;
+				// Verknüpfte Schüler immer unter ihrem "s:<id>"-Schlüssel führen.
+				$valid[$keysByNcUid[$uid] ?? $uid] = true;
 			}
 		}
 
-		return array_keys($valid);
+		return array_map('strval', array_keys($valid));
+	}
+
+	/**
+	 * @return array<array-key, string> student key by Nextcloud UID of active linked students
+	 */
+	private function getLinkedKeysByNcUid(): array {
+		$keys = [];
+		foreach ($this->studentMapper->findAllActive() as $student) {
+			$ncUid = (string)$student->getNcUid();
+			if ($ncUid !== '') {
+				$keys[$ncUid] = $student->getStudentKey();
+			}
+		}
+		return $keys;
 	}
 
 	/**
@@ -183,7 +199,7 @@ class StudentService {
 				'email' => $st->getEmail(),
 			];
 			if ($st->getNcUid() !== null && $st->getNcUid() !== '') {
-				$knownNcUids[$st->getNcUid()] = true;
+				$knownNcUids[$st->getNcUid()] = $st->getStudentKey();
 			}
 		}
 
@@ -201,14 +217,19 @@ class StudentService {
 
 		foreach ($this->roleService->getClassGroupsWithStudents() as $ncGroup) {
 			if ($ncGroup['studentCount'] > 0) {
+				// Verknüpfte Schüler mit demselben Schlüssel wie in der importierten Klasse anbieten.
+				$groupStudents = array_map(static function (array $st) use ($knownNcUids): array {
+					$st['uid'] = $knownNcUids[$st['uid']] ?? $st['uid'];
+					return $st;
+				}, $ncGroup['students']);
 				$groups[] = [
 					'id' => 'nc:' . $ncGroup['id'],
 					'displayName' => $ncGroup['displayName'] . ' (NC-Gruppe)',
 					'studentCount' => $ncGroup['studentCount'],
-					'students' => $ncGroup['students'],
+					'students' => $groupStudents,
 				];
 				foreach ($ncGroup['students'] as $st) {
-					$knownNcUids[$st['uid']] = true;
+					$knownNcUids[$st['uid']] ??= $st['uid'];
 				}
 			}
 		}
@@ -233,7 +254,7 @@ class StudentService {
 	/**
 	 * Parses and upserts a CSV student list (supports ; , and tab delimiters, UTF-8 BOM, flexible headers).
 	 *
-	 * @return array{imported: int, updated: int, skipped: int, linked: int, totalActive: int, errors: string[]}
+	 * @return array{imported: int, updated: int, skipped: int, linked: int, totalActive: int, errors: string[], migrated?: int}
 	 */
 	public function parseAndImportCsv(string $csvContent): array {
 		$content = preg_replace('/^\xEF\xBB\xBF/', '', $csvContent) ?? $csvContent;
@@ -354,6 +375,13 @@ class StudentService {
 			}
 		}
 
+		// Schüler, die bisher über ihr Nextcloud-Konto geführt wurden, behalten
+		// Kurse, Abgaben und Noten unter ihrem neuen Schlüssel.
+		$migration = $this->keyMigrationService->migrateLinkedStudents();
+		if ($migration['conflicts'] > 0) {
+			array_unshift($errors, "{$migration['conflicts']} ältere Einträge wurden nicht übernommen, weil es unter dem importierten Schüler bereits neuere gibt (Details im Nextcloud-Protokoll).");
+		}
+
 		return [
 			'imported' => $imported,
 			'updated' => $updated,
@@ -361,6 +389,7 @@ class StudentService {
 			'linked' => $linked,
 			'totalActive' => count($this->studentMapper->findAllActive()),
 			'errors' => array_slice($errors, 0, 20),
+			'migrated' => $migration['students'],
 		];
 	}
 

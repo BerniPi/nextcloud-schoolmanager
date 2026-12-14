@@ -75,8 +75,17 @@ class GradeEvaluationService {
 		);
 
 		$hueGradesByStudent = [];
+		$homeworkByStudent = [];
 		foreach ($this->hueSubmissionMapper->findGradedByCourseId($courseId) as $row) {
 			$hueGradesByStudent[$row['studentUid']][] = $row['grade'] / $row['maxPoints'];
+			$homeworkByStudent[$row['studentUid']][] = [
+				'roundId' => $row['roundId'],
+				'title' => $row['title'],
+				'dueDate' => $row['dueDate'],
+				'points' => $row['grade'],
+				'maxPoints' => $row['maxPoints'],
+				'isReturned' => $row['isReturned'],
+			];
 		}
 
 		$finalGrades = $this->courseFinalGradeMapper->findLatestByCourse($courseId);
@@ -113,6 +122,7 @@ class GradeEvaluationService {
 				'displayName' => $displayNameByUid[$studentUid] ?? $studentUid,
 				'email' => $emailByUid[$studentUid] ?? null,
 				'performance' => $performance,
+				'homework' => $homeworkByStudent[$studentUid] ?? [],
 				'breakdown' => $breakdown,
 				'earlyWarningSuggestion' => $earlyWarning,
 				'hasActiveEarlyWarning' => $this->earlyWarningMapper->countActiveByCourseStudent($courseId, $studentUid) > 0,
@@ -267,7 +277,7 @@ class GradeEvaluationService {
 	}
 
 	/**
-	 * Student view: per-course graded assessments + final grade (no internal notes,
+	 * Student view: per-course graded assessments, returned homework + final grade (no internal notes,
 	 * observations or Frühwarnungen – mirroring Notenmanager's /meine-noten privacy).
 	 *
 	 * @return array<int, array<string, mixed>>
@@ -319,6 +329,7 @@ class GradeEvaluationService {
 				'subject' => $course->getSubject(),
 				'schoolYear' => $course->getSchoolYear(),
 				'assessments' => $graded,
+				'homework' => $this->hueSubmissionMapper->findReturnedByCourseAndStudent($course->getId(), $studentKey),
 				'finalGrade' => $finalRow !== null && $finalRow->getManualGrade() !== null ? [
 					'semester' => $finalRow->getSemester(),
 					'grade' => $finalRow->getManualGrade(),

@@ -297,6 +297,15 @@ expect 200 "$code" "Lehrkraft: HÜ zurückgeben"
 code=$(post_json "$APP_URL/api/v1/submissions/$SUBMISSION_ID/ai-review" "{}")
 expect 409 "$code" "KI-Vorkontrolle nach der Rückgabe gesperrt"
 
+# Zweite HÜ: bewertet, aber nicht zurückgegeben -> für Schüler unsichtbar.
+code=$(req POST "$APP_URL/api/v1/rounds" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "courseId=$COURSE_ID" \
+	--data-urlencode "title=CI HÜ ohne Rückgabe" \
+	--data-urlencode "dueDate=$DUE_FUTURE")
+expect 201 "$code" "Lehrkraft: zweite HÜ-Runde anlegen"
+code=$(post_json "$APP_URL/api/v1/rounds/$(jq -r '.round.id' "$BODY")/grade-student" "{\"studentUid\":\"$STUDENT_USER\",\"grade\":1}")
+expect 200 "$code" "Lehrkraft: zweite HÜ bewerten"
+
 code=$(req GET "$APP_URL/api/v1/rounds" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: HÜ-Runden-Liste"
 expect_json '.rounds | length >= 1' "Lehrkraft: HÜ-Runde in der Liste"
@@ -397,6 +406,61 @@ expect_link "$VICTIM_MAIL" ci-opfer "Bestehende Verknüpfung bleibt beim Opfer"
 create_user ci-spaet "$LATE_MAIL"
 login_as ci-spaet "$LINK_PASS" "$WORKDIR/late.cookies"
 expect_link "$LATE_MAIL" ci-spaet "Erste Anmeldung verknüpft weiterhin automatisch"
+
+# ------------------------- CSV-Import: bisherige Daten bleiben beim Schüler
+# ci-student wurde oben über die Nextcloud-UID in den Kurs aufgenommen und hat
+# dort Mitarbeit, eine Note, einen Rücklauf und eine bewertete Hausübung.
+STUDENT_MAIL="ci-student@example.com"
+code=$(req PUT "$OCS_USERS/$STUDENT_USER?format=json" -u "$ADMIN_USER:$ADMIN_PASS" -H "OCS-APIRequest: true" \
+	--data-urlencode "key=email" --data-urlencode "value=$STUDENT_MAIL")
+expect 200 "$code" "Admin: E-Mail des Schülers setzen"
+
+JAR="$TEACHER_JAR"
+TOKEN="$TEACHER_TOKEN"
+code=$(req POST "$APP_URL/api/v1/students/import" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "csv=Vorname;Nachname;Klasse;E-Mail
+Stefan;Student;CI;$STUDENT_MAIL")
+expect 200 "$code" "Lehrkraft: bereits eingetragenen Schüler importieren"
+expect_json '.linked == 1 and .migrated == 1' "Import übernimmt die bisherigen Daten"
+
+# Erneuter Import mit SchKz ergänzt nur die Kennzahl, kein doppelter Schüler.
+code=$(req POST "$APP_URL/api/v1/students/import" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "csv=Vorname;Nachname;Klasse;E-Mail;SchKz
+Stefan;Student;CI;$STUDENT_MAIL;CI-4711")
+expect 200 "$code" "Lehrkraft: denselben Schüler mit SchKz importieren"
+expect_json '.imported == 0 and .updated == 1 and .skipped == 0' "SchKz wird beim vorhandenen Schüler ergänzt"
+
+code=$(req GET "$APP_URL/api/v1/assessments/$POINT_ID" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Notenliste nach dem Import"
+expect_json '(.roster | length == 1) and (.roster[0].studentUid | startswith("s:")) and .roster[0].grade == 3' "Note bleibt nach dem Import erhalten"
+code=$(req GET "$APP_URL/api/v1/assessments/$ASSESSMENT_ID" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Rücklauf nach dem Import"
+expect_json '.roster[0].isOverdue == true' "Rücklauf bleibt nach dem Import erhalten"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/participation" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Mitarbeit nach dem Import"
+expect_json '.students[0].totals.plus == 1' "Mitarbeit bleibt nach dem Import erhalten"
+
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-evaluation" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Notenübersicht nach dem Import"
+expect_json '.evaluation.students[0].homework | length == 2 and .[0].points == 2 and .[0].isReturned == true and .[1].isReturned == false' "Lehrkraft sieht die bewertete Hausübung in den Noten"
+
+# Auswahl über die Nextcloud-UID darf den Schüler nicht erneut abspalten.
+code=$(req PUT "$APP_URL/api/v1/courses/$COURSE_ID/students" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "studentUids[]=$STUDENT_USER")
+expect 200 "$code" "Lehrkraft: Schüler erneut über Nextcloud-UID wählen"
+expect_json '(.course.studentUids | length == 1) and (.course.studentUids[0] | startswith("s:"))' "Verknüpfter Schüler behält seinen Schlüssel"
+
+login_as "$STUDENT_USER" "$STUDENT_PASS" "$WORKDIR/student-import.cookies"
+code=$(req GET "$APP_URL/api/v1/courses" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Schüler: Kurse nach dem Import"
+expect_json '.courses | length == 1' "Schüler sieht seinen Kurs weiterhin"
+code=$(req GET "$APP_URL/api/v1/meine-noten" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Schüler: Noten nach dem Import"
+expect_json '.courses[0].homework | length == 1 and .[0].points == 2 and .[0].comment == "Gut"' "Schüler sieht in den Noten nur die zurückgegebene Hausübung"
+expect_json "[.. | objects | select(.title? == \"CI Punktetest\" and .grade? == 3)] | length == 1" "Schüler sieht seine Note weiterhin"
+code=$(req GET "$APP_URL/api/v1/rounds/$ROUND_ID" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Schüler: Hausübung nach dem Import"
+expect_json '.round.mySubmission.grade == 2' "Schüler sieht seine Hausübungsbewertung weiterhin"
 
 echo "======================================================"
 echo " Alle $PASSED Prüfungen bestanden."

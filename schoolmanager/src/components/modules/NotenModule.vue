@@ -2,7 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
 import { formatDateDe, formatNumber, gradeLabel } from '../../utils/grades';
-import type { Course, CourseStudentEvaluation, EarlyWarningRow, GradeEvaluation } from '../../types';
+import type { Course, CourseStudentEvaluation, EarlyWarningRow, EvaluationHomework, GradeEvaluation } from '../../types';
 
 interface FinalGradeDraft {
   manualGrade: string;
@@ -240,6 +240,12 @@ async function deleteWarning(warning: EarlyWarningRow) {
   }
 }
 
+function homeworkSummary(homework: EvaluationHomework[]): string {
+  const points = homework.reduce((sum, hw) => sum + hw.points, 0);
+  const max = homework.reduce((sum, hw) => sum + hw.maxPoints, 0);
+  return `${homework.length} HÜ · ${points}/${max} P.`;
+}
+
 function warningStatusBadge(warning: EarlyWarningRow): { label: string; class: string } {
   if (warning.status === 'resolved') return { label: 'Erledigt', class: 'sm-badge-graded' };
   if (warning.isSigned) return { label: 'Unterschrieben', class: 'sm-badge-submitted' };
@@ -420,7 +426,18 @@ const weightsSum = computed(() => {
                 <td>{{ formatNumber(student.breakdown.testsAverage, 2) }}</td>
                 <td>{{ formatNumber(student.breakdown.participationScore, 2) }}</td>
                 <td>{{ student.breakdown.observationsScore ?? '–' }}</td>
-                <td>{{ student.breakdown.homeworkScore ?? '–' }}</td>
+                <td>
+                  {{ student.breakdown.homeworkScore ?? '–' }}
+                  <details v-if="student.homework.length > 0" style="font-size: 12px">
+                    <summary class="sm-muted" style="cursor: pointer; white-space: nowrap">
+                      {{ homeworkSummary(student.homework) }}
+                    </summary>
+                    <div v-for="hw in student.homework" :key="hw.roundId" style="white-space: nowrap">
+                      {{ formatDateDe(hw.dueDate) }} {{ hw.title }}: <strong>{{ hw.points }}/{{ hw.maxPoints }}</strong>
+                      <span v-if="!hw.isReturned" class="sm-muted"> (noch nicht zurückgegeben)</span>
+                    </div>
+                  </details>
+                </td>
                 <td>
                   <strong>{{ formatNumber(student.breakdown.calculatedAverage, 2) }}</strong>
                   <div class="sm-muted" style="font-size: 11px">

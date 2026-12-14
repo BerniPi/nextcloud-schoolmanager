@@ -59,15 +59,17 @@ class HueSubmissionMapper extends QBMapper {
 	/**
 	 * Graded submissions of all rounds of a course (for the grade suggestion).
 	 *
-	 * @return array<int, array{studentUid: string, grade: int, maxPoints: int}>
+	 * @return array<int, array{studentUid: string, roundId: int, title: string, dueDate: string, grade: int, maxPoints: int, isReturned: bool}>
 	 */
 	public function findGradedByCourseId(int $courseId): array {
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('s.student_uid', 's.grade', 'r.max_points')
+		$qb->select('s.student_uid', 's.round_id', 's.grade', 's.returned_at', 'r.title', 'r.due_date', 'r.max_points')
 			->from($this->getTableName(), 's')
 			->join('s', 'sm_hue_rounds', 'r', $qb->expr()->eq('s.round_id', 'r.id'))
 			->where($qb->expr()->eq('r.course_id', $qb->createNamedParameter($courseId, IQueryBuilder::PARAM_INT)))
-			->andWhere($qb->expr()->isNotNull('s.grade'));
+			->andWhere($qb->expr()->isNotNull('s.grade'))
+			->orderBy('r.due_date', 'ASC')
+			->addOrderBy('r.id', 'ASC');
 
 		$result = $qb->executeQuery();
 		$rows = [];
@@ -78,8 +80,45 @@ class HueSubmissionMapper extends QBMapper {
 			}
 			$rows[] = [
 				'studentUid' => (string)$row['student_uid'],
+				'roundId' => (int)$row['round_id'],
+				'title' => (string)$row['title'],
+				'dueDate' => (string)$row['due_date'],
 				'grade' => (int)$row['grade'],
 				'maxPoints' => $maxPoints,
+				'isReturned' => $row['returned_at'] !== null,
+			];
+		}
+		$result->closeCursor();
+		return $rows;
+	}
+
+	/**
+	 * Homework of one student that was returned (only returned reviews are
+	 * visible to students). Rounds without points have maxPoints 0.
+	 *
+	 * @return array<int, array{roundId: int, title: string, dueDate: string, points: int|null, maxPoints: int, comment: string|null}>
+	 */
+	public function findReturnedByCourseAndStudent(int $courseId, string $studentUid): array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('s.round_id', 's.grade', 's.comment', 'r.title', 'r.due_date', 'r.max_points')
+			->from($this->getTableName(), 's')
+			->join('s', 'sm_hue_rounds', 'r', $qb->expr()->eq('s.round_id', 'r.id'))
+			->where($qb->expr()->eq('r.course_id', $qb->createNamedParameter($courseId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('s.student_uid', $qb->createNamedParameter($studentUid)))
+			->andWhere($qb->expr()->isNotNull('s.returned_at'))
+			->orderBy('r.due_date', 'ASC')
+			->addOrderBy('r.id', 'ASC');
+
+		$result = $qb->executeQuery();
+		$rows = [];
+		while ($row = $result->fetch()) {
+			$rows[] = [
+				'roundId' => (int)$row['round_id'],
+				'title' => (string)$row['title'],
+				'dueDate' => (string)$row['due_date'],
+				'points' => $row['grade'] !== null ? (int)$row['grade'] : null,
+				'maxPoints' => (int)$row['max_points'],
+				'comment' => $row['comment'] !== null ? (string)$row['comment'] : null,
 			];
 		}
 		$result->closeCursor();

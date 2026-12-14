@@ -149,6 +149,8 @@ export interface CsvImportResult {
   updated: number;
   skipped: number;
   linked: number;
+  /** Schüler, deren bisherige Kurse, Abgaben und Noten übernommen wurden. */
+  migrated?: number;
   totalActive: number;
   errors: string[];
 }
@@ -323,7 +325,17 @@ export interface CourseFinalGradeRow {
   note: string | null;
 }
 
+export interface EvaluationHomework {
+  roundId: number;
+  title: string;
+  dueDate: string;
+  points: number;
+  maxPoints: number;
+  isReturned: boolean;
+}
+
 export interface CourseStudentEvaluation {
+  homework: EvaluationHomework[];
   studentUid: string;
   displayName: string;
   email: string | null;
@@ -371,11 +383,22 @@ export interface StudentAssessmentGrade {
   isAbsent: boolean;
 }
 
+export interface StudentHomeworkGrade {
+  roundId: number;
+  title: string;
+  dueDate: string;
+  points: number | null;
+  /** 0 = Hausübung ohne Punkte */
+  maxPoints: number;
+  comment: string | null;
+}
+
 export interface StudentCourseGrades {
   courseId: number;
   className: string;
   subject: string;
   schoolYear: string;
   assessments: StudentAssessmentGrade[];
+  homework: StudentHomeworkGrade[];
   finalGrade: { semester: number; grade: number } | null;
 }

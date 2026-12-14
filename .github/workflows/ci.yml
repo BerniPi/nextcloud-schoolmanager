@@ -157,6 +157,12 @@ jobs:
       - name: Smoke-Tests ausführen
         run: bash .github/scripts/ci-smoke-test.sh
 
+      # Lädt den Reparaturschritt aus info.xml, der sonst erst bei App-Updates läuft.
+      - name: Reparaturschritt der App ausführen
+        run: |
+          docker exec -u www-data "$NC_CONTAINER" php occ maintenance:repair | tee /tmp/repair.log
+          grep -q "Daten verknüpfter Schüler" /tmp/repair.log
+
       - name: Nextcloud-Logs bei Fehler sichern
         if: failure()
         run: |

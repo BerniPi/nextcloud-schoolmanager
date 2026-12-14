@@ -1,9 +1,17 @@
 <script setup lang="ts">
-// Noten-Ansicht: eigene bewertete Arbeiten + Endnote je Kurs.
+// Noten-Ansicht: eigene bewertete Arbeiten, zurückgegebene Hausübungen + Endnote je Kurs.
 // Reines Presenter-Modul – das Laden der Daten bleibt in StudentHomeworkView,
 // weil der Refresh an den visibilitychange-Workflow der Gesamtansicht gebunden ist.
 import { ASSESSMENT_TYPE_BADGE_CLASS, assessmentTypeLabel, formatDateDe, formatNumber, gradeBadgeClass, gradeLabel } from '../../utils/grades';
-import type { StudentCourseGrades } from '../../types';
+import type { StudentCourseGrades, StudentHomeworkGrade } from '../../types';
+
+function homeworkTotal(homework: StudentHomeworkGrade[]): string | null {
+  const counted = homework.filter((hw) => hw.maxPoints > 0 && hw.points !== null);
+  if (counted.length === 0) return null;
+  const points = counted.reduce((sum, hw) => sum + (hw.points ?? 0), 0);
+  const max = counted.reduce((sum, hw) => sum + hw.maxPoints, 0);
+  return `${formatNumber(points, 0)} / ${formatNumber(max, 0)} Punkte`;
+}
 
 const props = defineProps<{
   courses: StudentCourseGrades[];
@@ -18,7 +26,7 @@ const props = defineProps<{
   <div v-if="loading" class="sm-card sm-muted">Lade Noten …</div>
 
   <div v-else-if="courses.length === 0" class="sm-card sm-muted">
-    Für dich liegen noch keine bewerteten Schularbeiten oder Tests vor.
+    Für dich liegen noch keine Noten vor.
   </div>
 
   <div v-for="gradeCourse in courses" :key="gradeCourse.courseId" class="sm-card">
@@ -81,5 +89,35 @@ const props = defineProps<{
         </tbody>
       </table>
     </div>
+
+    <template v-if="gradeCourse.homework.length > 0">
+      <div class="sm-row-between" style="margin: 16px 0 8px">
+        <h4 style="margin: 0; font-size: 15px">Bewertete Hausübungen</h4>
+        <strong v-if="homeworkTotal(gradeCourse.homework)">{{ homeworkTotal(gradeCourse.homework) }}</strong>
+      </div>
+      <div class="sm-table-wrap">
+        <table class="sm-table">
+          <thead>
+            <tr>
+              <th>Hausübung</th>
+              <th style="width: 110px">Frist</th>
+              <th style="width: 130px">Punkte</th>
+              <th>Kommentar</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="hw in gradeCourse.homework" :key="hw.roundId">
+              <td style="font-weight: 600">{{ hw.title }}</td>
+              <td>{{ formatDateDe(hw.dueDate) }}</td>
+              <td>
+                <span v-if="hw.maxPoints > 0 && hw.points !== null">{{ hw.points }} / {{ hw.maxPoints }}</span>
+                <span v-else class="sm-muted">Ohne Punkte</span>
+              </td>
+              <td style="white-space: pre-line">{{ hw.comment ?? '–' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
   </div>
 </template>
