@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api } from '../api/client';
 import {
   detectDocumentCornersForFile,
@@ -35,8 +35,8 @@ const mergingRoundId = ref<number | null>(null);
 const draggingRoundId = ref<number | null>(null);
 const sidebarOpen = ref(false);
 const expandedRounds = ref<Record<number, boolean>>({});
-const autoPortrait = ref(true);
-const autoCrop = ref(true);
+const autoPortrait = { value: true };
+const autoCrop = { value: true };
 const isMobileCameraDevice = ref(
   typeof window !== 'undefined' &&
     (window.matchMedia?.('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)),
@@ -281,17 +281,6 @@ function refreshThumbnailForItem(roundId: number, itemId: string) {
       // Fallback to object URL preview
     });
 }
-
-watch([autoPortrait, autoCrop], () => {
-  for (const [roundIdStr, items] of Object.entries(stagedByRound.value)) {
-    const rId = Number(roundIdStr);
-    for (const item of items) {
-      if (item.kind === 'image') {
-        refreshThumbnailForItem(rId, item.id);
-      }
-    }
-  }
-});
 
 function runAutoDetectForItem(
   roundId: number,
@@ -981,17 +970,6 @@ function onDrop(round: HueRound, event: DragEvent) {
                 </div>
               </div>
 
-              <div style="display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; font-size: 13px">
-                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer">
-                  <input v-model="autoPortrait" type="checkbox" :disabled="isRoundBusy(round.id)" />
-                  <span>Querformat automatisch aufrecht drehen</span>
-                </label>
-                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer">
-                  <input v-model="autoCrop" type="checkbox" :disabled="isRoundBusy(round.id)" />
-                  <span>Blatt automatisch zuschneiden &amp; entzerren</span>
-                </label>
-              </div>
-
               <button
                 type="button"
                 class="sm-btn sm-btn-primary"
@@ -1011,7 +989,7 @@ function onDrop(round: HueRound, event: DragEvent) {
       v-if="cropTarget && activeCropItem && activeCropItem.kind === 'image'"
       :file="activeCropItem.file"
       :rotation-deg="activeCropItem.rotationDeg"
-      :auto-portrait="activeCropItem.rotationManual ? false : autoPortrait"
+      :auto-portrait="!activeCropItem.rotationManual"
       :initial-corners="activeCropItem.cropCorners"
       @close="cropTarget = null"
       @apply="applyCropToStagedItem"
