@@ -421,10 +421,11 @@ class GradeEvaluationService {
 			} elseif (isset($customWeightByType[$row['type']])) {
 				// Eigene Notenart des Kurses (Lehrkraft-Vorlage), eigene Gewichtung.
 				$customGrades[$row['type']][] = $row['grade'];
-			} else {
+			} elseif ($row['type'] === Assessment::TYPE_TEST || $row['type'] === Assessment::TYPE_WIEDERHOLUNG) {
 				// Tests und Wiederholungen zählen wie Tests (Notenmanager-Regel).
 				$testGrades[] = $row['grade'];
 			}
+			// Sonst: eigene Notenart, die dem Kurs nicht (mehr) zugewiesen ist → zählt nicht.
 		}
 
 		return [

@@ -329,6 +329,44 @@ expect_json ".evaluation.weights.customWeights.\"$TEMPLATE_ID\" == 30" "Lehrkraf
 code=$(post_json "$APP_URL/api/v1/courses/$COURSE_ID/weights" "{\"customWeights\":{\"ct-ffffffffffffffff\":5}}")
 expect 400 "$code" "Lehrkraft: Unbekannte Notenart-Gewichtung abgelehnt"
 
+# Arbeit bearbeiten (update() nutzte ein nie gesetztes $course -> 500 bei jeder Änderung).
+code=$(post_json "$APP_URL/api/v1/assessments/$CUSTOM_ASSESS_ID/update" "{\"title\":\"CI Projekt (bearbeitet)\",\"type\":\"$TEMPLATE_ID\",\"date\":\"$TODAY\",\"maxPoints\":20}")
+expect 200 "$code" "Lehrkraft: Arbeit mit eigener Notenart bearbeiten"
+
+# Notenarten erneut speichern: zugewiesene Art behält ihre Kurs-Gewichtung, auch
+# wenn die Vorlage inzwischen gelöscht wurde (vorher: Reset auf 15 % bzw. still entfernt).
+code=$(req DELETE "$APP_URL/api/v1/custom-grade-types/$TEMPLATE_ID" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Notenart-Vorlage löschen"
+code=$(req PUT "$APP_URL/api/v1/courses/$COURSE_ID/grade-types" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "gradeTypes[]=hausuebungen" \
+	--data-urlencode "gradeTypes[]=mitarbeit" \
+	--data-urlencode "gradeTypes[]=tests" \
+	--data-urlencode "gradeTypes[]=schularbeiten" \
+	--data-urlencode "gradeTypes[]=ueberpruefungen" \
+	--data-urlencode "gradeTypes[]=muendliche_pruefungen" \
+	--data-urlencode "customGradeTypes[]=$TEMPLATE_ID")
+expect 200 "$code" "Lehrkraft: Notenarten erneut speichern"
+expect_json ".course.customGradeTypes | length == 1 and .[0].typeKey == \"$TEMPLATE_ID\" and .[0].weight == 30" "Lehrkraft: Zuweisung + Kurs-Gewichtung bleiben erhalten (Vorlage gelöscht)"
+
+# Eigene Art abwählen: ihre Noten zählen nicht mehr (vorher: als Tests gezählt).
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-evaluation" -b "$JAR" -H "requesttoken: $TOKEN")
+TESTS_AVG_BEFORE="$(jq -c '.evaluation.students[0].breakdown.testsAverage' "$BODY")"
+code=$(req PUT "$APP_URL/api/v1/courses/$COURSE_ID/grade-types" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "gradeTypes[]=hausuebungen" \
+	--data-urlencode "gradeTypes[]=mitarbeit" \
+	--data-urlencode "gradeTypes[]=tests" \
+	--data-urlencode "gradeTypes[]=schularbeiten" \
+	--data-urlencode "gradeTypes[]=ueberpruefungen" \
+	--data-urlencode "gradeTypes[]=muendliche_pruefungen" \
+	--data-urlencode "customGradeTypes[]=")
+expect 200 "$code" "Lehrkraft: eigene Notenart abwählen"
+expect_json '.course.customGradeTypes | length == 0' "Lehrkraft: eigene Notenart entfernt"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-evaluation" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Evaluation nach Entfernen der eigenen Notenart"
+expect_json ".evaluation.students[0].breakdown.testsAverage == $TESTS_AVG_BEFORE" "Lehrkraft: Noten entfernter Notenart zählen nicht als Tests"
+code=$(post_json "$APP_URL/api/v1/assessments/$CUSTOM_ASSESS_ID/update" "{\"title\":\"CI Projekt (alt)\",\"type\":\"$TEMPLATE_ID\",\"date\":\"$TODAY\",\"maxPoints\":20}")
+expect 200 "$code" "Lehrkraft: Arbeit einer entfernten Notenart bleibt bearbeitbar"
+
 code=$(post_json "$APP_URL/api/v1/grading-scales" "{\"name\":\"CI Punkte\",\"maxPoints\":24,\"gradingScale\":$(point_scale 21 17.5 14 12)}")
 expect 200 "$code" "Lehrkraft: Punkte-Vorlage speichern"
 SCALE_ID="$(jq -r '.template.id // empty' "$BODY")"

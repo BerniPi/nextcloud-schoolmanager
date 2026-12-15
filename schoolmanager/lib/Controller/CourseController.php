@@ -327,7 +327,19 @@ class CourseController extends Controller {
 			if ($customRows instanceof JSONResponse) {
 				return $customRows;
 			}
-			$this->courseGradeTypeMapper->replaceForCourse($course->getId(), $customRows);
+			// Bereits zugewiesene Arten bleiben unverändert (Snapshot: Label und je Kurs
+			// angepasste Gewichtung), auch wenn ihre Vorlage inzwischen gelöscht wurde.
+			// Neu angehakte Arten werden aus der Vorlage kopiert, abgewählte entfernt.
+			$assigned = $this->courseGradeTypeMapper->findKeyLabelMap($course->getId());
+			$keepKeys = array_values(array_filter(
+				$rawCustom,
+				static fn (mixed $key): bool => is_string($key) && isset($assigned[$key]),
+			));
+			$newRows = array_values(array_filter(
+				$customRows,
+				static fn (array $row): bool => !isset($assigned[$row['typeKey']]),
+			));
+			$this->courseGradeTypeMapper->syncForCourse($course->getId(), $keepKeys, $newRows);
 		}
 		/** @var Course $updated */
 		$updated = $this->courseMapper->update($course);

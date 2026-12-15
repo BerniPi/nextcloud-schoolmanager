@@ -69,7 +69,16 @@ async function loadWeek() {
   }
 }
 
+/**
+ * Wert, der je Schüler noch auf das Speichern wartet. Ein zweiter Klick auf denselben
+ * Wert (z. B. Doppelklick) würde serverseitig die Toggle-Regel auslösen und den
+ * Eintrag sofort wieder löschen – er wird deshalb ignoriert.
+ */
+const pendingValues = new Map<string, ParticipationValue>();
+
 function setValue(studentUid: string, value: ParticipationValue) {
+  if (pendingValues.get(studentUid) === value) return;
+  pendingValues.set(studentUid, value);
   save(studentUid, value, false);
 }
 
@@ -105,6 +114,8 @@ function save(studentUid: string, value: ParticipationValue, commentOnly: boolea
       if (saved?.value && commentDrafts[studentUid] === comment) commentDrafts[studentUid] = saved.comment ?? '';
     } catch (e) {
       throw new Error(`${row?.displayName ?? studentUid}: ${e instanceof Error ? e.message : 'Mitarbeit konnte nicht gespeichert werden.'}`);
+    } finally {
+      if (!commentOnly && pendingValues.get(studentUid) === value) pendingValues.delete(studentUid);
     }
   });
 }

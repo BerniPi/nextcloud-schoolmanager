@@ -93,7 +93,7 @@ class AssessmentController extends Controller {
 		if ($title === '' || mb_strlen($title) > 255) {
 			return new JSONResponse(['error' => 'Titel erforderlich (max. 255 Zeichen).'], Http::STATUS_BAD_REQUEST);
 		}
-		if (!$this->isValidAssessmentType($course, $type)) {
+		if (!$this->isValidAssessmentType($course->getId(), $type)) {
 			return new JSONResponse(['error' => 'Ungültiger Arbeitstyp.'], Http::STATUS_BAD_REQUEST);
 		}
 		$parsedDate = $this->parseDate($date);
@@ -144,7 +144,9 @@ class AssessmentController extends Controller {
 		if ($title === '' || mb_strlen($title) > 255) {
 			return new JSONResponse(['error' => 'Titel erforderlich (max. 255 Zeichen).'], Http::STATUS_BAD_REQUEST);
 		}
-		if (!$this->isValidAssessmentType($course, $type)) {
+		// Der bisherige Typ bleibt gültig, auch wenn die eigene Notenart dem Kurs
+		// inzwischen nicht mehr zugewiesen ist (sonst wäre die Arbeit nicht mehr editierbar).
+		if ($type !== $assessment->getType() && !$this->isValidAssessmentType($assessment->getCourseId(), $type)) {
 			return new JSONResponse(['error' => 'Ungültiger Arbeitstyp.'], Http::STATUS_BAD_REQUEST);
 		}
 		$parsedDate = $this->parseDate($date);
@@ -213,11 +215,11 @@ class AssessmentController extends Controller {
 	/**
 	 * System-Typen oder dem Kurs zugewiesene eigene Notenarten (Lehrkraft-Vorlagen).
 	 */
-	private function isValidAssessmentType(Course $course, string $type): bool {
+	private function isValidAssessmentType(int $courseId, string $type): bool {
 		if (in_array($type, self::TYPES, true)) {
 			return true;
 		}
-		return isset($this->courseGradeTypeMapper->findKeyLabelMap($course->getId())[$type]);
+		return isset($this->courseGradeTypeMapper->findKeyLabelMap($courseId)[$type]);
 	}
 
 	#[NoAdminRequired]

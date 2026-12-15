@@ -77,6 +77,36 @@ class CourseGradeTypeMapper extends QBMapper {
 		}
 	}
 
+	/**
+	 * Gleicht die Zuweisungen eines Kurses ab, ohne bestehende Snapshots zu
+	 * verändern: Zeilen mit Key in $keepKeys bleiben (inkl. Gewichtung), alle
+	 * anderen werden gelöscht, $newRows werden ergänzt.
+	 *
+	 * @param string[] $keepKeys
+	 * @param array<int, array{typeKey: string, label: string, weight: float}> $newRows
+	 */
+	public function syncForCourse(int $courseId, array $keepKeys, array $newRows): void {
+		$keep = array_flip($keepKeys);
+		foreach ($this->findByCourseId($courseId) as $existing) {
+			if (!isset($keep[$existing->getTypeKey()])) {
+				$this->delete($existing);
+			}
+		}
+		$createdAt = (int)(microtime(true) * 1000);
+		foreach ($newRows as $row) {
+			if (isset($keep[$row['typeKey']])) {
+				continue;
+			}
+			$entity = new CourseGradeType();
+			$entity->setCourseId($courseId);
+			$entity->setTypeKey($row['typeKey']);
+			$entity->setLabel($row['label']);
+			$entity->setWeight($row['weight']);
+			$entity->setCreatedAt($createdAt);
+			$this->insert($entity);
+		}
+	}
+
 	public function updateWeight(int $courseId, string $typeKey, float $weight): void {
 		$qb = $this->db->getQueryBuilder();
 		$qb->update($this->getTableName())

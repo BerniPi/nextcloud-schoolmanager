@@ -74,7 +74,9 @@ const warningModal = reactive({
 const issuingWarning = ref(false);
 
 watch(
-  () => [props.course.id, props.course.gradeTypes.join()],
+  // Auch neu zugewiesene oder entfernte eigene Notenarten laden die Auswertung neu.
+  // Als Text vergleichen, damit ein neu geladenes, gleiches Kursobjekt nicht neu lädt.
+  () => `${props.course.id}|${props.course.gradeTypes.join()}|${props.course.customGradeTypes.map((ct) => ct.typeKey).join()}`,
   () => {
     void load();
   },
