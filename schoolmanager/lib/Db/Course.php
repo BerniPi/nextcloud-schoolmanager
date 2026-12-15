@@ -25,6 +25,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setWeightObservations(float $weight)
  * @method float getWeightHomework()
  * @method void setWeightHomework(float $weight)
+ * @method float getWeightMuendlichePruefungen()
+ * @method void setWeightMuendlichePruefungen(float $weight)
  * @method string|null getAiPrompt()
  * @method void setAiPrompt(?string $aiPrompt)
  * @method string|null getGradeTypes()
@@ -34,7 +36,7 @@ use OCP\AppFramework\Db\Entity;
  */
 class Course extends Entity {
 	/** Notenarten, die eine Lehrkraft je Kurs anhaken kann. */
-	public const GRADE_TYPES = ['hausuebungen', 'mitarbeit', 'tests', 'schularbeiten', 'ueberpruefungen'];
+	public const GRADE_TYPES = ['hausuebungen', 'mitarbeit', 'tests', 'schularbeiten', 'muendliche_pruefungen', 'ueberpruefungen'];
 
 	protected string $teacherUid = '';
 	protected string $groupId = '';
@@ -45,6 +47,7 @@ class Course extends Entity {
 	protected float $weightParticipation = 25.0;
 	protected float $weightObservations = 10.0;
 	protected float $weightHomework = 5.0;
+	protected float $weightMuendlichePruefungen = 10.0;
 	protected ?string $aiPrompt = null;
 	protected ?string $gradeTypes = null;
 	protected int $createdAt = 0;
@@ -56,6 +59,7 @@ class Course extends Entity {
 		$this->addType('weightParticipation', 'float');
 		$this->addType('weightObservations', 'float');
 		$this->addType('weightHomework', 'float');
+		$this->addType('weightMuendlichePruefungen', 'float');
 		$this->addType('createdAt', 'integer');
 	}
 
@@ -95,6 +99,7 @@ class Course extends Entity {
 			'weightParticipation' => $this->getWeightParticipation(),
 			'weightObservations' => $this->getWeightObservations(),
 			'weightHomework' => $this->getWeightHomework(),
+			'weightMuendlichePruefungen' => $this->getWeightMuendlichePruefungen(),
 			'aiPrompt' => $this->getAiPrompt(),
 			'gradeTypes' => $this->getGradeTypeList(),
 			'createdAt' => $this->getCreatedAt(),

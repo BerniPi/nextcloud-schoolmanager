@@ -50,10 +50,12 @@ const moduleTabs = computed(() => {
   const tabs: Array<{ id: CourseModuleTab; label: string }> = [];
   if (types.includes('hausuebungen')) tabs.push({ id: 'hausuebungen', label: 'Hausübungen' });
   if (types.includes('mitarbeit')) tabs.push({ id: 'mitarbeit', label: 'Mitarbeit' });
-  const tests = types.includes('tests');
-  const schularbeiten = types.includes('schularbeiten');
-  if (tests || schularbeiten) {
-    tabs.push({ id: 'tests', label: tests && schularbeiten ? 'Tests & Schularbeiten' : tests ? 'Tests' : 'Schularbeiten' });
+  const examParts: string[] = [];
+  if (types.includes('tests')) examParts.push('Tests');
+  if (types.includes('schularbeiten')) examParts.push('Schularbeiten');
+  if (types.includes('muendliche_pruefungen')) examParts.push('Mündliche Prüfungen');
+  if (examParts.length > 0) {
+    tabs.push({ id: 'tests', label: examParts.join(' & ') });
   }
   if (types.includes('ueberpruefungen')) tabs.push({ id: 'ueberpruefungen', label: 'Überprüfungen' });
   tabs.push({ id: 'noten', label: 'Noten & Frühwarnung' });

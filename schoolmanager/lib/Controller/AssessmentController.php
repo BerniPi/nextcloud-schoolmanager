@@ -14,6 +14,7 @@ use OCA\SchoolManager\Db\AssessmentResultMapper;
 use OCA\SchoolManager\Db\AssessmentReturn;
 use OCA\SchoolManager\Db\AssessmentReturnMapper;
 use OCA\SchoolManager\Db\Course;
+use OCA\SchoolManager\Db\CourseGradeTypeMapper;
 use OCA\SchoolManager\Db\CourseMapper;
 use OCA\SchoolManager\Db\CourseStudentMapper;
 use OCA\SchoolManager\Service\GradeEvaluationService;
@@ -30,14 +31,15 @@ use OCP\IRequest;
 use OCP\IUserSession;
 
 /**
- * Tests & Schularbeiten: anlegen, bewerten (automatische Note per Notenschlüssel),
- * Rücklauf-Verwaltung (unterschriebene Arbeiten zurückverfolgen).
+ * Tests, Schularbeiten & Mündliche Prüfungen: anlegen, bewerten (automatische Note
+ * per Notenschlüssel), Rücklauf-Verwaltung (unterschriebene Arbeiten zurückverfolgen).
  */
 class AssessmentController extends Controller {
 	private const TYPES = [
 		Assessment::TYPE_SCHULARBEIT,
 		Assessment::TYPE_TEST,
 		Assessment::TYPE_WIEDERHOLUNG,
+		Assessment::TYPE_MUENDLICH,
 	];
 
 	public function __construct(
@@ -46,6 +48,7 @@ class AssessmentController extends Controller {
 		private readonly RoleService $roleService,
 		private readonly CourseMapper $courseMapper,
 		private readonly CourseStudentMapper $courseStudentMapper,
+		private readonly CourseGradeTypeMapper $courseGradeTypeMapper,
 		private readonly AssessmentMapper $assessmentMapper,
 		private readonly AssessmentResultMapper $assessmentResultMapper,
 		private readonly AssessmentReturnMapper $assessmentReturnMapper,
@@ -90,7 +93,7 @@ class AssessmentController extends Controller {
 		if ($title === '' || mb_strlen($title) > 255) {
 			return new JSONResponse(['error' => 'Titel erforderlich (max. 255 Zeichen).'], Http::STATUS_BAD_REQUEST);
 		}
-		if (!in_array($type, self::TYPES, true)) {
+		if (!$this->isValidAssessmentType($course, $type)) {
 			return new JSONResponse(['error' => 'Ungültiger Arbeitstyp.'], Http::STATUS_BAD_REQUEST);
 		}
 		$parsedDate = $this->parseDate($date);
@@ -141,7 +144,7 @@ class AssessmentController extends Controller {
 		if ($title === '' || mb_strlen($title) > 255) {
 			return new JSONResponse(['error' => 'Titel erforderlich (max. 255 Zeichen).'], Http::STATUS_BAD_REQUEST);
 		}
-		if (!in_array($type, self::TYPES, true)) {
+		if (!$this->isValidAssessmentType($course, $type)) {
 			return new JSONResponse(['error' => 'Ungültiger Arbeitstyp.'], Http::STATUS_BAD_REQUEST);
 		}
 		$parsedDate = $this->parseDate($date);
@@ -205,6 +208,16 @@ class AssessmentController extends Controller {
 		$this->assessmentMapper->delete($assessment);
 
 		return new JSONResponse(['ok' => true]);
+	}
+
+	/**
+	 * System-Typen oder dem Kurs zugewiesene eigene Notenarten (Lehrkraft-Vorlagen).
+	 */
+	private function isValidAssessmentType(Course $course, string $type): bool {
+		if (in_array($type, self::TYPES, true)) {
+			return true;
+		}
+		return isset($this->courseGradeTypeMapper->findKeyLabelMap($course->getId())[$type]);
 	}
 
 	#[NoAdminRequired]

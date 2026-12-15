@@ -16,6 +16,7 @@ class Notifier implements INotifier {
 		Assessment::TYPE_SCHULARBEIT => 'Schularbeit',
 		Assessment::TYPE_TEST => 'Test',
 		Assessment::TYPE_WIEDERHOLUNG => 'Wiederholung',
+		Assessment::TYPE_MUENDLICH => 'Mündliche Prüfung',
 	];
 
 	public function __construct(
@@ -78,7 +79,10 @@ class Notifier implements INotifier {
 				$title = (string)($params['title'] ?? '');
 				$type = (string)($params['type'] ?? '');
 				$grade = (string)($params['grade'] ?? '');
-				$typeLabel = self::ASSESSMENT_TYPE_LABELS[$type] ?? $type;
+				// Eigene Notenarten tragen ihr Label bereits im Benachrichtigungs-Parameter.
+				$typeLabel = (string)($params['typeLabel'] ?? '') !== ''
+					? (string)$params['typeLabel']
+					: (self::ASSESSMENT_TYPE_LABELS[$type] ?? $type);
 				$notification
 					->setParsedSubject(sprintf('%s bewertet (%s): Note %s', $typeLabel, $subject, $grade))
 					->setParsedMessage(sprintf('Deine Note für „%s“ wurde eingetragen.', $title));

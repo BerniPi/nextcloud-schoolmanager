@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  assessmentBadgeClass,
   assessmentTypeLabel,
   formatDateDe,
   formatNumber,
@@ -28,7 +29,15 @@ describe('grade labels', () => {
     expect(assessmentTypeLabel('schularbeit')).toBe('Schularbeit');
     expect(assessmentTypeLabel('test')).toBe('Test');
     expect(assessmentTypeLabel('wiederholung')).toBe('Wiederholung');
+    expect(assessmentTypeLabel('muendlich')).toBe('Mündliche Prüfung');
     expect(assessmentTypeLabel(null)).toBe('–');
+    // Eigene Notenarten tragen ihr Label aus dem Kurs-Snapshot (typeLabel);
+    // die Label-Fallback-Kette zeigt sonst den rohen Key.
+    expect(assessmentTypeLabel('ct-abc123')).toBe('ct-abc123');
+    expect(assessmentBadgeClass('schularbeit')).toBe('sm-badge-graded');
+    expect(assessmentBadgeClass('muendlich')).toBe('sm-badge-open');
+    expect(assessmentBadgeClass('ct-abc123')).toBe('sm-badge-open');
+    expect(assessmentBadgeClass(null)).toBe('sm-badge-open');
   });
 
   it('maps participation values to symbols', () => {

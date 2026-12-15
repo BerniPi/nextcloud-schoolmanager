@@ -7,7 +7,8 @@ namespace OCA\SchoolManager\Db;
 use OCP\AppFramework\Db\Entity;
 
 /**
- * A Test or Schularbeit (assessment) in a course, with its grading scale (JSON).
+ * A Schularbeit, Test, Wiederholung or Mündliche Prüfung (assessment) in a course,
+ * with its grading scale (JSON).
  *
  * @method int getCourseId()
  * @method void setCourseId(int $courseId)
@@ -31,6 +32,7 @@ class Assessment extends Entity {
 	public const TYPE_SCHULARBEIT = 'schularbeit';
 	public const TYPE_TEST = 'test';
 	public const TYPE_WIEDERHOLUNG = 'wiederholung';
+	public const TYPE_MUENDLICH = 'muendlich';
 
 	protected int $courseId = 0;
 	protected string $title = '';

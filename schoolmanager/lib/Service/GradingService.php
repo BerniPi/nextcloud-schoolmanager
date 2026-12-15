@@ -379,16 +379,18 @@ class GradingService {
 	 * Weighted grade suggestion (1-5) with component breakdown.
 	 * Only parts with data and weight > 0 count; empty weights drop out.
 	 *
-	 * @param array{schularbeitGrades: int[], testGrades: int[], participation: array{plus: int, tilde: int, minus: int}, observations: array<int, array{points: float, maxPoints: float}>, homeworkRatios: float[]} $performance
-	 * @param array{weightSchularbeiten: float, weightTests: float, weightParticipation: float, weightObservations: float, weightHomework: float} $weights
-	 * @return array{schularbeitenAverage: float|null, testsAverage: float|null, participationScore: float|null, observationsScore: int|null, homeworkScore: int|null, rawAverage: float|null, calculatedAverage: float|null, suggestedGrade: int|null, activeWeight: float, weightsUsed: array<string, float>}
+	 * @param array{schularbeitGrades: int[], testGrades: int[], oralGrades: int[], customGrades: array<string, int[]>, participation: array{plus: int, tilde: int, minus: int}, observations: array<int, array{points: float, maxPoints: float}>, homeworkRatios: float[]} $performance
+	 * @param array{weightSchularbeiten: float, weightTests: float, weightMuendlichePruefungen: float, weightParticipation: float, weightObservations: float, weightHomework: float, customWeights: array<string, float>} $weights
+	 * @return array{schularbeitenAverage: float|null, testsAverage: float|null, muendlichePruefungenAverage: float|null, customAverages: array<string, float|null>, participationScore: float|null, observationsScore: int|null, homeworkScore: int|null, rawAverage: float|null, calculatedAverage: float|null, suggestedGrade: int|null, activeWeight: float, weightsUsed: array<string, float>}
 	 */
 	public function calculateGradeSuggestion(array $performance, array $weights): array {
 		$schularbeitGrades = $performance['schularbeitGrades'];
 		$testGrades = $performance['testGrades'];
+		$oralGrades = $performance['oralGrades'];
 
 		$saAvg = $schularbeitGrades !== [] ? array_sum($schularbeitGrades) / count($schularbeitGrades) : null;
 		$testAvg = $testGrades !== [] ? array_sum($testGrades) / count($testGrades) : null;
+		$oralAvg = $oralGrades !== [] ? array_sum($oralGrades) / count($oralGrades) : null;
 		$partScore = $this->calculateParticipationScore($performance['participation']);
 		$obsScore = $this->calculateObservationsScore($performance['observations']);
 		$hwScore = $this->calculateHomeworkScoreFromRatios($performance['homeworkRatios']);
@@ -399,10 +401,19 @@ class GradingService {
 		$parts = [
 			'schularbeiten' => [$saAvg, (float)$weights['weightSchularbeiten']],
 			'tests' => [$testAvg, (float)$weights['weightTests']],
+			'muendlichePruefungen' => [$oralAvg, (float)$weights['weightMuendlichePruefungen']],
 			'participation' => [$partScore, (float)$weights['weightParticipation']],
 			'observations' => [$obsScore !== null ? (float)$obsScore : null, (float)$weights['weightObservations']],
 			'homework' => [$hwScore !== null ? (float)$hwScore : null, (float)$weights['weightHomework']],
 		];
+
+		// Eigene Notenarten des Kurses (Lehrkraft-Vorlagen): je Art ein eigener Teil.
+		$customAverages = [];
+		foreach ($performance['customGrades'] as $customKey => $customGrades) {
+			$customAvg = $customGrades !== [] ? array_sum($customGrades) / count($customGrades) : null;
+			$customAverages[$customKey] = $customAvg !== null ? round($customAvg, 2) : null;
+			$parts['custom:' . $customKey] = [$customAvg, (float)($weights['customWeights'][$customKey] ?? 0)];
+		}
 
 		foreach ($parts as [$value, $weight]) {
 			if ($value !== null && $weight > 0) {
@@ -411,18 +422,17 @@ class GradingService {
 			}
 		}
 
-		$weightsUsed = [
-			'schularbeiten' => (float)$weights['weightSchularbeiten'],
-			'tests' => (float)$weights['weightTests'],
-			'participation' => (float)$weights['weightParticipation'],
-			'observations' => (float)$weights['weightObservations'],
-			'homework' => (float)$weights['weightHomework'],
-		];
+		$weightsUsed = [];
+		foreach ($parts as $partKey => [$value, $weight]) {
+			$weightsUsed[$partKey] = $weight;
+		}
 
 		if ($activeWeight === 0.0) {
 			return [
 				'schularbeitenAverage' => $saAvg !== null ? round($saAvg, 2) : null,
 				'testsAverage' => $testAvg !== null ? round($testAvg, 2) : null,
+				'muendlichePruefungenAverage' => $oralAvg !== null ? round($oralAvg, 2) : null,
+				'customAverages' => $customAverages,
 				'participationScore' => $partScore,
 				'observationsScore' => $obsScore,
 				'homeworkScore' => $hwScore,
@@ -441,6 +451,8 @@ class GradingService {
 		return [
 			'schularbeitenAverage' => $saAvg !== null ? round($saAvg, 2) : null,
 			'testsAverage' => $testAvg !== null ? round($testAvg, 2) : null,
+			'muendlichePruefungenAverage' => $oralAvg !== null ? round($oralAvg, 2) : null,
+			'customAverages' => $customAverages,
 			'participationScore' => $partScore,
 			'observationsScore' => $obsScore,
 			'homeworkScore' => $hwScore,

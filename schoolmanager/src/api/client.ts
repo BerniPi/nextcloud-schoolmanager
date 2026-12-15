@@ -9,6 +9,7 @@ import type {
   Course,
   CourseMaterialFile,
   CourseWeights,
+  CustomGradeTypeTemplate,
   CsvImportResult,
   GradeEvaluation,
   GradeScaleThreshold,
@@ -94,7 +95,7 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
 
 export const api = {
   getCourses: () => requestJson<{ courses: Course[] }>('/api/v1/courses'),
-  createCourse: (payload: { className: string; subject: string; schoolYear: string; gradeTypes: GradeType[]; studentUids: string[] }) =>
+  createCourse: (payload: { className: string; subject: string; schoolYear: string; gradeTypes: GradeType[]; customGradeTypes?: string[]; studentUids: string[] }) =>
     requestJson<{ course: Course }>('/api/v1/courses', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -104,10 +105,10 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ studentUids }),
     }),
-  updateCourseGradeTypes: (courseId: number, gradeTypes: GradeType[]) =>
+  updateCourseGradeTypes: (courseId: number, gradeTypes: GradeType[], customGradeTypes?: string[]) =>
     requestJson<{ course: Course }>(`/api/v1/courses/${courseId}/grade-types`, {
       method: 'PUT',
-      body: JSON.stringify({ gradeTypes }),
+      body: JSON.stringify({ gradeTypes, customGradeTypes }),
     }),
   updateCourseAiPrompt: (id: number, aiPrompt: string) =>
     requestJson<{ course: Course }>(`/api/v1/courses/${id}/ai-prompt`, {
@@ -288,7 +289,8 @@ export const api = {
     courseId: number,
     payload: {
       title: string;
-      type: AssessmentType;
+      /** System-Typ-Key oder Key einer eigenen Notenart. */
+      type: AssessmentType | string;
       date: string;
       maxPoints: number;
       gradingScaleTemplate?: string;
@@ -311,6 +313,20 @@ export const api = {
       `/api/v1/grading-scales/${encodeURIComponent(id)}`,
       { method: 'DELETE' },
     ),
+
+  // Eigene Notenarten-Vorlagen (je Lehrkraft, Zuweisung per Kurs-Dialog)
+  getCustomGradeTypes: () =>
+    requestJson<{ templates: CustomGradeTypeTemplate[] }>('/api/v1/custom-grade-types'),
+  saveCustomGradeType: (payload: { label: string; weight: number; typeKey?: string }) =>
+    requestJson<{ template: CustomGradeTypeTemplate; templates: CustomGradeTypeTemplate[] }>(
+      '/api/v1/custom-grade-types',
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  deleteCustomGradeType: (typeKey: string) =>
+    requestJson<{ ok: boolean; templates: CustomGradeTypeTemplate[] }>(
+      `/api/v1/custom-grade-types/${encodeURIComponent(typeKey)}`,
+      { method: 'DELETE' },
+    ),
   getAssessmentRoster: (assessmentId: number) =>
     requestJson<{
       assessment: AssessmentSummary;
@@ -321,7 +337,8 @@ export const api = {
     assessmentId: number,
     payload: {
       title: string;
-      type: AssessmentType;
+      /** System-Typ-Key oder Key einer eigenen Notenart. */
+      type: AssessmentType | string;
       date: string;
       maxPoints: number;
       gradingScaleTemplate?: string;

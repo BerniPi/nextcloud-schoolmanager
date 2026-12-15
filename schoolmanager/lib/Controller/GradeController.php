@@ -10,6 +10,7 @@ use OCA\SchoolManager\AppInfo\Application;
 use OCA\SchoolManager\Db\Course;
 use OCA\SchoolManager\Db\CourseFinalGrade;
 use OCA\SchoolManager\Db\CourseFinalGradeMapper;
+use OCA\SchoolManager\Db\CourseGradeTypeMapper;
 use OCA\SchoolManager\Db\CourseMapper;
 use OCA\SchoolManager\Db\CourseStudentMapper;
 use OCA\SchoolManager\Db\EarlyWarning;
@@ -34,6 +35,7 @@ class GradeController extends Controller {
 	private const WEIGHT_KEYS = [
 		'weightSchularbeiten',
 		'weightTests',
+		'weightMuendlichePruefungen',
 		'weightParticipation',
 		'weightObservations',
 		'weightHomework',
@@ -46,6 +48,7 @@ class GradeController extends Controller {
 		private readonly CourseMapper $courseMapper,
 		private readonly CourseStudentMapper $courseStudentMapper,
 		private readonly CourseFinalGradeMapper $courseFinalGradeMapper,
+		private readonly CourseGradeTypeMapper $courseGradeTypeMapper,
 		private readonly EarlyWarningMapper $earlyWarningMapper,
 		private readonly GradingService $gradingService,
 		private readonly GradeEvaluationService $gradeEvaluationService,
@@ -94,6 +97,9 @@ class GradeController extends Controller {
 		if (($this->request->getParam('weightTests') ?? null) !== null) {
 			$course->setWeightTests((float)$this->request->getParam('weightTests'));
 		}
+		if (($this->request->getParam('weightMuendlichePruefungen') ?? null) !== null) {
+			$course->setWeightMuendlichePruefungen((float)$this->request->getParam('weightMuendlichePruefungen'));
+		}
 		if (($this->request->getParam('weightParticipation') ?? null) !== null) {
 			$course->setWeightParticipation((float)$this->request->getParam('weightParticipation'));
 		}
@@ -104,12 +110,35 @@ class GradeController extends Controller {
 			$course->setWeightHomework((float)$this->request->getParam('weightHomework'));
 		}
 
+		$customWeightsRaw = $this->request->getParam('customWeights', null);
+		if ($customWeightsRaw !== null) {
+			if (!is_array($customWeightsRaw)) {
+				return new JSONResponse(['error' => 'Ungültige Gewichtung für eigene Notenarten.'], Http::STATUS_BAD_REQUEST);
+			}
+			$knownKeys = [];
+			foreach ($this->courseGradeTypeMapper->toArrayRows($course->getId()) as $customRow) {
+				$knownKeys[$customRow['typeKey']] = true;
+			}
+			foreach ($customWeightsRaw as $typeKey => $raw) {
+				if (!is_string($typeKey) || !isset($knownKeys[$typeKey])) {
+					return new JSONResponse(['error' => 'Unbekannte eigene Notenart.'], Http::STATUS_BAD_REQUEST);
+				}
+				if (!is_numeric($raw) || (float)$raw < 0 || (float)$raw > 100) {
+					return new JSONResponse([
+						'error' => 'Gewichtungen müssen zwischen 0 und 100 liegen (' . $typeKey . ').',
+					], Http::STATUS_BAD_REQUEST);
+				}
+				$this->courseGradeTypeMapper->updateWeight($course->getId(), $typeKey, (float)$raw);
+			}
+		}
+
 		$updated = $this->courseMapper->update($course);
 
 		// Enriched like CourseController::index so the frontend Course type stays intact.
 		$data = $updated->toArray();
 		$data['groupDisplayName'] = $updated->getGroupId();
 		$data['studentCount'] = count($this->courseStudentMapper->findStudentUidsByCourseId($updated->getId()));
+		$data['customGradeTypes'] = $this->courseGradeTypeMapper->toArrayRows($updated->getId());
 
 		return new JSONResponse(['course' => $data]);
 	}

@@ -6,7 +6,7 @@
 // ---------------------------------------------------------------------------
 import { reactive, ref } from 'vue';
 import { api } from '../../api/client';
-import type { ClassGroup, Course, GradeType } from '../../types';
+import type { ClassGroup, Course, CustomGradeTypeTemplate, GradeType } from '../../types';
 import GradeTypePicker from './GradeTypePicker.vue';
 import StudentPicker from './StudentPicker.vue';
 
@@ -22,10 +22,12 @@ const show = ref(false);
 const creating = ref(false);
 const error = ref<string | null>(null);
 const newCourse = reactive({ className: '', subject: '', schoolYear: '2026/27' });
-const ALL_GRADE_TYPES: GradeType[] = ['hausuebungen', 'mitarbeit', 'tests', 'schularbeiten', 'ueberpruefungen'];
+const ALL_GRADE_TYPES: GradeType[] = ['hausuebungen', 'mitarbeit', 'tests', 'schularbeiten', 'muendliche_pruefungen', 'ueberpruefungen'];
 const gradeTypes = ref<GradeType[]>([...ALL_GRADE_TYPES]);
 const selectedUids = ref<string[]>([]);
 const initialGroupFilter = ref('');
+const customTemplates = ref<CustomGradeTypeTemplate[]>([]);
+const selectedCustom = ref<string[]>([]);
 
 function open() {
   newCourse.className = '';
@@ -34,8 +36,20 @@ function open() {
   gradeTypes.value = [...ALL_GRADE_TYPES];
   selectedUids.value = [];
   initialGroupFilter.value = '';
+  selectedCustom.value = [];
   error.value = null;
   show.value = true;
+  void loadCustomTemplates();
+}
+
+async function loadCustomTemplates() {
+  try {
+    const res = await api.getCustomGradeTypes();
+    customTemplates.value = res.templates;
+  } catch {
+    // Ohne Vorlagen bleibt der Abschnitt verborgen; der Kurs-Dialog muss nicht scheitern.
+    customTemplates.value = [];
+  }
 }
 
 function onGroupChange(groupId: string) {
@@ -64,6 +78,7 @@ async function createCourse() {
       subject: newCourse.subject.trim(),
       schoolYear: newCourse.schoolYear.trim() || '2026/27',
       gradeTypes: gradeTypes.value,
+      customGradeTypes: selectedCustom.value,
       studentUids: selectedUids.value,
     });
     show.value = false;
@@ -109,6 +124,20 @@ defineExpose({ open });
         </div>
 
         <GradeTypePicker v-model="gradeTypes" />
+
+        <div v-if="customTemplates.length > 0" class="sm-field">
+          <label>Eigene Notenarten (optional)</label>
+          <div class="sm-flex-gap" style="flex-wrap: wrap; gap: 6px 18px">
+            <label
+              v-for="template in customTemplates"
+              :key="template.id"
+              style="display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: normal; cursor: pointer"
+            >
+              <input v-model="selectedCustom" type="checkbox" :value="template.id" />
+              {{ template.label }} ({{ template.weight }} %)
+            </label>
+          </div>
+        </div>
 
         <div class="sm-field">
           <label>Schüler auswählen ({{ selectedUids.length }} ausgewählt)</label>

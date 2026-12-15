@@ -7,6 +7,7 @@ namespace OCA\SchoolManager\Service;
 use OCA\SchoolManager\AppInfo\Application;
 use OCA\SchoolManager\Db\Assessment;
 use OCA\SchoolManager\Db\Course;
+use OCA\SchoolManager\Db\CourseGradeTypeMapper;
 use OCA\SchoolManager\Db\CourseStudentMapper;
 use OCA\SchoolManager\Db\HueRound;
 use OCP\Notification\IManager;
@@ -15,6 +16,7 @@ class NotificationService {
 	public function __construct(
 		private readonly IManager $notificationManager,
 		private readonly CourseStudentMapper $courseStudentMapper,
+		private readonly CourseGradeTypeMapper $courseGradeTypeMapper,
 		private readonly StudentService $studentService,
 	) {
 	}
@@ -91,6 +93,8 @@ class NotificationService {
 				'subject' => $course->getSubject(),
 				'title' => $assessment->getTitle(),
 				'type' => $assessment->getType(),
+				// Eigene Notenarten tragen ihr Label aus dem Kurs-Snapshot mit.
+				'typeLabel' => $this->courseGradeTypeMapper->findKeyLabelMap($course->getId())[$assessment->getType()] ?? '',
 				'grade' => (string)$grade,
 			]);
 		$this->notificationManager->notify($notification);

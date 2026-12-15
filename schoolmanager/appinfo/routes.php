@@ -60,6 +60,11 @@ return [
 		['name' => 'grading_scale#save', 'url' => '/api/v1/grading-scales', 'verb' => 'POST'],
 		['name' => 'grading_scale#destroy', 'url' => '/api/v1/grading-scales/{id}', 'verb' => 'DELETE'],
 
+		// Eigene Notenarten-Vorlagen (freies Label + Default-Gewichtung, je Lehrkraft)
+		['name' => 'custom_grade_type#index', 'url' => '/api/v1/custom-grade-types', 'verb' => 'GET'],
+		['name' => 'custom_grade_type#save', 'url' => '/api/v1/custom-grade-types', 'verb' => 'POST'],
+		['name' => 'custom_grade_type#destroy', 'url' => '/api/v1/custom-grade-types/{id}', 'verb' => 'DELETE'],
+
 		// Überprüfungen (point-based observations)
 		['name' => 'observation#index', 'url' => '/api/v1/courses/{id}/observations', 'verb' => 'GET'],
 		['name' => 'observation#create', 'url' => '/api/v1/courses/{id}/observations', 'verb' => 'POST'],

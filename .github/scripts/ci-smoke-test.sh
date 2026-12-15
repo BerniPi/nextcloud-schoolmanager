@@ -14,6 +14,9 @@
 #   - assessment#create    -> Assessment insert with type = entity default
 #   - grade#evaluation     -> EarlyWarningMapper::countActiveByCourseStudent
 #   - grade#export         -> CSV export on top of the grade evaluation
+#   - custom grade types + oral exam -> CustomGradeTypeService::save() (new-template
+#     return was null -> 500) and CourseGradeTypeMapper::updateWeight() (nonexistent
+#     IQueryBuilder::PARAM_FLOAT -> 500)
 #   - hue_round#create     -> HueRound insert with default maxPoints/allowLate
 #   - Hue API auth         -> x-hue-api-key handling (valid + invalid)
 #   - student linking      -> no account takeover via changed e-mail address
@@ -251,6 +254,80 @@ post_json() {
 point_scale() {
 	printf '[{"grade":1,"minPoints":%s},{"grade":2,"minPoints":%s},{"grade":3,"minPoints":%s},{"grade":4,"minPoints":%s}]' "$@"
 }
+
+# ------------------------------------------------- Eigene Notenarten + Mündliche Prüfung
+# Deckt die neuen Migrationen 0015/0016 ab: Neuanlage einer Notenart-Vorlage
+# (CustomGradeTypeService::save lieferte bei Neuanlage null zurück -> 500) und
+# das Ändern der Gewichtung je Kurs (CourseGradeTypeMapper::updateWeight nutzte
+# ein nicht existierendes IQueryBuilder::PARAM_FLOAT -> 500).
+code=$(post_json "$APP_URL/api/v1/custom-grade-types" "{\"label\":\"CI Projektarbeit\",\"weight\":15}")
+expect 200 "$code" "Lehrkraft: eigene Notenart-Vorlage anlegen"
+TEMPLATE_ID="$(jq -r '.template.id // empty' "$BODY")"
+[ -n "$TEMPLATE_ID" ] || fail "Notenart-Vorlagen-ID nicht in der Antwort gefunden"
+expect_json '.template.label == "CI Projektarbeit" and .template.weight == 15' "Lehrkraft: Vorlage mit Label und Default-Gewichtung gespeichert"
+
+code=$(req PUT "$APP_URL/api/v1/courses/$COURSE_ID/grade-types" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "gradeTypes[]=hausuebungen" \
+	--data-urlencode "gradeTypes[]=mitarbeit" \
+	--data-urlencode "gradeTypes[]=tests" \
+	--data-urlencode "gradeTypes[]=schularbeiten" \
+	--data-urlencode "gradeTypes[]=ueberpruefungen" \
+	--data-urlencode "gradeTypes[]=muendliche_pruefungen" \
+	--data-urlencode "customGradeTypes[]=$TEMPLATE_ID")
+expect 200 "$code" "Lehrkraft: Notenarten + eigene Notenart zuweisen"
+expect_json '.course.gradeTypes | index("muendliche_pruefungen") != null' "Lehrkraft: Mündliche Prüfung im Kurs aktiv"
+expect_json ".course.customGradeTypes | length == 1 and .[0].typeKey == \"$TEMPLATE_ID\" and .[0].label == \"CI Projektarbeit\" and .[0].weight == 15" "Lehrkraft: eigene Notenart als Snapshot zugewiesen"
+
+code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/assessments" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "title=CI Mündliche Prüfung" \
+	--data-urlencode "type=muendlich" \
+	--data-urlencode "date=$TODAY" \
+	--data-urlencode "maxPoints=20" \
+	--data-urlencode "gradingScaleTemplate=austrian-standard")
+expect 201 "$code" "Lehrkraft: Mündliche Prüfung anlegen"
+MUENDLICH_ID="$(jq -r '.assessment.id // empty' "$BODY")"
+[ -n "$MUENDLICH_ID" ] || fail "Mündliche-Prüfungs-ID nicht in der Antwort gefunden"
+code=$(post_json "$APP_URL/api/v1/assessments/$MUENDLICH_ID/grade" "{\"studentUid\":\"$STUDENT_USER\",\"points\":18}")
+expect 200 "$code" "Lehrkraft: Mündliche Prüfung bewerten (18/20)"
+expect_json '.grade == 1' "Lehrkraft: Note 1 berechnet (90% >= 88%)"
+
+code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/assessments" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "title=CI Projekt" \
+	--data-urlencode "type=$TEMPLATE_ID" \
+	--data-urlencode "date=$TODAY" \
+	--data-urlencode "maxPoints=20" \
+	--data-urlencode "gradingScaleTemplate=austrian-standard")
+expect 201 "$code" "Lehrkraft: Arbeit mit eigener Notenart anlegen"
+CUSTOM_ASSESS_ID="$(jq -r '.assessment.id // empty' "$BODY")"
+code=$(post_json "$APP_URL/api/v1/assessments/$CUSTOM_ASSESS_ID/grade" "{\"studentUid\":\"$STUDENT_USER\",\"points\":14}")
+expect 200 "$code" "Lehrkraft: Eigene Notenart bewerten (14/20)"
+expect_json '.grade == 3' "Lehrkraft: Note 3 berechnet (70% >= 60%)"
+
+code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/assessments" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "title=CI Unbekannt" \
+	--data-urlencode "type=ct-ffffffffffffffff" \
+	--data-urlencode "date=$TODAY" \
+	--data-urlencode "maxPoints=20")
+expect 400 "$code" "Lehrkraft: Unbekannte eigene Notenart abgelehnt"
+
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/assessments" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Arbeitsliste mit aufgelösten Labels"
+expect_json '[.assessments[] | select(.title == "CI Projekt")] | .[0].typeLabel == "CI Projektarbeit"' "Lehrkraft: typeLabel der eigenen Notenart aufgelöst"
+
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-evaluation" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Evaluation mit eigener Notenart"
+expect_json ".evaluation.weights.customWeights.\"$TEMPLATE_ID\" == 15" "Lehrkraft: Gewichtung der eigenen Notenart (15%)"
+expect_json '.evaluation.students[0].breakdown.muendlichePruefungenAverage != null' "Lehrkraft: Mündliche-Prüfungs-Durchschnitt berechnet"
+expect_json ".evaluation.students[0].breakdown.customAverages.\"$TEMPLATE_ID\" != null" "Lehrkraft: Durchschnitt der eigenen Notenart berechnet"
+expect_json '.evaluation.students[0].breakdown.suggestedGrade != null' "Lehrkraft: Notenvorschlag mit eigener Notenart"
+
+code=$(post_json "$APP_URL/api/v1/courses/$COURSE_ID/weights" "{\"customWeights\":{\"$TEMPLATE_ID\":30}}")
+expect 200 "$code" "Lehrkraft: Gewichtung der eigenen Notenart ändern (30%)"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-evaluation" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Evaluation nach Gewichtsänderung"
+expect_json ".evaluation.weights.customWeights.\"$TEMPLATE_ID\" == 30" "Lehrkraft: geänderte Gewichtung gespeichert"
+code=$(post_json "$APP_URL/api/v1/courses/$COURSE_ID/weights" "{\"customWeights\":{\"ct-ffffffffffffffff\":5}}")
+expect 400 "$code" "Lehrkraft: Unbekannte Notenart-Gewichtung abgelehnt"
 
 code=$(post_json "$APP_URL/api/v1/grading-scales" "{\"name\":\"CI Punkte\",\"maxPoints\":24,\"gradingScale\":$(point_scale 21 17.5 14 12)}")
 expect 200 "$code" "Lehrkraft: Punkte-Vorlage speichern"

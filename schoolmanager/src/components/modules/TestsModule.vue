@@ -10,9 +10,10 @@ import {
   validatePointThresholds,
   validateScaleThresholds,
 } from '../../utils/assessment-grade';
-import { ASSESSMENT_TYPE_BADGE_CLASS, assessmentTypeLabel, formatDateDe, formatNumber } from '../../utils/grades';
+import { assessmentBadgeClass, assessmentTypeLabel, formatDateDe, formatNumber } from '../../utils/grades';
 import type { AssessmentSummary, AssessmentType, Course, GradeScaleThreshold, GradingScaleTemplate } from '../../types';
 import AssessmentRoster from './AssessmentRoster.vue';
+import CustomGradeTypesModal from '../modals/CustomGradeTypesModal.vue';
 
 const props = defineProps<{
   course: Course;
@@ -27,6 +28,7 @@ const templates = ref<GradingScaleTemplate[]>([]);
 
 const activeAssessment = ref<AssessmentSummary | null>(null);
 const rosterRef = ref<InstanceType<typeof AssessmentRoster> | null>(null);
+const customTypesModal = ref<InstanceType<typeof CustomGradeTypesModal> | null>(null);
 
 const showAssessmentModal = ref(false);
 const editingAssessmentId = ref<number | null>(null);
@@ -35,7 +37,7 @@ const savingAssessment = ref(false);
 const scaleError = ref<string | null>(null);
 const assessmentForm = reactive({
   title: '',
-  type: 'schularbeit' as AssessmentType,
+  type: 'schularbeit' as AssessmentType | string,
   date: '',
   maxPoints: '20',
   note: '',
@@ -103,7 +105,12 @@ function closeRoster() {
 function openCreateModal() {
   editingAssessmentId.value = null;
   assessmentForm.title = '';
-  assessmentForm.type = hasSchularbeiten.value ? 'schularbeit' : 'test';
+  // Erste verfügbare Art nach Priorität Schularbeit > Test > Mündliche Prüfung > eigene Art.
+  if (hasSchularbeiten.value) assessmentForm.type = 'schularbeit';
+  else if (hasTests.value) assessmentForm.type = 'test';
+  else if (hasMuendlichePruefungen.value) assessmentForm.type = 'muendlich';
+  else if (props.course.customGradeTypes.length > 0) assessmentForm.type = props.course.customGradeTypes[0].typeKey;
+  else assessmentForm.type = 'schularbeit';
   assessmentForm.date = todayIso();
   error.value = null;
   assessmentForm.maxPoints = '20';
@@ -355,15 +362,27 @@ function todayIso(): string {
 
 const hasTests = computed(() => props.course.gradeTypes.includes('tests'));
 const hasSchularbeiten = computed(() => props.course.gradeTypes.includes('schularbeiten'));
-const moduleLabel = computed(() =>
-  hasTests.value && hasSchularbeiten.value ? 'Tests & Schularbeiten' : hasTests.value ? 'Tests' : 'Schularbeiten',
-);
-/** Nur angehakte Notenarten; die Art einer bestehenden Arbeit bleibt wählbar. */
+const hasMuendlichePruefungen = computed(() => props.course.gradeTypes.includes('muendliche_pruefungen'));
+const moduleLabel = computed(() => {
+  const parts: string[] = [];
+  if (hasTests.value) parts.push('Tests');
+  if (hasSchularbeiten.value) parts.push('Schularbeiten');
+  if (hasMuendlichePruefungen.value) parts.push('Mündliche Prüfungen');
+  return parts.join(' & ') || 'Tests';
+});
+/** Nur angehakte Notenarten + zugewiesene eigene Notenarten; die Art einer bestehenden Arbeit bleibt wählbar. */
 const typeOptions = computed(() => {
-  const types: AssessmentType[] = [];
+  const types: Array<AssessmentType | string> = [];
   if (hasSchularbeiten.value) types.push('schularbeit');
   if (hasTests.value) types.push('test', 'wiederholung');
+  if (hasMuendlichePruefungen.value) types.push('muendlich');
+  for (const customType of props.course.customGradeTypes) types.push(customType.typeKey);
   return types.includes(assessmentForm.type) ? types : [...types, assessmentForm.type];
+});
+const customTypeLabelByKey = computed(() => {
+  const map: Record<string, string> = {};
+  for (const customType of props.course.customGradeTypes) map[customType.typeKey] = customType.label;
+  return map;
 });
 
 const activeTemplate = computed(
@@ -400,6 +419,8 @@ const templateMaxPointsHint = computed(() => {
     <div v-if="error" class="sm-alert sm-alert-error">{{ error }}</div>
     <div v-if="successMsg" class="sm-alert sm-alert-success">{{ successMsg }}</div>
 
+    <CustomGradeTypesModal ref="customTypesModal" />
+
     <!-- Roster view -->
     <AssessmentRoster
       v-if="activeAssessment"
@@ -422,15 +443,20 @@ const templateMaxPointsHint = computed(() => {
               Arbeiten bis zur Frist zurückverfolgen.
             </p>
           </div>
-          <button type="button" class="sm-btn sm-btn-primary sm-btn-sm" @click="openCreateModal">
-            + Neue Arbeit
-          </button>
+          <div class="sm-flex-gap">
+            <button type="button" class="sm-btn sm-btn-sm" @click="customTypesModal?.open()">
+              Eigene Notenarten
+            </button>
+            <button type="button" class="sm-btn sm-btn-primary sm-btn-sm" @click="openCreateModal">
+              + Neue Arbeit
+            </button>
+          </div>
         </div>
       </div>
 
-      <div v-if="loading" class="sm-card sm-muted">Lade Tests und Schularbeiten …</div>
+      <div v-if="loading" class="sm-card sm-muted">Lade Arbeiten …</div>
       <div v-else-if="assessments.length === 0" class="sm-card sm-muted">
-        Noch keine Tests oder Schularbeiten in {{ course.groupDisplayName }} · {{ course.subject }}.
+        Noch keine Arbeiten in {{ course.groupDisplayName }} · {{ course.subject }}.
       </div>
 
       <div v-for="assessment in assessments" :key="assessment.id" class="sm-card">
@@ -438,8 +464,8 @@ const templateMaxPointsHint = computed(() => {
           <div>
             <h3 style="margin: 0 0 4px; font-size: 16px">
               {{ assessment.title }}
-              <span class="sm-badge" :class="ASSESSMENT_TYPE_BADGE_CLASS[assessment.type]" style="margin-left: 6px">
-                {{ assessmentTypeLabel(assessment.type) }}
+              <span class="sm-badge" :class="assessmentBadgeClass(assessment.type)" style="margin-left: 6px">
+                {{ assessment.typeLabel ?? assessmentTypeLabel(assessment.type) }}
               </span>
               <span v-if="!assessment.isCounted" class="sm-badge sm-badge-late" style="margin-left: 6px">
                 Nicht gewichtet
@@ -493,7 +519,9 @@ const templateMaxPointsHint = computed(() => {
             <div class="sm-field" style="flex: 1">
               <label>Art der Arbeit</label>
               <select v-model="assessmentForm.type" class="sm-select">
-                <option v-for="type in typeOptions" :key="type" :value="type">{{ assessmentTypeLabel(type) }}</option>
+                <option v-for="type in typeOptions" :key="type" :value="type">
+                  {{ customTypeLabelByKey[type] ?? assessmentTypeLabel(type) }}
+                </option>
               </select>
             </div>
             <div class="sm-field" style="flex: 1">

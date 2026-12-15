@@ -5,7 +5,7 @@ import { parseThreshold } from '../../utils/assessment-grade';
 import { formatDateDe, formatNumber, gradeLabel } from '../../utils/grades';
 import { createSaveQueue, hasBadInput } from '../../utils/save-queue';
 import SaveStatus from './SaveStatus.vue';
-import type { GradeType, Course, CourseStudentEvaluation, CourseWeights, EarlyWarningRow, EvaluationHomework, GradeEvaluation } from '../../types';
+import type { Course, CourseStudentEvaluation, CourseWeights, CustomGradeType, EarlyWarningRow, EvaluationHomework, GradeEvaluation, GradeType } from '../../types';
 
 interface FinalGradeDraft {
   manualGrade: string;
@@ -23,26 +23,33 @@ const evaluation = ref<GradeEvaluation | null>(null);
 const gradeLabels = ref<Record<number, string>>({});
 
 // type="number" liefert nach einer Eingabe Zahlen, leer ''.
-const weightsDraft = reactive<Record<keyof CourseWeights, string | number>>({
+const weightsDraft = reactive<Record<SystemWeightKey, string | number>>({
   weightSchularbeiten: '40',
   weightTests: '20',
+  weightMuendlichePruefungen: '10',
   weightParticipation: '25',
   weightObservations: '10',
   weightHomework: '5',
 });
+/** Gewichtung je eigener Notenart (typeKey => Eingabe). */
+const customWeightsDraft = reactive<Record<string, string | number>>({});
 // Eingeklappt; der Zustand bleibt beim Neuladen nach dem Speichern erhalten.
 const warningsOpen = ref(false);
 const weightsOpen = ref(false);
 const queue = createSaveQueue();
 
+/** System-Gewichtungen (ohne die dynamischen eigenen Notenarten). */
+type SystemWeightKey = Exclude<keyof CourseWeights, 'customWeights'>;
+
 interface WeightField {
-  key: keyof CourseWeights;
+  key: SystemWeightKey;
   type: GradeType;
   label: string;
 }
 const WEIGHT_FIELDS: WeightField[] = [
   { key: 'weightSchularbeiten', type: 'schularbeiten', label: 'Schularbeiten' },
   { key: 'weightTests', type: 'tests', label: 'Tests' },
+  { key: 'weightMuendlichePruefungen', type: 'muendliche_pruefungen', label: 'Mündliche Prüfungen' },
   { key: 'weightParticipation', type: 'mitarbeit', label: 'Mitarbeit' },
   { key: 'weightObservations', type: 'ueberpruefungen', label: 'Überprüfungen' },
   { key: 'weightHomework', type: 'hausuebungen', label: 'Hausübungen' },
@@ -96,9 +103,13 @@ async function load() {
 function syncWeightsDraft(ev: GradeEvaluation) {
   weightsDraft.weightSchularbeiten = String(ev.weights.weightSchularbeiten);
   weightsDraft.weightTests = String(ev.weights.weightTests);
+  weightsDraft.weightMuendlichePruefungen = String(ev.weights.weightMuendlichePruefungen);
   weightsDraft.weightParticipation = String(ev.weights.weightParticipation);
   weightsDraft.weightObservations = String(ev.weights.weightObservations);
   weightsDraft.weightHomework = String(ev.weights.weightHomework);
+  for (const customType of props.course.customGradeTypes) {
+    customWeightsDraft[customType.typeKey] = String(ev.weights.customWeights[customType.typeKey] ?? customType.weight);
+  }
 }
 
 function savedFinalGrade(student: CourseStudentEvaluation): FinalGradeDraft {
@@ -130,6 +141,31 @@ function saveWeight(field: WeightField, event: Event) {
   void queue.enqueue(field.key, async () => {
     if (props.course.id === courseId && evaluation.value?.weights[field.key] === value) return;
     await api.updateCourseWeights(courseId, { [field.key]: value });
+    // Nur die Auswertung erneuern: Eingaben und Fokus bleiben erhalten.
+    const res = await api.getGradeEvaluation(courseId);
+    if (props.course.id === courseId) evaluation.value = res.evaluation;
+  });
+}
+
+function saveCustomWeight(customType: CustomGradeType, event: Event) {
+  if (!evaluation.value) return;
+  const value = hasBadInput(event) ? null : parseThreshold(customWeightsDraft[customType.typeKey]);
+  if (value === null || value < 0 || value > 100) {
+    queue.fail(customType.typeKey, `Gewichtung ${customType.label}: Bitte einen Wert von 0 bis 100 angeben.`);
+    return;
+  }
+  const current = evaluation.value.weights.customWeights[customType.typeKey] ?? customType.weight;
+  if (value === current) {
+    queue.clear(customType.typeKey);
+    return;
+  }
+  const courseId = props.course.id;
+  void queue.enqueue(customType.typeKey, async () => {
+    if (props.course.id === courseId) {
+      const latest = evaluation.value?.weights.customWeights[customType.typeKey] ?? customType.weight;
+      if (latest === value) return;
+    }
+    await api.updateCourseWeights(courseId, { customWeights: { [customType.typeKey]: value } });
     // Nur die Auswertung erneuern: Eingaben und Fokus bleiben erhalten.
     const res = await api.getGradeEvaluation(courseId);
     if (props.course.id === courseId) evaluation.value = res.evaluation;
@@ -272,7 +308,10 @@ const activeWarnings = computed(
 );
 
 const weightsSum = computed(() => {
-  const values = weightFields.value.map((field) => parseThreshold(weightsDraft[field.key]));
+  const values = [
+    ...weightFields.value.map((field) => parseThreshold(weightsDraft[field.key])),
+    ...props.course.customGradeTypes.map((ct) => parseThreshold(customWeightsDraft[ct.typeKey] ?? '')),
+  ];
   return values.every((v) => v !== null) ? values.reduce<number>((sum, v) => sum + (v ?? 0), 0) : null;
 });
 </script>
@@ -316,6 +355,19 @@ const weightsSum = computed(() => {
                 <th>Schüler</th>
                 <th v-if="hasType('schularbeiten')" title="Durchschnitt der bewerteten, zählenden Schularbeiten">SA Ø</th>
                 <th v-if="hasType('tests')" title="Durchschnitt der bewerteten Tests/Wiederholungen">Test Ø</th>
+                <th
+                  v-if="hasType('muendliche_pruefungen')"
+                  title="Durchschnitt der bewerteten, zählenden mündlichen Prüfungen"
+                >
+                  Mündl. Ø
+                </th>
+                <th
+                  v-for="customType in props.course.customGradeTypes"
+                  :key="customType.typeKey"
+                  :title="`Durchschnitt der bewerteten, zählenden ${customType.label}`"
+                >
+                  {{ customType.label }}
+                </th>
                 <th v-if="hasType('mitarbeit')" title="Mitarbeit-Score 1–5 (3,0 = neutral)">Mitarbeit</th>
                 <th v-if="hasType('ueberpruefungen')" title="Überprüfungen über Notenschlüssel">Überpr.</th>
                 <th v-if="hasType('hausuebungen')" title="Hausübungen über Notenschlüssel (bewertete Runden)">HÜ</th>
@@ -331,6 +383,10 @@ const weightsSum = computed(() => {
                 <td style="font-weight: 600">{{ student.displayName }}</td>
                 <td v-if="hasType('schularbeiten')">{{ formatNumber(student.breakdown.schularbeitenAverage, 2) }}</td>
                 <td v-if="hasType('tests')">{{ formatNumber(student.breakdown.testsAverage, 2) }}</td>
+                <td v-if="hasType('muendliche_pruefungen')">{{ formatNumber(student.breakdown.muendlichePruefungenAverage, 2) }}</td>
+                <td v-for="customType in props.course.customGradeTypes" :key="customType.typeKey">
+                  {{ formatNumber(student.breakdown.customAverages[customType.typeKey] ?? null, 2) }}
+                </td>
                 <td v-if="hasType('mitarbeit')">{{ formatNumber(student.breakdown.participationScore, 2) }}</td>
                 <td v-if="hasType('ueberpruefungen')">{{ student.breakdown.observationsScore ?? '–' }}</td>
                 <td v-if="hasType('hausuebungen')">
@@ -497,6 +553,20 @@ const weightsSum = computed(() => {
               :aria-label="`Gewichtung ${field.label} in Prozent`"
               @keydown.enter.prevent="saveWeight(field, $event)"
               @blur="saveWeight(field, $event)"
+            />
+          </div>
+          <div v-for="customType in props.course.customGradeTypes" :key="customType.typeKey" class="sm-field" style="width: 150px">
+            <label>{{ customType.label }} (%)</label>
+            <input
+              v-model="customWeightsDraft[customType.typeKey]"
+              type="number"
+              min="0"
+              max="100"
+              step="1"
+              class="sm-input"
+              :aria-label="`Gewichtung ${customType.label} in Prozent`"
+              @keydown.enter.prevent="saveCustomWeight(customType, $event)"
+              @blur="saveCustomWeight(customType, $event)"
             />
           </div>
         </div>

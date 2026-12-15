@@ -24,7 +24,22 @@ export interface ClassGroup {
 }
 
 /** Notenarten, die je Kurs angehakt werden (Course::GRADE_TYPES). */
-export type GradeType = 'hausuebungen' | 'mitarbeit' | 'tests' | 'schularbeiten' | 'ueberpruefungen';
+export type GradeType = 'hausuebungen' | 'mitarbeit' | 'tests' | 'schularbeiten' | 'muendliche_pruefungen' | 'ueberpruefungen';
+
+/** Eigene Notenart-Vorlage einer Lehrkraft (Benutzereinstellungen). */
+export interface CustomGradeTypeTemplate {
+  id: string;
+  label: string;
+  /** Default-Gewichtung in Prozent. */
+  weight: number;
+}
+
+/** Dem Kurs zugewiesene eigene Notenart (Snapshot der Vorlage). */
+export interface CustomGradeType {
+  typeKey: string;
+  label: string;
+  weight: number;
+}
 
 export interface Course {
   id: number;
@@ -37,6 +52,8 @@ export interface Course {
   studentUids?: string[];
   aiPrompt?: string | null;
   gradeTypes: GradeType[];
+  /** Zugewiesene eigene Notenarten (Lehrkraft-Vorlagen-Snapshots). */
+  customGradeTypes: CustomGradeType[];
   createdAt: number;
 }
 
@@ -198,7 +215,7 @@ export interface ParticipationWeek {
 // Tests & Schularbeiten
 // ---------------------------------------------------------------------------
 
-export type AssessmentType = 'schularbeit' | 'test' | 'wiederholung';
+export type AssessmentType = 'schularbeit' | 'test' | 'wiederholung' | 'muendlich';
 
 export interface GradeScaleThreshold {
   grade: number;
@@ -230,7 +247,10 @@ export interface GradeInterval {
 export interface AssessmentSummary {
   id: number;
   title: string;
-  type: AssessmentType;
+  /** System-Typ-Key oder Key einer eigenen Notenart (Lehrkraft-Vorlage). */
+  type: AssessmentType | string;
+  /** Label der eigenen Notenart aus dem Kurs-Snapshot; null = System-Typ. */
+  typeLabel: string | null;
   date: string;
   maxPoints: number;
   gradingScale: GradeScaleThreshold[];
@@ -295,14 +315,20 @@ export interface ObservationRow extends ObservationBase {
 export interface CourseWeights {
   weightSchularbeiten: number;
   weightTests: number;
+  weightMuendlichePruefungen: number;
   weightParticipation: number;
   weightObservations: number;
   weightHomework: number;
+  /** Gewichtung je eigener Notenart (typeKey => Prozent). */
+  customWeights: Record<string, number>;
 }
 
 export interface GradeBreakdown {
   schularbeitenAverage: number | null;
   testsAverage: number | null;
+  muendlichePruefungenAverage: number | null;
+  /** Ø Note je eigener Notenart (typeKey); null = ohne Daten. */
+  customAverages: Record<string, number | null>;
   participationScore: number | null;
   observationsScore: number | null;
   homeworkScore: number | null;
@@ -379,7 +405,10 @@ export interface GradeEvaluation {
 export interface StudentAssessmentGrade {
   assessmentId: number;
   title: string;
-  type: AssessmentType;
+  /** System-Typ-Key oder Key einer eigenen Notenart (Lehrkraft-Vorlage). */
+  type: AssessmentType | string;
+  /** Label der eigenen Notenart aus dem Kurs-Snapshot; null = System-Typ. */
+  typeLabel: string | null;
   date: string;
   maxPoints: number;
   points: number | null;

@@ -8,6 +8,7 @@ const OPTIONS: Array<{ id: GradeType; label: string }> = [
   { id: 'mitarbeit', label: 'Mitarbeit' },
   { id: 'tests', label: 'Tests' },
   { id: 'schularbeiten', label: 'Schularbeiten' },
+  { id: 'muendliche_pruefungen', label: 'Mündliche Prüfungen' },
   { id: 'ueberpruefungen', label: 'Überprüfungen' },
 ];
 </script>

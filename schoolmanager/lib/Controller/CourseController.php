@@ -11,6 +11,7 @@ use OCA\SchoolManager\Db\AssessmentResultMapper;
 use OCA\SchoolManager\Db\AssessmentReturnMapper;
 use OCA\SchoolManager\Db\Course;
 use OCA\SchoolManager\Db\CourseFinalGradeMapper;
+use OCA\SchoolManager\Db\CourseGradeTypeMapper;
 use OCA\SchoolManager\Db\CourseMapper;
 use OCA\SchoolManager\Db\CourseStudentMapper;
 use OCA\SchoolManager\Db\EarlyWarningMapper;
@@ -22,6 +23,7 @@ use OCA\SchoolManager\Db\Observation;
 use OCA\SchoolManager\Db\ObservationMapper;
 use OCA\SchoolManager\Db\ObservationScoreMapper;
 use OCA\SchoolManager\Db\ParticipationEntryMapper;
+use OCA\SchoolManager\Service\CustomGradeTypeService;
 use OCA\SchoolManager\Service\HueFileService;
 use OCA\SchoolManager\Service\RoleService;
 use OCA\SchoolManager\Service\StudentService;
@@ -54,8 +56,10 @@ class CourseController extends Controller {
 		private readonly ObservationScoreMapper $observationScoreMapper,
 		private readonly EarlyWarningMapper $earlyWarningMapper,
 		private readonly CourseFinalGradeMapper $courseFinalGradeMapper,
+		private readonly CourseGradeTypeMapper $courseGradeTypeMapper,
 		private readonly HueFileService $fileService,
 		private readonly StudentService $studentService,
+		private readonly CustomGradeTypeService $customGradeTypeService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -78,10 +82,8 @@ class CourseController extends Controller {
 		}
 
 		$result = array_map(function (Course $course) use ($isTeacher): array {
-			$data = $course->toArray();
 			$studentUids = $this->courseStudentMapper->findStudentUidsByCourseId($course->getId());
-			$data['groupDisplayName'] = $course->getGroupId();
-			$data['studentCount'] = count($studentUids);
+			$data = $this->coursePayload($course, $studentUids);
 			if ($isTeacher) {
 				$data['studentUids'] = $studentUids;
 			} else {
@@ -129,6 +131,10 @@ class CourseController extends Controller {
 		if ($rawGradeTypes !== null && $gradeTypes === null) {
 			return new JSONResponse(['error' => 'Bitte mindestens eine Notenart auswählen.'], Http::STATUS_BAD_REQUEST);
 		}
+		$customRows = $this->customGradeTypeRowsFromRequest($uid, $this->request->getParam('customGradeTypes', null));
+		if ($customRows instanceof JSONResponse) {
+			return $customRows;
+		}
 
 		$course = new Course();
 		$course->setTeacherUid($uid);
@@ -143,10 +149,9 @@ class CourseController extends Controller {
 		/** @var Course $saved */
 		$saved = $this->courseMapper->insert($course);
 		$this->courseStudentMapper->replaceStudents($saved->getId(), $validUids);
+		$this->courseGradeTypeMapper->replaceForCourse($saved->getId(), $customRows);
 
-		$data = $saved->toArray();
-		$data['groupDisplayName'] = $saved->getGroupId();
-		$data['studentCount'] = count($validUids);
+		$data = $this->coursePayload($saved, $validUids);
 		$data['studentUids'] = $validUids;
 
 		return new JSONResponse(['course' => $data], Http::STATUS_CREATED);
@@ -176,9 +181,7 @@ class CourseController extends Controller {
 
 		$this->courseStudentMapper->replaceStudents($course->getId(), $validUids);
 
-		$data = $course->toArray();
-		$data['groupDisplayName'] = $course->getGroupId();
-		$data['studentCount'] = count($validUids);
+		$data = $this->coursePayload($course, $validUids);
 		$data['studentUids'] = $validUids;
 
 		return new JSONResponse(['course' => $data]);
@@ -237,6 +240,7 @@ class CourseController extends Controller {
 		$this->participationEntryMapper->deleteByCourseId($course->getId());
 		$this->earlyWarningMapper->deleteByCourseId($course->getId());
 		$this->courseFinalGradeMapper->deleteByCourseId($course->getId());
+		$this->courseGradeTypeMapper->deleteByCourseId($course->getId());
 
 		$this->courseStudentMapper->deleteByCourseId($course->getId());
 		$this->courseMapper->delete($course);
@@ -316,13 +320,20 @@ class CourseController extends Controller {
 			return new JSONResponse(['error' => 'Bitte mindestens eine Notenart auswählen.'], Http::STATUS_BAD_REQUEST);
 		}
 		$course->setGradeTypes($gradeTypes);
+		// Eigene Notenarten: ohne Param bleiben die bestehenden Zuweisungen erhalten.
+		$rawCustom = $this->request->getParam('customGradeTypes', null);
+		if ($rawCustom !== null) {
+			$customRows = $this->customGradeTypeRowsFromRequest($uid, $rawCustom);
+			if ($customRows instanceof JSONResponse) {
+				return $customRows;
+			}
+			$this->courseGradeTypeMapper->replaceForCourse($course->getId(), $customRows);
+		}
 		/** @var Course $updated */
 		$updated = $this->courseMapper->update($course);
 
 		$studentUids = $this->courseStudentMapper->findStudentUidsByCourseId($updated->getId());
-		$data = $updated->toArray();
-		$data['groupDisplayName'] = $updated->getGroupId();
-		$data['studentCount'] = count($studentUids);
+		$data = $this->coursePayload($updated, $studentUids);
 		$data['studentUids'] = $studentUids;
 
 		return new JSONResponse(['course' => $data]);
@@ -346,11 +357,60 @@ class CourseController extends Controller {
 		$updated = $this->courseMapper->update($course);
 
 		$studentUids = $this->courseStudentMapper->findStudentUidsByCourseId($updated->getId());
-		$data = $updated->toArray();
-		$data['groupDisplayName'] = $updated->getGroupId();
-		$data['studentCount'] = count($studentUids);
+		$data = $this->coursePayload($updated, $studentUids);
 		$data['studentUids'] = $studentUids;
 
 		return new JSONResponse(['course' => $data]);
+	}
+
+	/**
+	 * Kurs-Payload wie der Frontend-Course-Typ ihn erwartet, inkl. der zugewiesenen
+	 * eigenen Notenarten (Snapshot der Lehrkraft-Vorlagen).
+	 *
+	 * @param string[] $studentUids
+	 * @return array<string, mixed>
+	 */
+	private function coursePayload(Course $course, array $studentUids): array {
+		$data = $course->toArray();
+		$data['groupDisplayName'] = $course->getGroupId();
+		$data['studentCount'] = count($studentUids);
+		$data['customGradeTypes'] = $this->courseGradeTypeMapper->toArrayRows($course->getId());
+		return $data;
+	}
+
+	/**
+	 * Prüft die Auswahl eigener Notenarten gegen die Vorlagen der Lehrkraft und
+	 * kopiert sie als Snapshot (Label + Default-Gewichtung) in den Kurs. Unbekannte
+	 * Keys werden ignoriert, wie Course::normalizeGradeTypes() für System-Typen.
+	 *
+	 * @return array<int, array{typeKey: string, label: string, weight: float}>|JSONResponse
+	 */
+	private function customGradeTypeRowsFromRequest(string $uid, mixed $raw): array|JSONResponse {
+		if ($raw === null) {
+			return [];
+		}
+		if (!is_array($raw)) {
+			return new JSONResponse(['error' => 'Ungültige Auswahl eigener Notenarten.'], Http::STATUS_BAD_REQUEST);
+		}
+
+		$templatesById = [];
+		foreach ($this->customGradeTypeService->getTemplates($uid) as $template) {
+			$templatesById[(string)$template['id']] = $template;
+		}
+
+		$rows = [];
+		$seen = [];
+		foreach ($raw as $key) {
+			if (!is_string($key) || !isset($templatesById[$key]) || isset($seen[$key])) {
+				continue;
+			}
+			$seen[$key] = true;
+			$rows[] = [
+				'typeKey' => $key,
+				'label' => (string)$templatesById[$key]['label'],
+				'weight' => (float)$templatesById[$key]['weight'],
+			];
+		}
+		return $rows;
 	}
 }

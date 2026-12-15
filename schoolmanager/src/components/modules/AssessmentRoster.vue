@@ -9,7 +9,7 @@
 import { reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
 import { gradeFromPoints, isPointScale, parseThreshold } from '../../utils/assessment-grade';
-import { ASSESSMENT_TYPE_BADGE_CLASS, assessmentTypeLabel, formatDateDe, formatNumber, gradeBadgeClass, gradeLabel } from '../../utils/grades';
+import { assessmentBadgeClass, assessmentTypeLabel, formatDateDe, formatNumber, gradeBadgeClass, gradeLabel } from '../../utils/grades';
 import { focusNeighbourPoints, pointsNavigationStep } from '../../utils/points-navigation';
 import { createSaveQueue, hasBadInput } from '../../utils/save-queue';
 import SaveStatus from './SaveStatus.vue';
@@ -243,8 +243,8 @@ defineExpose({ reload: loadRoster });
           </button>
           <h3 style="margin: 0; font-size: 18px">
             {{ assessment.title }}
-            <span class="sm-badge" :class="ASSESSMENT_TYPE_BADGE_CLASS[assessment.type]" style="margin-left: 6px">
-              {{ assessmentTypeLabel(assessment.type) }}
+            <span class="sm-badge" :class="assessmentBadgeClass(assessment.type)" style="margin-left: 6px">
+              {{ assessment.typeLabel ?? assessmentTypeLabel(assessment.type) }}
             </span>
           </h3>
           <div class="sm-muted">

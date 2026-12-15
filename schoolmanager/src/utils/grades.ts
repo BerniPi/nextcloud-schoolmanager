@@ -20,21 +20,29 @@ export const ASSESSMENT_TYPE_LABELS: Record<AssessmentType, string> = {
   schularbeit: 'Schularbeit',
   test: 'Test',
   wiederholung: 'Wiederholung',
+  muendlich: 'Mündliche Prüfung',
 };
 
-export function assessmentTypeLabel(type: AssessmentType | null | undefined): string {
+export function assessmentTypeLabel(type: AssessmentType | string | null | undefined): string {
   if (!type) return '–';
-  return ASSESSMENT_TYPE_LABELS[type] ?? type;
+  return ASSESSMENT_TYPE_LABELS[type as AssessmentType] ?? type;
 }
 
 /**
  * Badge class per assessment type (single source of truth for all views).
+ * Eigene Notenarten (freie Keys) fallen auf den neutralen blauen Badge zurück.
  */
 export const ASSESSMENT_TYPE_BADGE_CLASS: Record<AssessmentType, string> = {
   schularbeit: 'sm-badge-graded',
   test: 'sm-badge-submitted',
   wiederholung: 'sm-badge-open',
+  muendlich: 'sm-badge-open',
 };
+
+export function assessmentBadgeClass(type: AssessmentType | string | null | undefined): string {
+  if (!type) return 'sm-badge-open';
+  return ASSESSMENT_TYPE_BADGE_CLASS[type as AssessmentType] ?? 'sm-badge-open';
+}
 
 /**
  * Badge class for a numeric grade (1–5): grades 4–5 read as negative,

@@ -2,7 +2,7 @@
 // Noten-Ansicht: eigene bewertete Arbeiten, zurückgegebene Hausübungen + Endnote je Kurs.
 // Reines Presenter-Modul – das Laden der Daten bleibt in StudentHomeworkView,
 // weil der Refresh an den visibilitychange-Workflow der Gesamtansicht gebunden ist.
-import { ASSESSMENT_TYPE_BADGE_CLASS, assessmentTypeLabel, formatDateDe, formatNumber, gradeBadgeClass, gradeLabel } from '../../utils/grades';
+import { assessmentBadgeClass, assessmentTypeLabel, formatDateDe, formatNumber, gradeBadgeClass, gradeLabel } from '../../utils/grades';
 import type { StudentCourseGrades, StudentHomeworkGrade } from '../../types';
 
 function homeworkTotal(homework: StudentHomeworkGrade[]): string | null {
@@ -65,8 +65,8 @@ const props = defineProps<{
           <tr v-for="grade in gradeCourse.assessments" :key="grade.assessmentId">
             <td style="font-weight: 600">{{ grade.title }}</td>
             <td>
-              <span class="sm-badge" :class="ASSESSMENT_TYPE_BADGE_CLASS[grade.type]">
-                {{ assessmentTypeLabel(grade.type) }}
+              <span class="sm-badge" :class="assessmentBadgeClass(grade.type)">
+                {{ grade.typeLabel ?? assessmentTypeLabel(grade.type) }}
               </span>
             </td>
             <td>{{ formatDateDe(grade.date) }}</td>
