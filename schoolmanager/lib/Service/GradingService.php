@@ -376,27 +376,151 @@ class GradingService {
 	}
 
 	/**
+	 * Kommanote einer Arbeit aus den Teilpunkten, nur für die interne Reihung
+	 * (gewichteter Median). Innerhalb der Punktspanne der Note wird linear
+	 * interpoliert; gerundet ergibt sich immer wieder die Note der Arbeit:
+	 * Note 1: 1,49 (Grenze) … 1,00 (volle Punkte); Note 2–4: g+0,49 (Grenze) … g−0,5;
+	 * Note 5: $fiveBest (knapp unter der Grenze zur 4) … 5,00 (ab $fiveFloorPercent abwärts).
+	 * Ohne Punkte (nur Note eingetragen) gilt die Note selbst.
+	 *
+	 * @param array<int, array<string, mixed>> $scale
+	 */
+	public function decimalGrade(int $grade, ?float $points, float $maxPoints, array $scale = self::DEFAULT_AUSTRIAN_SCALE, float $fiveBest = 4.5, float $fiveFloorPercent = 0.0): float {
+		$grade = max(1, min(5, $grade));
+		if ($points === null || !is_finite($points) || $maxPoints <= 0) {
+			return (float)$grade;
+		}
+
+		$minPoints = [];
+		$pointScale = self::isPointScale($scale);
+		foreach ($scale as $entry) {
+			$g = (int)($entry['grade'] ?? 0);
+			if ($g >= 1 && $g <= 4) {
+				$minPoints[$g] = $pointScale
+					? (float)$entry['minPoints']
+					: $maxPoints * (float)$entry['minPercent'] / 100;
+			}
+		}
+		if (count($minPoints) !== 4) {
+			return (float)$grade;
+		}
+
+		$share = static function (float $value, float $lower, float $upper): float {
+			if ($upper - $lower <= self::EPS) {
+				return 1.0;
+			}
+			return max(0.0, min(1.0, ($value - $lower) / ($upper - $lower)));
+		};
+
+		if ($grade === 1) {
+			return 1.49 - 0.49 * $share($points, $minPoints[1], $maxPoints);
+		}
+		if ($grade <= 4) {
+			return $grade + 0.49 - 0.99 * $share($points, $minPoints[$grade], $minPoints[$grade - 1]);
+		}
+
+		$fiveBest = max(4.5, min(5.0, $fiveBest));
+		$floor = $maxPoints * max(0.0, $fiveFloorPercent) / 100;
+		if ($floor >= $minPoints[4]) {
+			$floor = 0.0;
+		}
+		return 5.0 - (5.0 - $fiveBest) * $share($points, $floor, $minPoints[4]);
+	}
+
+	/**
+	 * Kommanote aus einem Prozentwert auf dem Standardschlüssel (HÜ, Überprüfungen).
+	 */
+	public function decimalGradeFromPercent(float $percent, float $fiveBest = 4.5, float $fiveFloorPercent = 0.0): float {
+		$percent = max(0.0, min(100.0, $percent));
+		return $this->decimalGrade($this->percentToGrade($percent), $percent, 100, self::DEFAULT_AUSTRIAN_SCALE, $fiveBest, $fiveFloorPercent);
+	}
+
+	/**
+	 * Gewichteter Median: kleinster Wert, bei dem das aufsummierte Gewicht die Hälfte
+	 * erreicht; liegt die Hälfte genau zwischen zwei Werten, deren Mittel.
+	 *
+	 * @param array<int, array{0: float, 1: float}> $items [Wert, Gewicht]
+	 */
+	public function weightedMedian(array $items): ?float {
+		$items = array_values(array_filter($items, static fn(array $i): bool => $i[1] > 0 && is_finite($i[0])));
+		if ($items === []) {
+			return null;
+		}
+		usort($items, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
+		$total = array_sum(array_column($items, 1));
+		$half = $total / 2;
+		$cumulative = 0.0;
+		$count = count($items);
+		for ($i = 0; $i < $count; $i++) {
+			$cumulative += $items[$i][1];
+			if (abs($cumulative - $half) <= 1e-9 * max(1.0, $total) && $i + 1 < $count) {
+				return ($items[$i][0] + $items[$i + 1][0]) / 2;
+			}
+			if ($cumulative > $half) {
+				return $items[$i][0];
+			}
+		}
+		return $items[$count - 1][0];
+	}
+
+	/**
 	 * Weighted grade suggestion (1-5) with component breakdown.
 	 * Only parts with data and weight > 0 count; empty weights drop out.
 	 *
-	 * @param array{schularbeitGrades: int[], testGrades: int[], oralGrades: int[], customGrades: array<string, int[]>, participation: array{plus: int, tilde: int, minus: int}, observations: array<int, array{points: float, maxPoints: float}>, homeworkRatios: float[]} $performance
+	 * Optionen (je Kurs): gradeMethod 'mean' (gewichtetes Mittel, Default) oder 'median'
+	 * (gewichteter Median über die Kommanoten der einzelnen Arbeiten; jede Arbeit trägt
+	 * einen gleichen Anteil am Gewicht ihres Bereichs, Mitarbeit/Überprüfungen/HÜ je
+	 * einen Wert). sixBelowPercent > 0: im Mittel zählen Fünfer unter dieser Prozentzahl
+	 * als 6. Beide Werte werden immer berechnet (meanAverage/medianAverage), der
+	 * Vorschlag folgt der gewählten Methode.
+	 *
+	 * @param array{schularbeitGrades: int[], testGrades: int[], oralGrades: int[], customGrades: array<string, int[]>, participation: array{plus: int, tilde: int, minus: int}, observations: array<int, array{points: float, maxPoints: float}>, homeworkRatios: float[], assessmentItems?: array<int, array{area: string, grade: int, decimal: float, percent: float|null}>} $performance
 	 * @param array{weightSchularbeiten: float, weightTests: float, weightMuendlichePruefungen: float, weightParticipation: float, weightObservations: float, weightHomework: float, customWeights: array<string, float>} $weights
-	 * @return array{schularbeitenAverage: float|null, testsAverage: float|null, muendlichePruefungenAverage: float|null, customAverages: array<string, float|null>, participationScore: float|null, observationsScore: int|null, homeworkScore: int|null, rawAverage: float|null, calculatedAverage: float|null, suggestedGrade: int|null, activeWeight: float, weightsUsed: array<string, float>}
+	 * @param array{gradeMethod?: string, fiveBest?: float, fiveFloorPercent?: float, sixBelowPercent?: float} $options
+	 * @return array{schularbeitenAverage: float|null, testsAverage: float|null, muendlichePruefungenAverage: float|null, customAverages: array<string, float|null>, participationScore: float|null, observationsScore: int|null, homeworkScore: int|null, rawAverage: float|null, calculatedAverage: float|null, suggestedGrade: int|null, activeWeight: float, weightsUsed: array<string, float>, gradeMethod: string, meanAverage: float|null, medianAverage: float|null, sixCount: int}
 	 */
-	public function calculateGradeSuggestion(array $performance, array $weights): array {
-		$schularbeitGrades = $performance['schularbeitGrades'];
-		$testGrades = $performance['testGrades'];
-		$oralGrades = $performance['oralGrades'];
+	public function calculateGradeSuggestion(array $performance, array $weights, array $options = []): array {
+		$method = ($options['gradeMethod'] ?? 'mean') === 'median' ? 'median' : 'mean';
+		$fiveBest = (float)($options['fiveBest'] ?? 4.5);
+		$fiveFloorPercent = (float)($options['fiveFloorPercent'] ?? 0.0);
+		$sixBelowPercent = (float)($options['sixBelowPercent'] ?? 0.0);
 
-		$saAvg = $schularbeitGrades !== [] ? array_sum($schularbeitGrades) / count($schularbeitGrades) : null;
-		$testAvg = $testGrades !== [] ? array_sum($testGrades) / count($testGrades) : null;
-		$oralAvg = $oralGrades !== [] ? array_sum($oralGrades) / count($oralGrades) : null;
+		// Noten je Bereich fürs Mittel. Mit Einzelwerten (assessmentItems) greift die 6er-Regel:
+		// ein Fünfer unter sixBelowPercent zählt im Mittel als 6.
+		$items = $performance['assessmentItems'] ?? null;
+		$meanGrades = [
+			'schularbeiten' => $performance['schularbeitGrades'],
+			'tests' => $performance['testGrades'],
+			'muendlichePruefungen' => $performance['oralGrades'],
+		];
+		foreach ($performance['customGrades'] as $customKey => $customGrades) {
+			$meanGrades['custom:' . $customKey] = $customGrades;
+		}
+		$sixCount = 0;
+		if ($items !== null) {
+			foreach (array_keys($meanGrades) as $area) {
+				$meanGrades[$area] = [];
+			}
+			foreach ($items as $item) {
+				if (!array_key_exists($item['area'], $meanGrades)) {
+					continue;
+				}
+				$grade = $item['grade'];
+				if ($grade === 5 && $sixBelowPercent > 0 && $item['percent'] !== null && $item['percent'] + self::EPS < $sixBelowPercent) {
+					$grade = 6;
+					$sixCount++;
+				}
+				$meanGrades[$item['area']][] = $grade;
+			}
+		}
+		$avg = static fn(array $grades): ?float => $grades !== [] ? array_sum($grades) / count($grades) : null;
+
+		$saAvg = $avg($meanGrades['schularbeiten']);
+		$testAvg = $avg($meanGrades['tests']);
+		$oralAvg = $avg($meanGrades['muendlichePruefungen']);
 		$partScore = $this->calculateParticipationScore($performance['participation']);
 		$obsScore = $this->calculateObservationsScore($performance['observations']);
 		$hwScore = $this->calculateHomeworkScoreFromRatios($performance['homeworkRatios']);
-
-		$weightedSum = 0.0;
-		$activeWeight = 0.0;
 
 		$parts = [
 			'schularbeiten' => [$saAvg, (float)$weights['weightSchularbeiten']],
@@ -409,12 +533,14 @@ class GradingService {
 
 		// Eigene Notenarten des Kurses (Lehrkraft-Vorlagen): je Art ein eigener Teil.
 		$customAverages = [];
-		foreach ($performance['customGrades'] as $customKey => $customGrades) {
-			$customAvg = $customGrades !== [] ? array_sum($customGrades) / count($customGrades) : null;
+		foreach (array_keys($performance['customGrades']) as $customKey) {
+			$customAvg = $avg($meanGrades['custom:' . $customKey] ?? []);
 			$customAverages[$customKey] = $customAvg !== null ? round($customAvg, 2) : null;
 			$parts['custom:' . $customKey] = [$customAvg, (float)($weights['customWeights'][$customKey] ?? 0)];
 		}
 
+		$weightedSum = 0.0;
+		$activeWeight = 0.0;
 		foreach ($parts as [$value, $weight]) {
 			if ($value !== null && $weight > 0) {
 				$weightedSum += $value * $weight;
@@ -427,26 +553,11 @@ class GradingService {
 			$weightsUsed[$partKey] = $weight;
 		}
 
-		if ($activeWeight === 0.0) {
-			return [
-				'schularbeitenAverage' => $saAvg !== null ? round($saAvg, 2) : null,
-				'testsAverage' => $testAvg !== null ? round($testAvg, 2) : null,
-				'muendlichePruefungenAverage' => $oralAvg !== null ? round($oralAvg, 2) : null,
-				'customAverages' => $customAverages,
-				'participationScore' => $partScore,
-				'observationsScore' => $obsScore,
-				'homeworkScore' => $hwScore,
-				'rawAverage' => null,
-				'calculatedAverage' => null,
-				'suggestedGrade' => null,
-				'activeWeight' => 0.0,
-				'weightsUsed' => $weightsUsed,
-			];
-		}
-
-		$rawAverage = $weightedSum / $activeWeight;
+		$meanAverage = $activeWeight > 0 ? $weightedSum / $activeWeight : null;
+		$medianAverage = $this->weightedMedianAverage($performance, $parts, $partScore, $fiveBest, $fiveFloorPercent);
+		$rawAverage = $method === 'median' ? $medianAverage : $meanAverage;
 		// Single rounding for the suggestion: round(raw), never double-round via 4.5.
-		$suggestedGrade = (int)max(1, min(5, round($rawAverage)));
+		$suggestedGrade = $rawAverage !== null ? (int)max(1, min(5, round($rawAverage))) : null;
 
 		return [
 			'schularbeitenAverage' => $saAvg !== null ? round($saAvg, 2) : null,
@@ -457,11 +568,72 @@ class GradingService {
 			'observationsScore' => $obsScore,
 			'homeworkScore' => $hwScore,
 			'rawAverage' => $rawAverage,
-			'calculatedAverage' => round($rawAverage, 2),
+			'calculatedAverage' => $rawAverage !== null ? round($rawAverage, 2) : null,
 			'suggestedGrade' => $suggestedGrade,
 			'activeWeight' => $activeWeight,
 			'weightsUsed' => $weightsUsed,
+			'gradeMethod' => $method,
+			'meanAverage' => $meanAverage !== null ? round($meanAverage, 2) : null,
+			'medianAverage' => $medianAverage !== null ? round($medianAverage, 2) : null,
+			'sixCount' => $sixCount,
 		];
+	}
+
+	/**
+	 * Gewichteter Median über Kommanoten: jede Arbeit trägt einen gleichen Anteil am
+	 * Gewicht ihres Bereichs; Mitarbeit, Überprüfungen und HÜ gehen mit je einem Wert ein.
+	 * Ohne Einzelwerte (assessmentItems) wird der Bereichs-Schnitt verwendet.
+	 *
+	 * @param array<string, mixed> $performance
+	 * @param array<string, array{0: float|null, 1: float}> $parts
+	 */
+	private function weightedMedianAverage(array $performance, array $parts, ?float $partScore, float $fiveBest, float $fiveFloorPercent): ?float {
+		$values = [];
+		$items = $performance['assessmentItems'] ?? null;
+		$assessmentAreas = array_filter(
+			array_keys($parts),
+			static fn(string $key): bool => in_array($key, ['schularbeiten', 'tests', 'muendlichePruefungen'], true) || str_starts_with($key, 'custom:'),
+		);
+
+		foreach ($assessmentAreas as $area) {
+			[$areaAverage, $weight] = $parts[$area];
+			if ($weight <= 0 || $areaAverage === null) {
+				continue;
+			}
+			if ($items === null) {
+				$values[] = [$areaAverage, $weight];
+				continue;
+			}
+			$areaItems = array_values(array_filter($items, static fn(array $item): bool => $item['area'] === $area));
+			foreach ($areaItems as $item) {
+				$values[] = [$item['decimal'], $weight / count($areaItems)];
+			}
+		}
+
+		if ($partScore !== null && $parts['participation'][1] > 0) {
+			$values[] = [$partScore, $parts['participation'][1]];
+		}
+
+		if ($parts['observations'][0] !== null && $parts['observations'][1] > 0) {
+			$points = 0.0;
+			$max = 0.0;
+			foreach ($performance['observations'] as $obs) {
+				$points += (float)$obs['points'];
+				$max += (float)$obs['maxPoints'];
+			}
+			if ($max > 0) {
+				$values[] = [$this->decimalGradeFromPercent($points / $max * 100, $fiveBest, $fiveFloorPercent), $parts['observations'][1]];
+			}
+		}
+
+		if ($parts['homework'][0] !== null && $parts['homework'][1] > 0) {
+			$ratios = array_values(array_filter($performance['homeworkRatios'], static fn(float $r): bool => is_finite($r) && $r >= 0 && $r <= 1));
+			if ($ratios !== []) {
+				$values[] = [$this->decimalGradeFromPercent(array_sum($ratios) / count($ratios) * 100, $fiveBest, $fiveFloorPercent), $parts['homework'][1]];
+			}
+		}
+
+		return $this->weightedMedian($values);
 	}
 
 	/**

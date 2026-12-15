@@ -54,6 +54,10 @@ export interface Course {
   gradeTypes: GradeType[];
   /** Zugewiesene eigene Notenarten (Lehrkraft-Vorlagen-Snapshots). */
   customGradeTypes: CustomGradeType[];
+  gradeMethod?: GradeMethod;
+  fiveBest?: number;
+  fiveFloorPercent?: number;
+  sixBelowPercent?: number;
   createdAt: number;
 }
 
@@ -323,7 +327,28 @@ export interface CourseWeights {
   customWeights: Record<string, number>;
 }
 
+export type GradeMethod = 'mean' | 'median';
+
+/** Berechnung des Notenvorschlags je Kurs. */
+export interface GradeOptions {
+  /** 'mean' = gewichtetes Mittel, 'median' = gewichteter Median über Kommanoten. */
+  gradeMethod: GradeMethod;
+  /** Kommanote des besten Fünfers (knapp unter der Grenze zur 4), 4,5–5,0. */
+  fiveBest: number;
+  /** Unter diesem Prozentsatz gilt fix 5,0. */
+  fiveFloorPercent: number;
+  /** Mittel: Fünfer unter diesem Prozentsatz zählen als 6 (0 = aus). */
+  sixBelowPercent: number;
+}
+
 export interface GradeBreakdown {
+  gradeMethod: GradeMethod;
+  /** Gewichtetes Mittel (mit 6er-Regel, falls aktiv). */
+  meanAverage: number | null;
+  /** Gewichteter Median über Kommanoten. */
+  medianAverage: number | null;
+  /** Anzahl Fünfer, die im Mittel als 6 zählen. */
+  sixCount: number;
   schularbeitenAverage: number | null;
   testsAverage: number | null;
   muendlichePruefungenAverage: number | null;
@@ -392,6 +417,7 @@ export interface EarlyWarningRow {
 
 export interface GradeEvaluation {
   weights: CourseWeights;
+  gradeOptions: GradeOptions;
   firstSemesterEnd: string;
   suggestedSemester: number;
   students: CourseStudentEvaluation[];

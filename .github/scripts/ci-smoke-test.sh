@@ -163,7 +163,7 @@ code=$(req POST "$APP_URL/api/v1/courses" -b "$JAR" -H "requesttoken: $TOKEN" \
 expect 201 "$code" "Lehrkraft: Kurs anlegen"
 COURSE_ID="$(jq -r '.course.id // empty' "$BODY")"
 [ -n "$COURSE_ID" ] || fail "Kurs-ID nicht in der Antwort gefunden"
-expect_json '.course.gradeTypes | length == 5' "Lehrkraft: neuer Kurs ohne Angabe hat alle Notenarten"
+expect_json '(.course.gradeTypes | sort) == (["hausuebungen", "mitarbeit", "muendliche_pruefungen", "schularbeiten", "tests", "ueberpruefungen"] | sort)' "Lehrkraft: neuer Kurs ohne Angabe hat alle 6 Notenarten"
 
 # Mitarbeit-Ansicht: countGroupedByStudent + countByCourse (selectAlias-Fix).
 code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/participation" -b "$JAR" -H "requesttoken: $TOKEN")
@@ -321,13 +321,33 @@ expect_json '.evaluation.students[0].breakdown.muendlichePruefungenAverage != nu
 expect_json ".evaluation.students[0].breakdown.customAverages.\"$TEMPLATE_ID\" != null" "Lehrkraft: Durchschnitt der eigenen Notenart berechnet"
 expect_json '.evaluation.students[0].breakdown.suggestedGrade != null' "Lehrkraft: Notenvorschlag mit eigener Notenart"
 
-code=$(post_json "$APP_URL/api/v1/courses/$COURSE_ID/weights" "{\"customWeights\":{\"$TEMPLATE_ID\":30}}")
+code=$(req PUT "$APP_URL/api/v1/courses/$COURSE_ID/weights" -b "$JAR" -H "requesttoken: $TOKEN" -H "Content-Type: application/json" --data "{\"customWeights\":{\"$TEMPLATE_ID\":30}}")
 expect 200 "$code" "Lehrkraft: Gewichtung der eigenen Notenart ändern (30%)"
 code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-evaluation" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: Evaluation nach Gewichtsänderung"
 expect_json ".evaluation.weights.customWeights.\"$TEMPLATE_ID\" == 30" "Lehrkraft: geänderte Gewichtung gespeichert"
-code=$(post_json "$APP_URL/api/v1/courses/$COURSE_ID/weights" "{\"customWeights\":{\"ct-ffffffffffffffff\":5}}")
+code=$(req PUT "$APP_URL/api/v1/courses/$COURSE_ID/weights" -b "$JAR" -H "requesttoken: $TOKEN" -H "Content-Type: application/json" --data "{\"customWeights\":{\"ct-ffffffffffffffff\":5}}")
 expect 400 "$code" "Lehrkraft: Unbekannte Notenart-Gewichtung abgelehnt"
+
+# Gewichteter Median + 6er-Regel (Migration 0017: grade_method, five_best, five_floor_percent, six_below_percent).
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-evaluation" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Evaluation mit Default-Berechnung"
+expect_json '.evaluation.gradeOptions.gradeMethod == "mean" and .evaluation.gradeOptions.fiveBest == 4.5' "Lehrkraft: Default-Berechnung = gewichtetes Mittel"
+expect_json '.evaluation.students[0].breakdown.medianAverage != null' "Lehrkraft: Median wird zum Vergleich mitberechnet"
+code=$(req PUT "$APP_URL/api/v1/courses/$COURSE_ID/weights" -b "$JAR" -H "requesttoken: $TOKEN" -H "Content-Type: application/json" \
+	--data '{"gradeMethod":"median","fiveBest":4.8,"fiveFloorPercent":25,"sixBelowPercent":25}')
+expect 200 "$code" "Lehrkraft: Berechnung auf Median umstellen"
+expect_json '.course.gradeMethod == "median" and .course.fiveBest == 4.8 and .course.sixBelowPercent == 25' "Lehrkraft: Berechnungs-Einstellungen gespeichert"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-evaluation" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Evaluation mit Median"
+expect_json '.evaluation.students[0].breakdown.gradeMethod == "median" and .evaluation.students[0].breakdown.calculatedAverage == .evaluation.students[0].breakdown.medianAverage' "Lehrkraft: Vorschlag folgt dem Median"
+code=$(req PUT "$APP_URL/api/v1/courses/$COURSE_ID/weights" -b "$JAR" -H "requesttoken: $TOKEN" -H "Content-Type: application/json" --data '{"fiveBest":4.2}')
+expect 400 "$code" "Lehrkraft: bester Fünfer unter 4,5 abgelehnt"
+code=$(req PUT "$APP_URL/api/v1/courses/$COURSE_ID/weights" -b "$JAR" -H "requesttoken: $TOKEN" -H "Content-Type: application/json" --data '{"gradeMethod":"modus"}')
+expect 400 "$code" "Lehrkraft: unbekannte Berechnungsart abgelehnt"
+code=$(req PUT "$APP_URL/api/v1/courses/$COURSE_ID/weights" -b "$JAR" -H "requesttoken: $TOKEN" -H "Content-Type: application/json" \
+	--data '{"gradeMethod":"mean","fiveBest":4.5,"fiveFloorPercent":0,"sixBelowPercent":0}')
+expect 200 "$code" "Lehrkraft: Berechnung zurück auf Mittel"
 
 # Arbeit bearbeiten (update() nutzte ein nie gesetztes $course -> 500 bei jeder Änderung).
 code=$(post_json "$APP_URL/api/v1/assessments/$CUSTOM_ASSESS_ID/update" "{\"title\":\"CI Projekt (bearbeitet)\",\"type\":\"$TEMPLATE_ID\",\"date\":\"$TODAY\",\"maxPoints\":20}")

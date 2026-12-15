@@ -66,11 +66,14 @@ class GradeEvaluationService {
 
 		$assessments = $this->assessmentMapper->findByCourseId($courseId);
 		$countedAssessmentIds = [];
+		$assessmentById = [];
 		foreach ($assessments as $assessment) {
 			if ($assessment->isCounted()) {
 				$countedAssessmentIds[] = $assessment->getId();
+				$assessmentById[$assessment->getId()] = $assessment;
 			}
 		}
+		$gradeOptions = $course->getGradeOptions();
 		$observationIds = array_map(
 			static fn(object $o): int => (int)$o->getId(),
 			$this->observationMapper->findByCourseId($courseId)
@@ -114,9 +117,9 @@ class GradeEvaluationService {
 
 		$students = [];
 		foreach ($studentUids as $studentUid) {
-			$performance = $this->buildPerformance($courseId, $studentUid, $countedAssessmentIds, $observationIds, $hueGradesByStudent, $customWeightByType);
+			$performance = $this->buildPerformance($courseId, $studentUid, $countedAssessmentIds, $observationIds, $hueGradesByStudent, $customWeightByType, $assessmentById, $gradeOptions);
 			$performance = $this->onlyGradeTypes($performance, $course->getGradeTypeList(), array_keys($customWeightByType));
-			$breakdown = $this->gradingService->calculateGradeSuggestion($performance, $weights);
+			$breakdown = $this->gradingService->calculateGradeSuggestion($performance, $weights, $gradeOptions);
 			$earlyWarning = $this->gradingService->checkEarlyWarningSuggestion($breakdown, $performance, [
 				'currentDate' => $today,
 				'firstSemesterEnd' => $firstSemesterEnd,
@@ -143,6 +146,7 @@ class GradeEvaluationService {
 
 		return [
 			'weights' => $weights,
+			'gradeOptions' => $gradeOptions,
 			'firstSemesterEnd' => $firstSemesterEnd,
 			'suggestedSemester' => $suggestedSemester,
 			'students' => $students,
@@ -403,32 +407,64 @@ class GradeEvaluationService {
 	 * @param int[] $countedAssessmentIds
 	 * @param int[] $observationIds
 	 * @param array<string, float[]> $hueGradesByStudent
-	 * @return array{schularbeitGrades: int[], testGrades: int[], oralGrades: int[], customGrades: array<string, int[]>, participation: array{plus: int, tilde: int, minus: int}, observations: array<int, array{points: float, maxPoints: float}>, homeworkRatios: float[]}
+	 * @param array<int, Assessment> $assessmentById zählende Arbeiten des Kurses
+	 * @param array{gradeMethod: string, fiveBest: float, fiveFloorPercent: float, sixBelowPercent: float} $gradeOptions
+	 * @return array{schularbeitGrades: int[], testGrades: int[], oralGrades: int[], customGrades: array<string, int[]>, participation: array{plus: int, tilde: int, minus: int}, observations: array<int, array{points: float, maxPoints: float}>, homeworkRatios: float[], assessmentItems: array<int, array{area: string, grade: int, decimal: float, percent: float|null}>}
 	 */
-	private function buildPerformance(int $courseId, string $studentUid, array $countedAssessmentIds, array $observationIds, array $hueGradesByStudent, array $customWeightByType): array {
+	private function buildPerformance(int $courseId, string $studentUid, array $countedAssessmentIds, array $observationIds, array $hueGradesByStudent, array $customWeightByType, array $assessmentById, array $gradeOptions): array {
 		$schularbeitGrades = [];
 		$testGrades = [];
 		$oralGrades = [];
 		$customGrades = [];
+		// Einzelwerte je Arbeit: Kommanote (gewichteter Median) + Prozent (6er-Regel im Mittel).
+		$assessmentItems = [];
 		foreach ($this->assessmentResultMapper->findGradedByCourseStudent($studentUid, $countedAssessmentIds) as $row) {
 			if ($row['grade'] === null || $row['isAbsent'] === 1) {
 				continue;
 			}
 			if ($row['type'] === Assessment::TYPE_SCHULARBEIT) {
 				$schularbeitGrades[] = $row['grade'];
+				$area = 'schularbeiten';
 			} elseif ($row['type'] === Assessment::TYPE_MUENDLICH) {
 				$oralGrades[] = $row['grade'];
+				$area = 'muendlichePruefungen';
 			} elseif (isset($customWeightByType[$row['type']])) {
 				// Eigene Notenart des Kurses (Lehrkraft-Vorlage), eigene Gewichtung.
 				$customGrades[$row['type']][] = $row['grade'];
+				$area = 'custom:' . $row['type'];
 			} elseif ($row['type'] === Assessment::TYPE_TEST || $row['type'] === Assessment::TYPE_WIEDERHOLUNG) {
 				// Tests und Wiederholungen zählen wie Tests (Notenmanager-Regel).
 				$testGrades[] = $row['grade'];
+				$area = 'tests';
+			} else {
+				// Eigene Notenart, die dem Kurs nicht (mehr) zugewiesen ist → zählt nicht.
+				continue;
 			}
-			// Sonst: eigene Notenart, die dem Kurs nicht (mehr) zugewiesen ist → zählt nicht.
+
+			$assessment = $assessmentById[$row['assessmentId']] ?? null;
+			$maxPoints = $assessment !== null ? (float)$assessment->getMaxPoints() : 0.0;
+			$scale = $assessment !== null ? $assessment->getScaleThresholds() : [];
+			if ($scale === []) {
+				$scale = GradingService::DEFAULT_AUSTRIAN_SCALE;
+			}
+			$hasPoints = $row['points'] !== null && $maxPoints > 0;
+			$assessmentItems[] = [
+				'area' => $area,
+				'grade' => $row['grade'],
+				'decimal' => $this->gradingService->decimalGrade(
+					$row['grade'],
+					$hasPoints ? $row['points'] : null,
+					$maxPoints,
+					$scale,
+					$gradeOptions['fiveBest'],
+					$gradeOptions['fiveFloorPercent'],
+				),
+				'percent' => $hasPoints ? $row['points'] / $maxPoints * 100 : null,
+			];
 		}
 
 		return [
+			'assessmentItems' => $assessmentItems,
 			'schularbeitGrades' => $schularbeitGrades,
 			'testGrades' => $testGrades,
 			'oralGrades' => $oralGrades,
@@ -449,7 +485,19 @@ class GradeEvaluationService {
 	 */
 	private function onlyGradeTypes(array $performance, array $gradeTypes, array $customKeys): array {
 		$has = static fn (string $type): bool => in_array($type, $gradeTypes, true);
+		$areaActive = [
+			'schularbeiten' => $has('schularbeiten'),
+			'tests' => $has('tests'),
+			'muendlichePruefungen' => $has('muendliche_pruefungen'),
+		];
+		foreach ($customKeys as $customKey) {
+			$areaActive['custom:' . $customKey] = true;
+		}
 		return [
+			'assessmentItems' => array_values(array_filter(
+				$performance['assessmentItems'] ?? [],
+				static fn (array $item): bool => $areaActive[$item['area']] ?? false,
+			)),
 			'schularbeitGrades' => $has('schularbeiten') ? $performance['schularbeitGrades'] : [],
 			'testGrades' => $has('tests') ? $performance['testGrades'] : [],
 			'oralGrades' => $has('muendliche_pruefungen') ? $performance['oralGrades'] : [],

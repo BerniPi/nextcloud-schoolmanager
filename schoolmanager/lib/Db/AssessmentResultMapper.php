@@ -34,7 +34,7 @@ class AssessmentResultMapper extends QBMapper {
 	 * Results of all assessments of a course for one student (for grade evaluation).
 	 *
 	 * @param int[] $assessmentIds
-	 * @return array<int, array{type: string, grade: int|null, points: float|null, isAbsent: int}>
+	 * @return array<int, array{assessmentId: int, type: string, grade: int|null, points: float|null, isAbsent: int}>
 	 */
 	public function findGradedByCourseStudent(string $studentUid, array $assessmentIds): array {
 		if ($assessmentIds === []) {
@@ -42,7 +42,7 @@ class AssessmentResultMapper extends QBMapper {
 		}
 
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('a.type', 'r.grade', 'r.points', 'r.is_absent')
+		$qb->select('r.assessment_id', 'a.type', 'r.grade', 'r.points', 'r.is_absent')
 			->from($this->getTableName(), 'r')
 			->join('r', 'sm_assessments', 'a', $qb->expr()->eq('r.assessment_id', 'a.id'))
 			->where($qb->expr()->eq('r.student_uid', $qb->createNamedParameter($studentUid)))
@@ -53,6 +53,7 @@ class AssessmentResultMapper extends QBMapper {
 		$rows = [];
 		while ($row = $result->fetch()) {
 			$rows[] = [
+				'assessmentId' => (int)$row['assessment_id'],
 				'type' => (string)$row['type'],
 				'grade' => $row['grade'] !== null ? (int)$row['grade'] : null,
 				'points' => $row['points'] !== null ? (float)$row['points'] : null,

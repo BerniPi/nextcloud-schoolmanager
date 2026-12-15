@@ -37,6 +37,14 @@ Vollständiger Hausübungs- und Abgabe-Workflow:
 - Beim Anlegen des Kurses (später über „Notenarten“) wird angehakt, was der Kurs verwendet: `sm_courses.grade_types`, kommagetrennt, NULL = alle (`Course::GRADE_TYPES`, Migration `Version0014`).
 - Nicht angehakte Arten sind ausgeblendet und zählen weder für den Notenvorschlag noch für Frühwarnungen (`GradeEvaluationService::onlyGradeTypes`). Ihre Daten bleiben gespeichert.
 
+### Notenvorschlag: Mittel oder gewichteter Median (15.12.2026, Migration `Version0017Date20261215120000`)
+- Je Kurs umschaltbar (Noten-Tab → „Gewichtung & Berechnung“): `sm_courses.grade_method` (`mean` Default / `median`). Vorschlag, Frühwarnung (Schnitt ≥ 4,5) und CSV-Export folgen der gewählten Methode; `breakdown` liefert immer beide Werte (`meanAverage`, `medianAverage`) zum Vergleich.
+- Fehlende Noten (keine Note/abwesend) fallen in beiden Methoden einfach weg; fehlende Bereiche ebenso (Normalisierung auf aktive Gewichte). HÜ: nur bewertete Abgaben zählen.
+- **Kommanoten** (`GradingService::decimalGrade`, nur interne Reihung, Schüler sehen sie nie): lineare Interpolation in der Punktspanne der Note laut Notenschlüssel der Arbeit. Note 1: 1,49 … 1,00; Note 2–4: g+0,49 (Grenze) … g−0,5; Note 5: `five_best` (Default 4,5, knapp unter der 4) … 5,00 (ab `five_floor_percent` abwärts, Default 0 %). Gerundet ergibt sich immer die Note der Arbeit. Ohne Punkte gilt die Note selbst. HÜ/Überprüfungen: Kommanote aus dem Prozentwert (Standardschlüssel).
+- **Median**: jede Arbeit trägt Bereichsgewicht / Anzahl Arbeiten im Bereich; Mitarbeit, Überprüfungen, HÜ je ein Wert. Liegt die Hälfte genau zwischen zwei Werten → deren Mittel.
+- **6er-Regel** (nur Mittel): `six_below_percent` > 0 → Fünfer mit weniger Prozent zählen im Mittel als 6 (`sixCount`); Frühwarnungsregeln („Schularbeit mit 5“) sehen weiter die echte Note. 0 = aus (Default).
+- Neue Felder über `PUT /courses/{id}/weights` (`gradeMethod`, `fiveBest` 4,5–5, `fiveFloorPercent`/`sixBelowPercent` 0–100). Defaults ändern bestehende Vorschläge nicht. CI-Smoke-Test-Abschnitt „Gewichteter Median + 6er-Regel“.
+
 ### Mündliche Prüfung (14.12.2026)
 - Neuer Arbeitstyp `muendlich` („Mündliche Prüfung") + Notenart `muendliche_pruefungen` („Mündliche Prüfungen") mit eigener Gewichtung (Default 10 %, Migration `Version0015Date20261214234500`, Spalte `weight_muendliche_pruefungen`). Zählt im Notenvorschlag wie eine eigene Area (Normalisierung auf aktive Bereiche unverändert); Frühwarnung unverändert (nur über den Gesamtdurchschnitt). `grade_types` NULL = alle → bestehende Kurse erhalten die Art automatisch. Badge-Label/Fallback: `grades.ts` (`assessmentBadgeClass` für unbekannte Keys).
 

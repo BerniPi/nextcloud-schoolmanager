@@ -5,7 +5,7 @@ import { parseThreshold } from '../../utils/assessment-grade';
 import { formatDateDe, formatNumber, gradeLabel } from '../../utils/grades';
 import { createSaveQueue, hasBadInput } from '../../utils/save-queue';
 import SaveStatus from './SaveStatus.vue';
-import type { Course, CourseStudentEvaluation, CourseWeights, CustomGradeType, EarlyWarningRow, EvaluationHomework, GradeEvaluation, GradeType } from '../../types';
+import type { Course, CourseStudentEvaluation, CourseWeights, CustomGradeType, EarlyWarningRow, EvaluationHomework, GradeEvaluation, GradeMethod, GradeType } from '../../types';
 
 interface FinalGradeDraft {
   manualGrade: string;
@@ -33,6 +33,49 @@ const weightsDraft = reactive<Record<SystemWeightKey, string | number>>({
 });
 /** Gewichtung je eigener Notenart (typeKey => Eingabe). */
 const customWeightsDraft = reactive<Record<string, string | number>>({});
+
+/** Berechnung des Notenvorschlags (je Kurs). */
+const gradeMethodDraft = ref<GradeMethod>('mean');
+type OptionKey = 'fiveBest' | 'fiveFloorPercent' | 'sixBelowPercent';
+interface OptionField {
+  key: OptionKey;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  hint: string;
+}
+const OPTION_FIELDS: OptionField[] = [
+  {
+    key: 'sixBelowPercent',
+    label: 'Fünfer als 6 unter (%)',
+    min: 0,
+    max: 100,
+    step: 1,
+    hint: 'Nur gewichtetes Mittel: Ein Fünfer mit weniger Punkten als dieser Anteil zählt als 6. 0 = aus.',
+  },
+  {
+    key: 'fiveBest',
+    label: 'Bester Fünfer',
+    min: 4.5,
+    max: 5,
+    step: 0.1,
+    hint: 'Nur Median: Kommanote eines Fünfers knapp unter der Grenze zur 4 (4,5–5,0).',
+  },
+  {
+    key: 'fiveFloorPercent',
+    label: 'Fix 5,0 unter (%)',
+    min: 0,
+    max: 100,
+    step: 1,
+    hint: 'Nur Median: Unter diesem Anteil der Punkte gilt fix 5,0; darüber steigt die Kommanote bis zum besten Fünfer.',
+  },
+];
+const optionsDraft = reactive<Record<OptionKey, string | number>>({
+  fiveBest: '4.5',
+  fiveFloorPercent: '0',
+  sixBelowPercent: '0',
+});
 // Eingeklappt; der Zustand bleibt beim Neuladen nach dem Speichern erhalten.
 const warningsOpen = ref(false);
 const weightsOpen = ref(false);
@@ -112,7 +155,45 @@ function syncWeightsDraft(ev: GradeEvaluation) {
   for (const customType of props.course.customGradeTypes) {
     customWeightsDraft[customType.typeKey] = String(ev.weights.customWeights[customType.typeKey] ?? customType.weight);
   }
+  gradeMethodDraft.value = ev.gradeOptions.gradeMethod;
+  for (const field of OPTION_FIELDS) optionsDraft[field.key] = String(ev.gradeOptions[field.key]);
 }
+
+function saveGradeMethod() {
+  if (!evaluation.value) return;
+  const value = gradeMethodDraft.value;
+  if (value === evaluation.value.gradeOptions.gradeMethod) return;
+  void saveCourseSetting('gradeMethod', () => evaluation.value?.gradeOptions.gradeMethod === value, { gradeMethod: value });
+}
+
+function saveOption(field: OptionField, event: Event) {
+  if (!evaluation.value) return;
+  const value = hasBadInput(event) ? null : parseThreshold(optionsDraft[field.key]);
+  if (value === null || value < field.min || value > field.max) {
+    queue.fail(field.key, `${field.label}: Bitte einen Wert von ${formatNumber(field.min, 1)} bis ${formatNumber(field.max, 0)} angeben.`);
+    return;
+  }
+  if (value === evaluation.value.gradeOptions[field.key]) {
+    queue.clear(field.key);
+    return;
+  }
+  void saveCourseSetting(field.key, () => evaluation.value?.gradeOptions[field.key] === value, { [field.key]: value });
+}
+
+/** Speichert eine Kurs-Einstellung und erneuert nur die Auswertung (Eingaben und Fokus bleiben). */
+function saveCourseSetting(key: string, unchanged: () => boolean, payload: Parameters<typeof api.updateCourseWeights>[1]) {
+  const courseId = props.course.id;
+  return queue.enqueue(key, async () => {
+    if (props.course.id === courseId && unchanged()) return;
+    await api.updateCourseWeights(courseId, payload);
+    const res = await api.getGradeEvaluation(courseId);
+    if (props.course.id === courseId) evaluation.value = res.evaluation;
+  });
+}
+
+const methodLabel = computed(() =>
+  evaluation.value?.gradeOptions.gradeMethod === 'median' ? 'gewichteter Median' : 'gewichtetes Mittel',
+);
 
 function savedFinalGrade(student: CourseStudentEvaluation): FinalGradeDraft {
   const grade = student.finalGrade?.manualGrade;
@@ -330,7 +411,8 @@ const weightsSum = computed(() => {
           <p class="sm-muted" style="margin: 0; font-size: 13px">
             Semester {{ evaluation?.suggestedSemester ?? '…' }} (automatisch aus dem Schuljahr bestimmt) ·
             Erste Semesterhälfte endet am {{ formatDateDe(evaluation?.firstSemesterEnd) }}.
-            Der Notenvorschlag gewichtet nur die Bereiche, für die Daten vorliegen.
+            Notenvorschlag: {{ methodLabel }} (unten unter „Gewichtung &amp; Berechnung“ umstellbar); es zählen nur
+            Bereiche, für die Daten vorliegen.
           </p>
         </div>
         <a class="sm-btn sm-btn-sm" :href="api.gradeExportUrl(course.id)">
@@ -373,7 +455,7 @@ const weightsSum = computed(() => {
                 <th v-if="hasType('mitarbeit')" title="Mitarbeit-Score 1–5 (3,0 = neutral)">Mitarbeit</th>
                 <th v-if="hasType('ueberpruefungen')" title="Überprüfungen über Notenschlüssel">Überpr.</th>
                 <th v-if="hasType('hausuebungen')" title="Hausübungen über Notenschlüssel (bewertete Runden)">HÜ</th>
-                <th title="Gewichteter rechnerischer Schnitt">Berechnet</th>
+                <th :title="`Grundlage des Vorschlags: ${methodLabel}; darunter zum Vergleich die andere Methode`">Berechnet</th>
                 <th title="Gerundeter Notenvorschlag (1–5)">Vorschlag</th>
                 <th>Frühwarnung</th>
                 <th style="width: 90px">Endnote</th>
@@ -405,6 +487,20 @@ const weightsSum = computed(() => {
                 </td>
                 <td>
                   <strong>{{ formatNumber(student.breakdown.calculatedAverage, 2) }}</strong>
+                  <div class="sm-muted" style="font-size: 11px; white-space: nowrap">
+                    <template v-if="student.breakdown.gradeMethod === 'median'">
+                      Mittel {{ formatNumber(student.breakdown.meanAverage, 2) }}
+                    </template>
+                    <template v-else>Median {{ formatNumber(student.breakdown.medianAverage, 2) }}</template>
+                  </div>
+                  <div
+                    v-if="student.breakdown.sixCount > 0"
+                    class="sm-muted"
+                    style="font-size: 11px; white-space: nowrap"
+                    title="Fünfer unter der eingestellten Grenze zählen im Mittel als 6"
+                  >
+                    {{ student.breakdown.sixCount }}× als 6 gezählt
+                  </div>
                   <div class="sm-muted" style="font-size: 11px">
                     {{ formatNumber(student.breakdown.activeWeight, 0) }} % Gewicht aktiv
                   </div>
@@ -539,9 +635,45 @@ const weightsSum = computed(() => {
       <!-- Gewichtung -->
       <details class="sm-card" :open="weightsOpen" @toggle="weightsOpen = ($event.target as HTMLDetailsElement).open">
         <summary style="cursor: pointer">
-          <h3 style="display: inline; margin: 0; font-size: 16px">Gewichtung der Bereiche</h3>
+          <h3 style="display: inline; margin: 0; font-size: 16px">Gewichtung &amp; Berechnung</h3>
         </summary>
         <div style="height: 10px"></div>
+        <div class="sm-field">
+          <label>Notenvorschlag berechnen als</label>
+          <div class="sm-flex-gap" style="flex-wrap: wrap; gap: 6px 18px">
+            <label style="display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: normal; cursor: pointer">
+              <input v-model="gradeMethodDraft" type="radio" value="mean" @change="saveGradeMethod" />
+              Gewichtetes Mittel
+            </label>
+            <label style="display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: normal; cursor: pointer">
+              <input v-model="gradeMethodDraft" type="radio" value="median" @change="saveGradeMethod" />
+              Gewichteter Median
+            </label>
+          </div>
+          <p class="sm-muted" style="font-size: 12px; margin: 6px 0 0">
+            Median: Jede Arbeit geht mit einer Kommanote aus ihren Punkten ein (z. B. knapper Zweier 2,49, voller Einser
+            1,00) und trägt einen gleichen Anteil am Gewicht ihres Bereichs; Mitarbeit, Überprüfungen und HÜ zählen je als
+            ein Wert. Die Kommanoten dienen nur der Reihung, Schüler sehen sie nicht.
+          </p>
+        </div>
+        <div class="sm-flex-gap" style="flex-wrap: wrap; margin-bottom: 10px">
+          <div v-for="field in OPTION_FIELDS" :key="field.key" class="sm-field" style="width: 170px" :title="field.hint">
+            <label>{{ field.label }}</label>
+            <input
+              v-model="optionsDraft[field.key]"
+              type="number"
+              :min="field.min"
+              :max="field.max"
+              :step="field.step"
+              class="sm-input"
+              :aria-label="field.hint"
+              @keydown.enter.prevent="saveOption(field, $event)"
+              @blur="saveOption(field, $event)"
+            />
+            <p class="sm-muted" style="font-size: 11px; margin: 4px 0 0">{{ field.hint }}</p>
+          </div>
+        </div>
+        <label style="margin-bottom: 4px">Gewichtung der Bereiche</label>
         <div class="sm-flex-gap" style="flex-wrap: wrap; margin-bottom: 10px">
           <div v-for="field in weightFields" :key="field.key" class="sm-field" style="width: 150px">
             <label>{{ field.label }} (%)</label>

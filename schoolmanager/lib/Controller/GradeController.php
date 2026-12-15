@@ -110,6 +110,31 @@ class GradeController extends Controller {
 			$course->setWeightHomework((float)$this->request->getParam('weightHomework'));
 		}
 
+		// Berechnungsart + Kommanoten-Einstellungen (gewichteter Median, 6er-Regel).
+		$gradeMethod = $this->request->getParam('gradeMethod', null);
+		if ($gradeMethod !== null) {
+			if ($gradeMethod !== Course::GRADE_METHOD_MEAN && $gradeMethod !== Course::GRADE_METHOD_MEDIAN) {
+				return new JSONResponse(['error' => 'Unbekannte Berechnungsart.'], Http::STATUS_BAD_REQUEST);
+			}
+			$course->setGradeMethod($gradeMethod);
+		}
+		$optionRanges = [
+			'fiveBest' => [4.5, 5.0, 'Die Kommanote des besten Fünfers muss zwischen 4,5 und 5,0 liegen.'],
+			'fiveFloorPercent' => [0.0, 100.0, 'Die Untergrenze für Nicht genügend muss zwischen 0 und 100 % liegen.'],
+			'sixBelowPercent' => [0.0, 100.0, 'Die Grenze für die 6 muss zwischen 0 und 100 % liegen (0 = aus).'],
+		];
+		foreach ($optionRanges as $key => [$min, $max, $message]) {
+			$raw = $this->request->getParam($key, null);
+			if ($raw === null) {
+				continue;
+			}
+			if (!is_numeric($raw) || (float)$raw < $min || (float)$raw > $max) {
+				return new JSONResponse(['error' => $message], Http::STATUS_BAD_REQUEST);
+			}
+			$setter = 'set' . ucfirst($key);
+			$course->$setter((float)$raw);
+		}
+
 		$customWeightsRaw = $this->request->getParam('customWeights', null);
 		if ($customWeightsRaw !== null) {
 			if (!is_array($customWeightsRaw)) {

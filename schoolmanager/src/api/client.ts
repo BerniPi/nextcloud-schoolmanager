@@ -12,6 +12,7 @@ import type {
   CustomGradeTypeTemplate,
   CsvImportResult,
   GradeEvaluation,
+  GradeOptions,
   GradeScaleThreshold,
   GradingPolicy,
   GradingScaleTemplate,
@@ -437,7 +438,7 @@ export const api = {
       gradeLabels: Record<number, string>;
       gradingScaleTemplates: GradingScaleTemplate[];
     }>(`/api/v1/courses/${courseId}/grade-evaluation`),
-  updateCourseWeights: (courseId: number, weights: Partial<CourseWeights>) =>
+  updateCourseWeights: (courseId: number, weights: Partial<CourseWeights & GradeOptions>) =>
     requestJson<{ course: Course }>(`/api/v1/courses/${courseId}/weights`, {
       method: 'PUT',
       body: JSON.stringify(weights),

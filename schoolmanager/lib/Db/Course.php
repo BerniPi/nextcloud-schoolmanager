@@ -31,6 +31,13 @@ use OCP\AppFramework\Db\Entity;
  * @method void setAiPrompt(?string $aiPrompt)
  * @method string|null getGradeTypes()
  * @method void setGradeTypes(?string $gradeTypes)
+ * @method string getGradeMethod()
+ * @method float getFiveBest()
+ * @method void setFiveBest(float $value)
+ * @method float getFiveFloorPercent()
+ * @method void setFiveFloorPercent(float $value)
+ * @method float getSixBelowPercent()
+ * @method void setSixBelowPercent(float $value)
  * @method int getCreatedAt()
  * @method void setCreatedAt(int $createdAt)
  */
@@ -50,7 +57,18 @@ class Course extends Entity {
 	protected float $weightMuendlichePruefungen = 10.0;
 	protected ?string $aiPrompt = null;
 	protected ?string $gradeTypes = null;
+	/** Notenvorschlag: 'mean' (gewichtetes Mittel) oder 'median' (gewichteter Median über Kommanoten). */
+	protected string $gradeMethod = self::GRADE_METHOD_MEAN;
+	/** Kommanote des besten Fünfers (knapp unter der Grenze zur 4), 4,5–5,0. */
+	protected float $fiveBest = 4.5;
+	/** Unter diesem Prozentsatz gilt fix 5,0 (0 = Spanne reicht bis 0 Punkte). */
+	protected float $fiveFloorPercent = 0.0;
+	/** Mittel: Fünfer unter diesem Prozentsatz zählen als 6 (0 = aus). */
+	protected float $sixBelowPercent = 0.0;
 	protected int $createdAt = 0;
+
+	public const GRADE_METHOD_MEAN = 'mean';
+	public const GRADE_METHOD_MEDIAN = 'median';
 
 	public function __construct() {
 		$this->addType('id', 'integer');
@@ -60,7 +78,29 @@ class Course extends Entity {
 		$this->addType('weightObservations', 'float');
 		$this->addType('weightHomework', 'float');
 		$this->addType('weightMuendlichePruefungen', 'float');
+		$this->addType('fiveBest', 'float');
+		$this->addType('fiveFloorPercent', 'float');
+		$this->addType('sixBelowPercent', 'float');
 		$this->addType('createdAt', 'integer');
+	}
+
+	public function setGradeMethod(string $method): void {
+		$method = $method === self::GRADE_METHOD_MEDIAN ? self::GRADE_METHOD_MEDIAN : self::GRADE_METHOD_MEAN;
+		// Force-Marking wie bei Assessment::setType(): der Default soll beim insert() mitgespeichert werden.
+		$this->gradeMethod = $method;
+		$this->markFieldUpdated('gradeMethod');
+	}
+
+	/**
+	 * @return array{gradeMethod: string, fiveBest: float, fiveFloorPercent: float, sixBelowPercent: float}
+	 */
+	public function getGradeOptions(): array {
+		return [
+			'gradeMethod' => $this->getGradeMethod() === self::GRADE_METHOD_MEDIAN ? self::GRADE_METHOD_MEDIAN : self::GRADE_METHOD_MEAN,
+			'fiveBest' => (float)$this->getFiveBest(),
+			'fiveFloorPercent' => (float)$this->getFiveFloorPercent(),
+			'sixBelowPercent' => (float)$this->getSixBelowPercent(),
+		];
 	}
 
 	/**
@@ -102,6 +142,7 @@ class Course extends Entity {
 			'weightMuendlichePruefungen' => $this->getWeightMuendlichePruefungen(),
 			'aiPrompt' => $this->getAiPrompt(),
 			'gradeTypes' => $this->getGradeTypeList(),
+			...$this->getGradeOptions(),
 			'createdAt' => $this->getCreatedAt(),
 		];
 	}
