@@ -50,12 +50,10 @@ const moduleTabs = computed(() => {
   const tabs: Array<{ id: CourseModuleTab; label: string }> = [];
   if (types.includes('hausuebungen')) tabs.push({ id: 'hausuebungen', label: 'Hausübungen' });
   if (types.includes('mitarbeit')) tabs.push({ id: 'mitarbeit', label: 'Mitarbeit' });
-  const examParts: string[] = [];
-  if (types.includes('tests')) examParts.push('Tests');
-  if (types.includes('schularbeiten')) examParts.push('Schularbeiten');
-  if (types.includes('muendliche_pruefungen')) examParts.push('Mündliche Prüfungen');
-  if (examParts.length > 0) {
-    tabs.push({ id: 'tests', label: examParts.join(' & ') });
+  // Tests, Schularbeiten, mündliche Prüfungen und eigene Notenarten teilen sich den Reiter „Arbeiten“.
+  const hasExams = types.includes('tests') || types.includes('schularbeiten') || types.includes('muendliche_pruefungen');
+  if (hasExams || (selectedCourse.value?.customGradeTypes.length ?? 0) > 0) {
+    tabs.push({ id: 'tests', label: 'Arbeiten' });
   }
   if (types.includes('ueberpruefungen')) tabs.push({ id: 'ueberpruefungen', label: 'Überprüfungen' });
   tabs.push({ id: 'noten', label: 'Noten & Frühwarnung' });
@@ -171,13 +169,13 @@ async function loadRounds() {
 
 function handleCourseCreated(course: Course) {
   emit('courseCreated', course);
-  successMsg.value = `Kurs „${course.groupDisplayName} ${course.subject}“ (${course.studentCount} Schüler) angelegt.`;
+  successMsg.value = `Unterricht „${course.groupDisplayName} ${course.subject}“ (${course.studentCount} Schüler) angelegt.`;
 }
 
 async function deleteSelectedCourse() {
   if (!selectedCourse.value) return;
   const course = selectedCourse.value;
-  if (!confirm(`Kurs „${course.groupDisplayName} · ${course.subject}“ inkl. aller Hausübungen und Abgaben wirklich löschen?`)) {
+  if (!confirm(`Unterricht „${course.groupDisplayName} · ${course.subject}“ inkl. aller Hausübungen und Abgaben wirklich löschen?`)) {
     return;
   }
   error.value = null;
@@ -187,9 +185,9 @@ async function deleteSelectedCourse() {
     splitViewStudentUid.value = null;
     submissions.value = [];
     emit('courseDeleted', course.id);
-    successMsg.value = `Kurs „${course.groupDisplayName} · ${course.subject}“ gelöscht.`;
+    successMsg.value = `Unterricht „${course.groupDisplayName} · ${course.subject}“ gelöscht.`;
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Kurs konnte nicht gelöscht werden.';
+    error.value = e instanceof Error ? e.message : 'Unterricht konnte nicht gelöscht werden.';
   }
 }
 
@@ -570,17 +568,17 @@ function handleAiRulesSaved(course: Course) {
     />
 
     <template v-else-if="loadingCourses">
-      <div class="sm-card sm-muted">Lade Kurse …</div>
+      <div class="sm-card sm-muted">Lade Unterricht …</div>
     </template>
 
     <template v-else-if="!selectedCourse">
       <div class="sm-card">
         <h2 style="margin: 0 0 8px; font-size: 19px">Willkommen bei SchoolManager</h2>
         <p class="sm-muted" style="margin: 0 0 14px">
-          Lege deinen ersten Kurs (Klasse/Gruppe + Fach) an, um Hausübungen zu stellen und Abgaben einzusammeln.
+          Lege deinen ersten Unterricht (Klasse/Gruppe + Fach) an, um Hausübungen zu stellen und Abgaben einzusammeln.
         </p>
         <button class="sm-btn sm-btn-primary" @click="openCreateCourseModal">
-          + Ersten Kurs anlegen
+          + Ersten Unterricht anlegen
         </button>
       </div>
     </template>
@@ -606,7 +604,7 @@ function handleAiRulesSaved(course: Course) {
             Schüler ({{ selectedCourse.studentCount }})
           </button>
           <button class="sm-btn sm-btn-danger sm-btn-sm" @click="deleteSelectedCourse">
-            Kurs löschen
+            Unterricht löschen
           </button>
           <button
             v-if="activeModule === 'hausuebungen' && !activeRound"

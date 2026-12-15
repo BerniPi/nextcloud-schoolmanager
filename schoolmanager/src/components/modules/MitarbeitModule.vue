@@ -163,7 +163,7 @@ const currentWeekIsPast = computed(() => {
       <template v-else>
         <div class="sm-row-between" style="margin-bottom: 10px">
           <div class="sm-muted">
-            Kurs-Summe:
+            Unterrichts-Summe:
             <strong>{{ week.totals.plus }}×</strong> Plus ·
             <strong>{{ week.totals.tilde }}</strong> Neutral ·
             <strong>{{ week.totals.minus }}</strong> Minus
@@ -186,7 +186,7 @@ const currentWeekIsPast = computed(() => {
             <tbody>
               <tr v-if="week.students.length === 0">
                 <td colspan="5" class="sm-muted" style="text-align: center; padding: 18px">
-                  Keine Schüler in diesem Kurs.
+                  Keine Schüler in diesem Unterricht.
                 </td>
               </tr>
               <tr v-for="st in week.students" :key="st.studentUid">
@@ -227,7 +227,7 @@ const currentWeekIsPast = computed(() => {
                   <span
                     v-if="st.score !== null"
                     class="sm-badge"
-                    :class="st.score >= 3.5 ? 'sm-badge-graded' : st.score >= 2.5 ? 'sm-badge-open' : 'sm-badge-missing'"
+                    :class="st.score <= 2.5 ? 'sm-badge-graded' : st.score <= 3.5 ? 'sm-badge-open' : 'sm-badge-missing'"
                     :title="`Mitarbeit-Score 1–5 (3,0 = neutral)`"
                   >
                     {{ formatNumber(st.score, 2) }}

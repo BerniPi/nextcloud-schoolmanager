@@ -13,7 +13,6 @@ import {
 import { assessmentBadgeClass, assessmentTypeLabel, formatDateDe, formatNumber } from '../../utils/grades';
 import type { AssessmentSummary, AssessmentType, Course, GradeScaleThreshold, GradingScaleTemplate } from '../../types';
 import AssessmentRoster from './AssessmentRoster.vue';
-import CustomGradeTypesModal from '../modals/CustomGradeTypesModal.vue';
 
 const props = defineProps<{
   course: Course;
@@ -28,7 +27,6 @@ const templates = ref<GradingScaleTemplate[]>([]);
 
 const activeAssessment = ref<AssessmentSummary | null>(null);
 const rosterRef = ref<InstanceType<typeof AssessmentRoster> | null>(null);
-const customTypesModal = ref<InstanceType<typeof CustomGradeTypesModal> | null>(null);
 
 const showAssessmentModal = ref(false);
 const editingAssessmentId = ref<number | null>(null);
@@ -363,12 +361,14 @@ function todayIso(): string {
 const hasTests = computed(() => props.course.gradeTypes.includes('tests'));
 const hasSchularbeiten = computed(() => props.course.gradeTypes.includes('schularbeiten'));
 const hasMuendlichePruefungen = computed(() => props.course.gradeTypes.includes('muendliche_pruefungen'));
-const moduleLabel = computed(() => {
+/** Arten, die der Reiter „Arbeiten“ in diesem Unterricht enthält (inkl. eigener Notenarten). */
+const moduleTypesLabel = computed(() => {
   const parts: string[] = [];
-  if (hasTests.value) parts.push('Tests');
   if (hasSchularbeiten.value) parts.push('Schularbeiten');
+  if (hasTests.value) parts.push('Tests');
   if (hasMuendlichePruefungen.value) parts.push('Mündliche Prüfungen');
-  return parts.join(' & ') || 'Tests';
+  for (const customType of props.course.customGradeTypes) parts.push(customType.label);
+  return parts.join(' · ');
 });
 /** Nur angehakte Notenarten + zugewiesene eigene Notenarten; die Art einer bestehenden Arbeit bleibt wählbar. */
 const typeOptions = computed(() => {
@@ -419,7 +419,6 @@ const templateMaxPointsHint = computed(() => {
     <div v-if="error" class="sm-alert sm-alert-error">{{ error }}</div>
     <div v-if="successMsg" class="sm-alert sm-alert-success">{{ successMsg }}</div>
 
-    <CustomGradeTypesModal ref="customTypesModal" />
 
     <!-- Roster view -->
     <AssessmentRoster
@@ -437,16 +436,14 @@ const templateMaxPointsHint = computed(() => {
       <div class="sm-card">
         <div class="sm-row-between">
           <div>
-            <h3 style="margin: 0 0 4px; font-size: 17px">{{ moduleLabel }}</h3>
+            <h3 style="margin: 0 0 4px; font-size: 17px">Arbeiten</h3>
+            <p v-if="moduleTypesLabel" class="sm-muted" style="margin: 0 0 2px; font-size: 13px">{{ moduleTypesLabel }}</p>
             <p class="sm-muted" style="margin: 0; font-size: 13px">
               Punkte eintragen → Note wird automatisch per Notenschlüssel berechnet. Rücklauf: unterschriebene
               Arbeiten bis zur Frist zurückverfolgen.
             </p>
           </div>
           <div class="sm-flex-gap">
-            <button type="button" class="sm-btn sm-btn-sm" @click="customTypesModal?.open()">
-              Eigene Notenarten
-            </button>
             <button type="button" class="sm-btn sm-btn-primary sm-btn-sm" @click="openCreateModal">
               + Neue Arbeit
             </button>

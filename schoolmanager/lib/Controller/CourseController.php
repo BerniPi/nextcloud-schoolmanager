@@ -99,7 +99,7 @@ class CourseController extends Controller {
 	public function create(): JSONResponse {
 		$uid = $this->userSession->getUser()?->getUID() ?? '';
 		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
-			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Kurse anlegen.'], Http::STATUS_FORBIDDEN);
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Unterricht anlegen.'], Http::STATUS_FORBIDDEN);
 		}
 
 		$className = trim((string)($this->request->getParam('className') ?? $this->request->getParam('groupId', '')));
@@ -166,7 +166,7 @@ class CourseController extends Controller {
 
 		$course = $this->courseMapper->findById($id);
 		if ($course === null || $course->getTeacherUid() !== $uid) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
 		$rawStudentUids = $this->request->getParam('studentUids', []);
@@ -191,12 +191,12 @@ class CourseController extends Controller {
 	public function destroy(int $id): JSONResponse {
 		$uid = $this->userSession->getUser()?->getUID() ?? '';
 		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
-			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Kurse löschen.'], Http::STATUS_FORBIDDEN);
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Unterricht löschen.'], Http::STATUS_FORBIDDEN);
 		}
 
 		$course = $this->courseMapper->findById($id);
 		if ($course === null || $course->getTeacherUid() !== $uid) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
 		$rounds = $this->roundMapper->findByCourseIds([$course->getId()]);
@@ -262,12 +262,12 @@ class CourseController extends Controller {
 	public function materials(int $id): JSONResponse {
 		$uid = $this->userSession->getUser()?->getUID() ?? '';
 		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
-			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Kursmaterialien abrufen.'], Http::STATUS_FORBIDDEN);
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Unterrichtsmaterialien abrufen.'], Http::STATUS_FORBIDDEN);
 		}
 
 		$course = $this->courseMapper->findById($id);
 		if ($course === null || $course->getTeacherUid() !== $uid) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
 		try {
@@ -285,12 +285,12 @@ class CourseController extends Controller {
 	public function downloadMaterial(int $id): DataDownloadResponse|JSONResponse {
 		$uid = $this->userSession->getUser()?->getUID() ?? '';
 		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
-			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Kursmaterialien laden.'], Http::STATUS_FORBIDDEN);
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Unterrichtsmaterialien laden.'], Http::STATUS_FORBIDDEN);
 		}
 
 		$course = $this->courseMapper->findById($id);
 		if ($course === null || $course->getTeacherUid() !== $uid) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
 		$name = trim((string)$this->request->getParam('name', ''));
@@ -312,7 +312,7 @@ class CourseController extends Controller {
 
 		$course = $this->courseMapper->findById($id);
 		if ($course === null || $course->getTeacherUid() !== $uid) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
 		$gradeTypes = Course::normalizeGradeTypes($this->request->getParam('gradeTypes', null));
@@ -355,12 +355,12 @@ class CourseController extends Controller {
 	public function updateAiPrompt(int $id): JSONResponse {
 		$uid = $this->userSession->getUser()?->getUID() ?? '';
 		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
-			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Kurs-Regeln ändern.'], Http::STATUS_FORBIDDEN);
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Unterrichts-Regeln ändern.'], Http::STATUS_FORBIDDEN);
 		}
 
 		$course = $this->courseMapper->findById($id);
 		if ($course === null || $course->getTeacherUid() !== $uid) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
 		$raw = trim((string)$this->request->getParam('aiPrompt', ''));

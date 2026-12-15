@@ -8,6 +8,7 @@ import { reactive, ref } from 'vue';
 import { api } from '../../api/client';
 import type { ClassGroup, Course, CustomGradeTypeTemplate, GradeType } from '../../types';
 import GradeTypePicker from './GradeTypePicker.vue';
+import NewCustomGradeTypeForm from './NewCustomGradeTypeForm.vue';
 import StudentPicker from './StudentPicker.vue';
 
 const props = defineProps<{
@@ -52,6 +53,12 @@ async function loadCustomTemplates() {
   }
 }
 
+/** Hier angelegte Notenart gilt sofort für den neuen Unterricht. */
+function onCustomCreated(template: CustomGradeTypeTemplate, templates: CustomGradeTypeTemplate[]) {
+  customTemplates.value = templates;
+  if (!selectedCustom.value.includes(template.id)) selectedCustom.value.push(template.id);
+}
+
 function onGroupChange(groupId: string) {
   // Komfort: Bei Auswahl einer Klasse die Bezeichnung vorbefüllen,
   // falls das Feld noch leer ist (wie bisher im Eltern-View).
@@ -84,7 +91,7 @@ async function createCourse() {
     show.value = false;
     emit('created', res.course);
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Kurs konnte nicht angelegt werden.';
+    error.value = e instanceof Error ? e.message : 'Unterricht konnte nicht angelegt werden.';
   } finally {
     creating.value = false;
   }
@@ -96,7 +103,7 @@ defineExpose({ open });
 <template>
   <div v-if="show" class="sm-modal-backdrop" @click.self="show = false">
     <div class="sm-modal" style="max-width: 620px">
-      <h2>Neuen Kurs anlegen</h2>
+      <h2>Neuen Unterricht anlegen</h2>
       <form @submit.prevent="createCourse">
         <div v-if="error" class="sm-alert sm-alert-error" style="margin-bottom: 12px; padding: 8px 10px; font-size: 13px">
           {{ error }}
@@ -125,9 +132,9 @@ defineExpose({ open });
 
         <GradeTypePicker v-model="gradeTypes" />
 
-        <div v-if="customTemplates.length > 0" class="sm-field">
+        <div class="sm-field">
           <label>Eigene Notenarten (optional)</label>
-          <div class="sm-flex-gap" style="flex-wrap: wrap; gap: 6px 18px">
+          <div v-if="customTemplates.length > 0" class="sm-flex-gap" style="flex-wrap: wrap; gap: 6px 18px; margin-bottom: 10px">
             <label
               v-for="template in customTemplates"
               :key="template.id"
@@ -137,6 +144,7 @@ defineExpose({ open });
               {{ template.label }} ({{ template.weight }} %)
             </label>
           </div>
+          <NewCustomGradeTypeForm @created="onCustomCreated" />
         </div>
 
         <div class="sm-field">
@@ -158,7 +166,7 @@ defineExpose({ open });
             class="sm-btn sm-btn-primary"
             :disabled="creating || selectedUids.length === 0"
           >
-            {{ creating ? 'Speichern …' : 'Kurs anlegen' }}
+            {{ creating ? 'Speichern …' : 'Unterricht anlegen' }}
           </button>
         </div>
       </form>

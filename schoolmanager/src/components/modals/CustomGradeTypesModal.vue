@@ -10,6 +10,10 @@ import { api } from '../../api/client';
 import { formatNumber } from '../../utils/grades';
 import type { CustomGradeTypeTemplate } from '../../types';
 
+const emit = defineEmits<{
+  (e: 'changed', templates: CustomGradeTypeTemplate[]): void;
+}>();
+
 const show = ref(false);
 const loading = ref(false);
 const saving = ref(false);
@@ -64,6 +68,7 @@ async function save() {
   try {
     const res = await api.saveCustomGradeType({ label, weight, typeKey: form.typeKey || undefined });
     templates.value = res.templates;
+    emit('changed', res.templates);
     resetForm();
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Notenart konnte nicht gespeichert werden.';
@@ -73,12 +78,13 @@ async function save() {
 }
 
 async function remove(template: CustomGradeTypeTemplate) {
-  if (!confirm(`Notenart „${template.label}“ wirklich löschen? Bereits zugewiesene Kurse behalten ihre Zuweisung.`)) {
+  if (!confirm(`Notenart „${template.label}“ wirklich löschen? Bereits zugewiesener Unterricht behält seine Zuweisung.`)) {
     return;
   }
   try {
     const res = await api.deleteCustomGradeType(template.id);
     templates.value = res.templates;
+    emit('changed', res.templates);
     if (form.typeKey === template.id) {
       resetForm();
     }
@@ -95,8 +101,8 @@ defineExpose({ open });
     <div class="sm-modal" style="max-width: 560px">
       <h2>Eigene Notenarten</h2>
       <p class="sm-muted" style="font-size: 13px; margin-top: 0">
-        Vorlagen mit freiem Namen und Default-Gewichtung (in %). Bei der Zuweisung zu einem Kurs wird die Vorlage
-        kopiert – spätere Änderungen an einer Vorlage wirken nicht mehr auf bestehende Kurse.
+        Vorlagen mit freiem Namen und Default-Gewichtung (in %). Bei der Zuweisung zu einem Unterricht wird die Vorlage
+        kopiert – spätere Änderungen an einer Vorlage wirken nicht mehr auf bestehenden Unterricht.
       </p>
       <div v-if="error" class="sm-alert sm-alert-error" style="margin-bottom: 12px; padding: 8px 10px; font-size: 13px">
         {{ error }}
@@ -104,7 +110,7 @@ defineExpose({ open });
 
       <div v-if="loading" class="sm-muted" style="font-size: 13px">Lade Vorlagen …</div>
       <div v-else-if="templates.length === 0" class="sm-muted" style="font-size: 13px">
-        Noch keine eigenen Notenarten. Unten anlegen und danach im Kurs-Dialog („Notenarten“) zuweisen.
+        Noch keine eigenen Notenarten. Unten anlegen und danach im Unterrichts-Dialog („Notenarten“) zuweisen.
       </div>
       <ul v-else style="margin: 0 0 16px; padding-left: 18px; font-size: 13px">
         <li v-for="template in templates" :key="template.id" style="margin-bottom: 6px">

@@ -66,7 +66,7 @@ defineExpose({ open });
     <div class="sm-modal" style="max-width: 640px">
       <h2>KI-Korrekturregeln</h2>
       <p class="sm-muted" style="margin: 0 0 12px; font-size: 13px">
-        Reihenfolge: <strong>1. Kurs-Regeln</strong> (falls ausgefüllt) → <strong>2. Deine Standard-Regeln</strong> → <strong>3. Schul-Standard</strong>.
+        Reihenfolge: <strong>1. Unterrichts-Regeln</strong> (falls ausgefüllt) → <strong>2. Deine Standard-Regeln</strong> → <strong>3. Schul-Standard</strong>.
         Das JSON-Ausgabeformat wird automatisch ergänzt.
       </p>
 
@@ -77,7 +77,7 @@ defineExpose({ open });
       <div v-if="loading" class="sm-muted">Lade Regeln …</div>
       <form v-else @submit.prevent="save">
         <div class="sm-field">
-          <label>Regeln nur für diesen Kurs ({{ course.groupDisplayName }} · {{ course.subject }})</label>
+          <label>Regeln nur für diesen Unterricht ({{ course.groupDisplayName }} · {{ course.subject }})</label>
           <textarea
             v-model="courseAiPromptDraft"
             class="sm-textarea"
@@ -87,7 +87,7 @@ defineExpose({ open });
         </div>
 
         <div class="sm-field">
-          <label>Meine Standard-Regeln (für alle meine Kurse ohne eigene Kurs-Regel)</label>
+          <label>Meine Standard-Regeln (für jeden Unterricht ohne eigene Unterrichts-Regel)</label>
           <textarea
             v-model="teacherAiPromptDraft"
             class="sm-textarea"

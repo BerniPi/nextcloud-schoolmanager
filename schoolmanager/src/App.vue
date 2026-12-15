@@ -91,20 +91,20 @@ function handleCourseDeleted(courseId: number) {
 
       <div class="sm-nav-section">
         <div class="sm-nav-section-header">
-          <span class="sm-nav-section-title">Meine Kurse</span>
+          <span class="sm-nav-section-title">Mein Unterricht</span>
           <button
             type="button"
             class="sm-btn sm-btn-sm"
-            title="Neuen Kurs anlegen"
+            title="Neuen Unterricht anlegen"
             @click="openCreateCourseFromSidebar"
           >
-            + Kurs
+            + Unterricht
           </button>
         </div>
 
-        <div v-if="loadingCourses" class="sm-muted" style="padding: 6px 8px">Lade Kurse …</div>
+        <div v-if="loadingCourses" class="sm-muted" style="padding: 6px 8px">Lade Unterricht …</div>
         <div v-else-if="courses.length === 0" class="sm-muted" style="padding: 6px 8px">
-          Noch kein Kurs angelegt.
+          Noch kein Unterricht angelegt.
         </div>
         <button
           v-for="c in courses"

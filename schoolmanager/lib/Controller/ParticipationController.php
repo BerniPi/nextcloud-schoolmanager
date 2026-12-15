@@ -74,7 +74,7 @@ class ParticipationController extends Controller {
 		$commentOnly = filter_var($this->request->getParam('commentOnly', false), FILTER_VALIDATE_BOOLEAN);
 
 		if ($studentUid === '' || !$this->courseStudentMapper->isStudentInCourse($course->getId(), $studentUid)) {
-			return new JSONResponse(['error' => 'Schüler gehört nicht zu diesem Kurs.'], Http::STATUS_BAD_REQUEST);
+			return new JSONResponse(['error' => 'Schüler gehört nicht zu diesem Unterricht.'], Http::STATUS_BAD_REQUEST);
 		}
 
 		$date = $this->resolveDateParam();
@@ -191,7 +191,7 @@ class ParticipationController extends Controller {
 
 		$course = $this->courseMapper->findById($id);
 		if ($course === null || $course->getTeacherUid() !== $uid) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		return $course;
 	}

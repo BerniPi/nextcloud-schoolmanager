@@ -48,7 +48,7 @@ const props = defineProps<{
     </div>
 
     <div v-if="gradeCourse.assessments.length === 0" class="sm-muted" style="font-size: 13px">
-      Noch keine bewerteten Schularbeiten oder Tests in diesem Kurs.
+      Noch keine bewerteten Schularbeiten oder Tests in diesem Unterricht.
     </div>
     <div v-else class="sm-table-wrap">
       <table class="sm-table">

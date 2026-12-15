@@ -250,7 +250,7 @@ class AssessmentController extends Controller {
 
 		$studentUid = trim((string)$this->request->getParam('studentUid', ''));
 		if ($studentUid === '' || !$this->courseStudentMapper->isStudentInCourse($assessment->getCourseId(), $studentUid)) {
-			return new JSONResponse(['error' => 'Schüler gehört nicht zu diesem Kurs.'], Http::STATUS_BAD_REQUEST);
+			return new JSONResponse(['error' => 'Schüler gehört nicht zu diesem Unterricht.'], Http::STATUS_BAD_REQUEST);
 		}
 
 		$pointsRaw = $this->request->getParam('points', null);
@@ -322,7 +322,7 @@ class AssessmentController extends Controller {
 		$studentUid = trim((string)$this->request->getParam('studentUid', ''));
 		$dueDate = trim((string)$this->request->getParam('dueDate', ''));
 		if ($studentUid === '' || !$this->courseStudentMapper->isStudentInCourse($assessment->getCourseId(), $studentUid)) {
-			return new JSONResponse(['error' => 'Schüler gehört nicht zu diesem Kurs.'], Http::STATUS_BAD_REQUEST);
+			return new JSONResponse(['error' => 'Schüler gehört nicht zu diesem Unterricht.'], Http::STATUS_BAD_REQUEST);
 		}
 		$parsedDue = $this->parseDate($dueDate);
 		if ($parsedDue === null) {
@@ -488,7 +488,7 @@ class AssessmentController extends Controller {
 
 		$course = $this->courseMapper->findById($id);
 		if ($course === null || $course->getTeacherUid() !== $uid) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		return $course;
 	}
@@ -509,7 +509,7 @@ class AssessmentController extends Controller {
 
 		$course = $this->courseMapper->findById($assessment->getCourseId());
 		if ($course === null || $course->getTeacherUid() !== $uid) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		return $assessment;
 	}

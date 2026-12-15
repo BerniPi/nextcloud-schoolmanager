@@ -3,7 +3,9 @@
 import { computed, ref } from 'vue';
 import { api } from '../../api/client';
 import type { Course, CustomGradeTypeTemplate, GradeType } from '../../types';
+import CustomGradeTypesModal from './CustomGradeTypesModal.vue';
 import GradeTypePicker from './GradeTypePicker.vue';
+import NewCustomGradeTypeForm from './NewCustomGradeTypeForm.vue';
 
 const emit = defineEmits<{
   (e: 'saved', course: Course): void;
@@ -61,6 +63,21 @@ async function open(selectedCourse: Course) {
   }
 }
 
+const templatesModal = ref<InstanceType<typeof CustomGradeTypesModal> | null>(null);
+
+/** Hier angelegte Notenart gilt sofort für diesen Unterricht (wird beim Speichern zugewiesen). */
+function onCustomCreated(template: CustomGradeTypeTemplate, templates: CustomGradeTypeTemplate[]) {
+  customTemplates.value = templates;
+  if (!selectedCustom.value.includes(template.id)) selectedCustom.value.push(template.id);
+}
+
+/** Nach dem Verwalten (Umbenennen/Löschen) die Vorlagen neu laden; gelöschte Vorlagen abwählen, sofern nicht zugewiesen. */
+function onTemplatesChanged(templates: CustomGradeTypeTemplate[]) {
+  customTemplates.value = templates;
+  const valid = new Set([...templates.map((t) => t.id), ...(course.value?.customGradeTypes ?? []).map((ct) => ct.typeKey)]);
+  selectedCustom.value = selectedCustom.value.filter((id) => valid.has(id));
+}
+
 async function save() {
   if (!course.value) return;
   saving.value = true;
@@ -89,9 +106,19 @@ defineExpose({ open });
       <h2>Notenarten in {{ course.groupDisplayName }} · {{ course.subject }}</h2>
       <div v-if="error" class="sm-alert sm-alert-error">{{ error }}</div>
       <GradeTypePicker v-model="gradeTypes" />
-      <div v-if="customLoaded && customOptions.length > 0" class="sm-field">
-        <label>Eigene Notenarten (Lehrkraft-Vorlagen)</label>
-        <div class="sm-flex-gap" style="flex-wrap: wrap; gap: 6px 18px">
+      <div v-if="customLoaded" class="sm-field">
+        <div class="sm-row-between">
+          <label style="margin: 0">Eigene Notenarten</label>
+          <button
+            v-if="customTemplates.length > 0"
+            type="button"
+            class="sm-btn sm-btn-sm"
+            @click="templatesModal?.open()"
+          >
+            Vorlagen verwalten …
+          </button>
+        </div>
+        <div v-if="customOptions.length > 0" class="sm-flex-gap" style="flex-wrap: wrap; gap: 6px 18px; margin-top: 6px">
           <label
             v-for="option in customOptions"
             :key="option.id"
@@ -101,9 +128,14 @@ defineExpose({ open });
             {{ option.label }} ({{ option.weight }} %)
           </label>
         </div>
+        <div style="margin-top: 10px">
+          <NewCustomGradeTypeForm @created="onCustomCreated" />
+        </div>
         <p class="sm-muted" style="font-size: 12px; margin: 6px 0 0">
-          Neu angehakte Vorlagen werden als Snapshot kopiert (Label + Gewichtung); bereits zugewiesene Arten behalten
-          ihre Gewichtung aus dem Noten-Tab. Abgewählte Arten zählen nicht mehr für den Notenvorschlag.
+          Eine hier angelegte Notenart wird gleich für diesen Unterricht angehakt und steht danach auch in anderen
+          Unterrichten zur Auswahl. Bereits zugewiesene Arten behalten ihre Gewichtung aus dem Noten-Tab; abgewählte
+          Arten zählen nicht mehr für den Notenvorschlag. Arbeiten dafür legst du bei Tests oder Schularbeiten über
+          „+ Neue Arbeit“ an.
         </p>
       </div>
       <p v-if="customLoadFailed" class="sm-muted" style="font-size: 13px">
@@ -120,5 +152,6 @@ defineExpose({ open });
         </button>
       </div>
     </div>
+    <CustomGradeTypesModal ref="templatesModal" @changed="onTemplatesChanged" />
   </div>
 </template>

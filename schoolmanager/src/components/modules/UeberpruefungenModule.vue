@@ -315,7 +315,7 @@ function todayIso(): string {
           <tbody>
             <tr v-if="observation.students.length === 0">
               <td colspan="3" class="sm-muted" style="text-align: center; padding: 14px">
-                Keine Schüler in diesem Kurs.
+                Keine Schüler in diesem Unterricht.
               </td>
             </tr>
             <tr v-for="student in observation.students" :key="student.studentUid">

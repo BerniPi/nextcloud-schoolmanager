@@ -97,7 +97,7 @@ class HueApiController extends Controller {
 		}
 		$course = $this->courseMapper->findById($round->getCourseId());
 		if ($course === null) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
 		$studentUids = $this->courseStudentMapper->findStudentUidsByCourseId($course->getId());

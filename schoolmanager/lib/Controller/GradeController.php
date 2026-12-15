@@ -152,7 +152,7 @@ class GradeController extends Controller {
 
 		$studentUid = trim((string)$this->request->getParam('studentUid', ''));
 		if ($studentUid === '' || !$this->courseStudentMapper->isStudentInCourse($course->getId(), $studentUid)) {
-			return new JSONResponse(['error' => 'Schüler gehört nicht zu diesem Kurs.'], Http::STATUS_BAD_REQUEST);
+			return new JSONResponse(['error' => 'Schüler gehört nicht zu diesem Unterricht.'], Http::STATUS_BAD_REQUEST);
 		}
 
 		$semester = (int)$this->request->getParam('semester', 1);
@@ -214,7 +214,7 @@ class GradeController extends Controller {
 
 		$studentUid = trim((string)$this->request->getParam('studentUid', ''));
 		if ($studentUid === '' || !$this->courseStudentMapper->isStudentInCourse($course->getId(), $studentUid)) {
-			return new JSONResponse(['error' => 'Schüler gehört nicht zu diesem Kurs.'], Http::STATUS_BAD_REQUEST);
+			return new JSONResponse(['error' => 'Schüler gehört nicht zu diesem Unterricht.'], Http::STATUS_BAD_REQUEST);
 		}
 
 		$reasonRaw = trim((string)$this->request->getParam('reason', ''));
@@ -334,7 +334,7 @@ class GradeController extends Controller {
 
 		$course = $this->courseMapper->findById($id);
 		if ($course === null || $course->getTeacherUid() !== $uid) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		return $course;
 	}
@@ -355,7 +355,7 @@ class GradeController extends Controller {
 
 		$course = $this->courseMapper->findById($warning->getCourseId());
 		if ($course === null || $course->getTeacherUid() !== $uid) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		return $warning;
 	}
@@ -381,7 +381,7 @@ class GradeController extends Controller {
 	private function slug(string $value): string {
 		$slug = preg_replace('/[^a-zA-Z0-9äöüÄÖÜß_-]+/u', '-', trim($value)) ?? '';
 		$slug = trim($slug, '-_');
-		return $slug !== '' ? mb_strtolower($slug) : 'kurs';
+		return $slug !== '' ? mb_strtolower($slug) : 'unterricht';
 	}
 
 	private function todayVienna(): string {

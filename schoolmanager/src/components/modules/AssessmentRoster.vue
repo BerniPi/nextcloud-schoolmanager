@@ -307,7 +307,7 @@ defineExpose({ reload: loadRoster });
       </div>
 
       <div v-if="loadingRoster" class="sm-muted">Lade Schülerliste …</div>
-      <div v-else-if="roster.length === 0" class="sm-muted">Keine Schüler in diesem Kurs.</div>
+      <div v-else-if="roster.length === 0" class="sm-muted">Keine Schüler in diesem Unterricht.</div>
 
       <div v-else class="sm-table-wrap">
         <p class="sm-muted" style="margin: 0 0 4px; font-size: 13px">

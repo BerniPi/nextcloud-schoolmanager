@@ -182,7 +182,7 @@ class ObservationController extends Controller {
 		$noteRaw = $this->request->getParam('note', null);
 
 		if ($studentUid === '' || !$this->courseStudentMapper->isStudentInCourse($observation->getCourseId(), $studentUid)) {
-			return new JSONResponse(['error' => 'Schüler gehört nicht zu diesem Kurs.'], Http::STATUS_BAD_REQUEST);
+			return new JSONResponse(['error' => 'Schüler gehört nicht zu diesem Unterricht.'], Http::STATUS_BAD_REQUEST);
 		}
 		if (!is_numeric($pointsRaw) || (float)$pointsRaw < 0 || (float)$pointsRaw > $observation->getMaxPoints()) {
 			return new JSONResponse([
@@ -219,7 +219,7 @@ class ObservationController extends Controller {
 
 		$course = $this->courseMapper->findById($id);
 		if ($course === null || $course->getTeacherUid() !== $uid) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		return $course;
 	}
@@ -240,7 +240,7 @@ class ObservationController extends Controller {
 
 		$course = $this->courseMapper->findById($observation->getCourseId());
 		if ($course === null || $course->getTeacherUid() !== $uid) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		return $observation;
 	}

@@ -116,7 +116,7 @@ class HueRoundController extends Controller {
 
 		$course = $this->courseMapper->findById($courseId);
 		if ($course === null || $course->getTeacherUid() !== $uid) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
 		if ($title === '' || mb_strlen($title) > 255) {
@@ -217,7 +217,7 @@ class HueRoundController extends Controller {
 		}
 		$course = $this->courseMapper->findById($round->getCourseId());
 		if ($course === null) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
 		if ($this->roleService->isTeacher($uid)) {
@@ -475,7 +475,7 @@ class HueRoundController extends Controller {
 		}
 		$course = $this->courseMapper->findById($round->getCourseId());
 		if ($course === null) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
 		if ($this->roleService->isTeacher($uid)) {
@@ -580,7 +580,7 @@ class HueRoundController extends Controller {
 		}
 		$course = $this->courseMapper->findById($round->getCourseId());
 		if ($course === null) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
 		$isOwnerTeacher = $this->roleService->isTeacher($uid) && $course->getTeacherUid() === $uid;
@@ -625,7 +625,7 @@ class HueRoundController extends Controller {
 		}
 		$course = $this->courseMapper->findById($round->getCourseId());
 		if ($course === null) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
 		$isOwnerTeacher = $this->roleService->isTeacher($uid) && $course->getTeacherUid() === $uid;
@@ -672,7 +672,7 @@ class HueRoundController extends Controller {
 		}
 		$course = $this->courseMapper->findById($round->getCourseId());
 		if ($course === null) {
-			return new JSONResponse(['error' => 'Kurs nicht gefunden.'], Http::STATUS_NOT_FOUND);
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
 		$studentKey = $this->studentService->resolveStudentKeyForUser($user);

@@ -348,7 +348,7 @@ const weightsSum = computed(() => {
       <div class="sm-card">
         <h3 style="margin: 0 0 8px; font-size: 16px">Notenvorschlag &amp; Endnoten (Semester {{ evaluation.suggestedSemester }})</h3>
         <div v-if="evaluation.students.length === 0" class="sm-muted" style="font-size: 13px">
-          Keine Schüler in diesem Kurs.
+          Keine Schüler in diesem Unterricht.
         </div>
         <div v-else class="sm-table-wrap">
           <table class="sm-table">
@@ -474,7 +474,7 @@ const weightsSum = computed(() => {
         </summary>
         <div style="height: 10px"></div>
         <div v-if="activeWarnings.length === 0" class="sm-muted" style="font-size: 13px">
-          Keine aktiven Frühwarnungen in diesem Kurs. Vorschläge erscheinen bei den Schülern, deren Leistung die
+          Keine aktiven Frühwarnungen in diesem Unterricht. Vorschläge erscheinen bei den Schülern, deren Leistung die
           Frühwarn-Kriterien erfüllt (Schularbeit Note 5, ≥ 2 Tests Note 5, stark negative Mitarbeit, ≥ 3 nicht
           abgegebene HÜ, Notendurchschnitt ≥ 4,5).
         </div>

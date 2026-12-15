@@ -142,7 +142,7 @@ loadStudents();
         <strong>Import abgeschlossen:</strong>
         {{ importResult.imported }} neu, {{ importResult.updated }} aktualisiert,
         {{ importResult.linked }} direkt mit M365 verknüpft, {{ importResult.skipped }} übersprungen<template v-if="importResult.migrated">,
-        bei {{ importResult.migrated }} Schülern bisherige Kurse, Abgaben und Noten übernommen</template>
+        bei {{ importResult.migrated }} Schülern bisherigen Unterricht, Abgaben und Noten übernommen</template>
         (gesamt {{ importResult.totalActive }} aktiv).
         <ul v-if="importResult.errors.length > 0" style="margin: 6px 0 0 18px">
           <li v-for="(err, idx) in importResult.errors" :key="idx">{{ err }}</li>
