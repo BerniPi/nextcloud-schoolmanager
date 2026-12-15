@@ -5,7 +5,7 @@
 	<name>SchoolManager</name>
 	<summary>Hausübungen, Abgaben und Notenverwaltung für Schulen</summary>
 	<description><![CDATA[Nextcloud-App für Lehrkräfte und Schüler: Aufgaben stellen, Abgaben sicher einsammeln, bewerten (inkl. HÜ-KI-API) und Rückmeldungen geben.]]></description>
-	<version>0.4.4</version>
+	<version>0.4.5</version>
 	<licence>agpl</licence>
 	<author>Bernhard</author>
 	<namespace>SchoolManager</namespace>
