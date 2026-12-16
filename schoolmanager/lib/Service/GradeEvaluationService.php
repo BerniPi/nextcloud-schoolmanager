@@ -250,9 +250,16 @@ class GradeEvaluationService {
 
 		$gradedPoints = [];
 		$gradedGrades = [];
+		$gradedCount = 0;
+		$absentCount = 0;
 		$gradedGradeCount = 0;
 		$negativeCount = 0;
 		foreach ($results as $result) {
+			if ($result->isAbsent()) {
+				$absentCount++;
+			} elseif ($result->getPoints() !== null || $result->getGrade() !== null) {
+				$gradedCount++;
+			}
 			if ($result->getPoints() !== null) {
 				$gradedPoints[] = $result->getPoints();
 			}
@@ -308,7 +315,8 @@ class GradeEvaluationService {
 			'gradedGradeCount' => $gradedGradeCount,
 			'needsRepeat' => $needsRepeat,
 			'totalStudents' => $studentCount,
-			'gradedCount' => count($gradedPoints),
+			'gradedCount' => $gradedCount,
+			'absentCount' => $absentCount,
 			'averagePoints' => $gradedPoints !== [] ? round(array_sum($gradedPoints) / count($gradedPoints), 1) : null,
 			'averageGrade' => $gradedGrades !== [] ? round(array_sum($gradedGrades) / count($gradedGrades), 2) : null,
 			'signedCount' => $signedCount,

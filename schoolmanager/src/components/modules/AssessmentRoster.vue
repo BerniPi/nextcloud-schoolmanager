@@ -6,7 +6,7 @@
 // Anlegen/Bearbeiten-Modal; sie löst nach einer Modal-Bearbeitung der aktiven
 // Arbeit eine Roster-Neuladung über die exponierte reload()-Methode aus.
 // ---------------------------------------------------------------------------
-import { reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
 import { gradeFromPoints, isPointScale, parseThreshold } from '../../utils/assessment-grade';
 import { assessmentBadgeClass, assessmentTypeLabel, formatDateDe, formatNumber, gradeBadgeClass, gradeLabel } from '../../utils/grades';
@@ -18,6 +18,7 @@ import type { AssessmentRosterRow, AssessmentSummary } from '../../types';
 interface GradeDraft {
   /** type="number" liefert nach dem Leeren '' statt null. */
   points: number | string | null;
+  manualGrade: number | null;
   isAbsent: boolean;
   isMadeUp: boolean;
   note: string;
@@ -32,6 +33,7 @@ const emit = defineEmits<{
   (e: 'edit', assessment: AssessmentSummary): void;
   (e: 'delete', assessment: AssessmentSummary): void;
   (e: 'createRepeat', assessment: AssessmentSummary): void;
+  (e: 'createCompensation', assessment: AssessmentSummary, row: AssessmentRosterRow): void;
   (e: 'openAssessment', assessmentId: number): void;
   (e: 'refresh'): void;
 }>();
@@ -40,6 +42,7 @@ const loadingRoster = ref(false);
 const error = ref<string | null>(null);
 const successMsg = ref<string | null>(null);
 const roster = ref<AssessmentRosterRow[]>([]);
+const absentFilter = ref<'all' | 'absent'>('all');
 const gradingDrafts = reactive<Record<string, GradeDraft>>({});
 const dueDrafts = reactive<Record<string, string>>({});
 const bulkDueDate = ref('');
@@ -64,6 +67,7 @@ async function loadRoster() {
     for (const row of res.roster) {
       gradingDrafts[row.studentUid] = {
         points: row.points,
+        manualGrade: row.points === null && !row.isAbsent ? row.grade : null,
         isAbsent: row.isAbsent,
         isMadeUp: row.isMadeUp,
         note: row.note ?? '',
@@ -96,15 +100,42 @@ function previewGrade(row: AssessmentRosterRow): number | null {
   return gradeFromPoints(points, props.assessment.maxPoints ?? 0, props.assessment.gradingScale);
 }
 
+function effectiveManualGrade(draft: GradeDraft): number | null {
+  if (draft.isAbsent || parseThreshold(draft.points) !== null) return null;
+  return draft.manualGrade;
+}
+
 function rowChanged(row: AssessmentRosterRow): boolean {
   const draft = gradingDrafts[row.studentUid];
   if (!draft) return false;
+  const rowManual = row.points === null && !row.isAbsent ? row.grade : null;
   return (
     parseThreshold(draft.points) !== row.points ||
+    effectiveManualGrade(draft) !== rowManual ||
     draft.isAbsent !== row.isAbsent ||
     draft.isMadeUp !== row.isMadeUp ||
     (draft.note ?? '') !== (row.note ?? '')
   );
+}
+
+const absentCount = computed(() =>
+  roster.value.filter((r) => gradingDrafts[r.studentUid]?.isAbsent).length,
+);
+
+const visibleRoster = computed(() =>
+  absentFilter.value === 'absent'
+    ? roster.value.filter((r) => gradingDrafts[r.studentUid]?.isAbsent)
+    : roster.value,
+);
+
+function startGradeCompensation(row: AssessmentRosterRow) {
+  const draft = gradingDrafts[row.studentUid];
+  if (!draft) return;
+  draft.isAbsent = false;
+  draft.isMadeUp = true;
+  if (draft.note.trim() === '') {
+    draft.note = 'Mündliche Kompensation';
+  }
 }
 
 async function closeRoster() {
@@ -154,11 +185,18 @@ async function sendGrade(assessmentId: number, studentUid: string) {
   const invalid = pointsError(row);
   if (invalid) throw new Error(invalid);
 
-  const sent = { points: draft.points, isAbsent: draft.isAbsent, isMadeUp: draft.isMadeUp, note: draft.note };
+  const sent = {
+    points: draft.points,
+    manualGrade: effectiveManualGrade(draft),
+    isAbsent: draft.isAbsent,
+    isMadeUp: draft.isMadeUp,
+    note: draft.note,
+  };
   try {
     const res = await api.gradeAssessment(assessmentId, {
       studentUid,
       points: sent.isAbsent ? null : parseThreshold(sent.points),
+      grade: sent.manualGrade,
       isAbsent: sent.isAbsent,
       isMadeUp: sent.isMadeUp,
       note: sent.note,
@@ -168,6 +206,9 @@ async function sendGrade(assessmentId: number, studentUid: string) {
     if (!updated) return;
     // Seither geänderte Felder nicht überschreiben.
     if (draft.points === sent.points) draft.points = updated.points;
+    if (draft.manualGrade === sent.manualGrade) {
+      draft.manualGrade = updated.points === null && !updated.isAbsent ? updated.grade : null;
+    }
     if (draft.isAbsent === sent.isAbsent) draft.isAbsent = updated.isAbsent;
     if (draft.isMadeUp === sent.isMadeUp) draft.isMadeUp = updated.isMadeUp;
     if (draft.note === sent.note) draft.note = updated.note ?? '';
@@ -357,18 +398,38 @@ defineExpose({ reload: loadRoster });
       <div v-else-if="roster.length === 0" class="sm-muted">Keine Schüler in diesem Unterricht.</div>
 
       <div v-else class="sm-table-wrap">
-        <p class="sm-muted" style="margin: 0 0 4px; font-size: 13px">
-          Enter oder ↓ springt zum nächsten Schüler, ↑ zum vorigen. Schüler werden über neue Noten sofort benachrichtigt.
-        </p>
+        <div class="sm-row-between" style="margin-bottom: 6px; gap: 8px; flex-wrap: wrap">
+          <p class="sm-muted" style="margin: 0; font-size: 13px">
+            Punkte eintragen (Note automatisch) oder ohne Punkte direkt eine Note 1–5 wählen (z. B. für mündliche Kompensation / Ersatzleistung). Enter oder ↓ springt zum nächsten Schüler.
+          </p>
+          <div v-if="absentCount > 0 || absentFilter === 'absent'" class="sm-segmented" role="group" aria-label="Schülerfilter">
+            <button
+              type="button"
+              class="sm-segmented-btn"
+              :class="{ active: absentFilter === 'all' }"
+              @click="absentFilter = 'all'"
+            >
+              Alle ({{ roster.length }})
+            </button>
+            <button
+              type="button"
+              class="sm-segmented-btn"
+              :class="{ active: absentFilter === 'absent' }"
+              @click="absentFilter = 'absent'"
+            >
+              Nur Abwesende ({{ absentCount }})
+            </button>
+          </div>
+        </div>
         <SaveStatus :queue="queue" />
         <table class="sm-table">
           <thead>
             <tr>
               <th>Schüler</th>
               <th style="width: 110px">Punkte</th>
-              <th style="width: 110px">Note</th>
+              <th style="min-width: 155px">Note</th>
               <th style="width: 90px">Abwesend</th>
-              <th style="width: 90px">Nacharbeit</th>
+              <th style="width: 115px">Nacharbeit / Ersatz</th>
               <th style="min-width: 160px">Kommentar</th>
               <th style="width: 150px">Rücklauf-Frist</th>
               <th style="width: 110px">Rücklauf</th>
@@ -376,7 +437,7 @@ defineExpose({ reload: loadRoster });
             </tr>
           </thead>
           <tbody>
-            <tr v-for="row in roster" :key="row.studentUid">
+            <tr v-for="row in visibleRoster" :key="row.studentUid">
               <td style="font-weight: 600">{{ row.displayName }}</td>
               <td>
                 <input
@@ -398,12 +459,29 @@ defineExpose({ reload: loadRoster });
                 </div>
               </td>
               <td>
-                <span
-                  v-if="gradingDrafts[row.studentUid]?.isAbsent"
-                  class="sm-badge sm-badge-missing"
-                >
-                  Entschuldigt
-                </span>
+                <template v-if="gradingDrafts[row.studentUid]?.isAbsent">
+                  <span class="sm-badge sm-badge-missing">Entschuldigt</span>
+                  <div class="sm-flex-gap" style="margin-top: 4px; gap: 4px">
+                    <button
+                      type="button"
+                      class="sm-btn sm-btn-sm"
+                      style="padding: 2px 6px; font-size: 11px"
+                      title="Abwesend aufheben und stattdessen eine Kompensationsnote (1–5) eintragen"
+                      @click="startGradeCompensation(row)"
+                    >
+                      Kompensation (Note)
+                    </button>
+                    <button
+                      type="button"
+                      class="sm-btn sm-btn-sm"
+                      style="padding: 2px 6px; font-size: 11px"
+                      title="Separate mündliche Prüfung als Kompensation anlegen"
+                      @click="$emit('createCompensation', assessment, row)"
+                    >
+                      + Mündl. Prüfung
+                    </button>
+                  </div>
+                </template>
                 <span
                   v-else-if="previewGrade(row) !== null"
                   class="sm-badge"
@@ -411,7 +489,21 @@ defineExpose({ reload: loadRoster });
                 >
                   {{ previewGrade(row) }} · {{ gradeLabel(previewGrade(row)) }}
                 </span>
-                <span v-else class="sm-muted">–</span>
+                <select
+                  v-else
+                  v-model="gradingDrafts[row.studentUid].manualGrade"
+                  class="sm-select"
+                  style="min-width: 130px; padding: 4px 6px; font-size: 13px"
+                  :aria-label="`Direkte Note für ${row.displayName}`"
+                  @change="saveGrade(row)"
+                >
+                  <option :value="null">– Note wählen –</option>
+                  <option :value="1">1 · Sehr gut</option>
+                  <option :value="2">2 · Gut</option>
+                  <option :value="3">3 · Befriedigend</option>
+                  <option :value="4">4 · Genügend</option>
+                  <option :value="5">5 · Nicht genügend</option>
+                </select>
               </td>
               <td>
                 <input

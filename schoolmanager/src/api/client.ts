@@ -385,6 +385,7 @@ export const api = {
     payload: {
       studentUid: string;
       points: number | null;
+      grade?: number | null;
       isAbsent?: boolean;
       isMadeUp?: boolean;
       note?: string;

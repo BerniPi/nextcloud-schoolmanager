@@ -11,7 +11,14 @@ import {
   validateScaleThresholds,
 } from '../../utils/assessment-grade';
 import { assessmentBadgeClass, assessmentTypeLabel, formatDateDe, formatNumber } from '../../utils/grades';
-import type { AssessmentSummary, AssessmentType, Course, GradeScaleThreshold, GradingScaleTemplate } from '../../types';
+import type {
+  AssessmentRosterRow,
+  AssessmentSummary,
+  AssessmentType,
+  Course,
+  GradeScaleThreshold,
+  GradingScaleTemplate,
+} from '../../types';
 import AssessmentRoster from './AssessmentRoster.vue';
 
 const props = defineProps<{
@@ -160,6 +167,27 @@ function openRepeatModal(original: AssessmentSummary) {
   templateMsg.value = null;
   editingGradedCount.value = 0;
   applyScaleToForm(original.gradingScale);
+  showAssessmentModal.value = true;
+}
+
+function openCompensationModal(original: AssessmentSummary, row: AssessmentRosterRow) {
+  editingAssessmentId.value = null;
+  assessmentForm.title = `Mündl. Kompensation: ${original.title} (${row.displayName})`;
+  assessmentForm.type = 'muendlich';
+  assessmentForm.date = todayIso();
+  error.value = null;
+  assessmentForm.maxPoints = '10';
+  assessmentForm.note = '';
+  assessmentForm.isCounted = true;
+  assessmentForm.repeatOfId = null;
+  scaleMode.value = 'template';
+  selectedTemplateId.value = defaultTemplateId();
+  setCustomThresholdsFromScale(null);
+  pointThresholds.value = ['', '', '', ''];
+  scaleError.value = null;
+  templateName.value = '';
+  templateMsg.value = null;
+  editingGradedCount.value = 0;
   showAssessmentModal.value = true;
 }
 
@@ -475,6 +503,7 @@ const templateMaxPointsHint = computed(() => {
       @edit="openEditModal"
       @delete="deleteAssessment"
       @create-repeat="openRepeatModal"
+      @create-compensation="openCompensationModal"
       @open-assessment="openRosterById"
       @refresh="load"
     />
@@ -514,6 +543,9 @@ const templateMaxPointsHint = computed(() => {
               </span>
               <span v-if="!assessment.isCounted" class="sm-badge sm-badge-late" style="margin-left: 6px">
                 Nicht gewichtet
+              </span>
+              <span v-if="assessment.absentCount > 0" class="sm-badge sm-badge-late" style="margin-left: 6px">
+                {{ assessment.type === 'schularbeit' ? `${assessment.absentCount} Nachschreiben offen` : `${assessment.absentCount} abwesend` }}
               </span>
             </h3>
             <div class="sm-muted" style="font-size: 13px">

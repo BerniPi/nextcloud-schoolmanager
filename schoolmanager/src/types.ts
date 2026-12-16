@@ -355,6 +355,7 @@ export interface AssessmentSummary {
   needsRepeat: boolean;
   totalStudents: number;
   gradedCount: number;
+  absentCount: number;
   averagePoints: number | null;
   averageGrade: number | null;
   signedCount: number;

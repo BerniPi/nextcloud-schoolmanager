@@ -77,6 +77,7 @@ const props = defineProps<{
             <td>{{ formatDateDe(grade.date) }}</td>
             <td>
               <span v-if="grade.isAbsent" class="sm-badge sm-badge-missing">Entschuldigt</span>
+              <span v-else-if="grade.points === null" class="sm-muted">–</span>
               <span v-else>{{ formatNumber(grade.points, 2) }} / {{ formatNumber(grade.maxPoints, 2) }}</span>
             </td>
             <td>

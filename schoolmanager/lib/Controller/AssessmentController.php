@@ -270,6 +270,7 @@ class AssessmentController extends Controller {
 		}
 
 		$pointsRaw = $this->request->getParam('points', null);
+		$gradeRaw = $this->request->getParam('grade', null);
 		$isAbsent = $this->request->getParam('isAbsent', false) === true;
 		$isMadeUp = $this->request->getParam('isMadeUp', false) === true;
 		$noteRaw = $this->request->getParam('note', null);
@@ -285,12 +286,21 @@ class AssessmentController extends Controller {
 		}
 
 		$grade = null;
-		if (!$isAbsent && $points !== null) {
-			$scale = $assessment->getScaleThresholds();
-			if ($scale === []) {
-				$scale = GradingService::DEFAULT_AUSTRIAN_SCALE;
+		if (!$isAbsent) {
+			if ($points !== null) {
+				$scale = $assessment->getScaleThresholds();
+				if ($scale === []) {
+					$scale = GradingService::DEFAULT_AUSTRIAN_SCALE;
+				}
+				$grade = $this->gradingService->calculateGradeFromPoints($points, $assessment->getMaxPoints(), $scale);
+			} elseif ($gradeRaw !== null && $gradeRaw !== '') {
+				if (!is_numeric($gradeRaw) || (string)(int)$gradeRaw !== (string)$gradeRaw || (int)$gradeRaw < 1 || (int)$gradeRaw > 5) {
+					return new JSONResponse([
+						'error' => 'Note muss zwischen 1 und 5 liegen.',
+					], Http::STATUS_BAD_REQUEST);
+				}
+				$grade = (int)$gradeRaw;
 			}
-			$grade = $this->gradingService->calculateGradeFromPoints($points, $assessment->getMaxPoints(), $scale);
 		}
 
 		$existing = $this->assessmentResultMapper->findByAssessmentStudent($assessment->getId(), $studentUid);
@@ -550,6 +560,7 @@ class AssessmentController extends Controller {
 			'note' => $assessment->getNote(),
 			'totalStudents' => 0,
 			'gradedCount' => 0,
+			'absentCount' => 0,
 			'averagePoints' => null,
 			'averageGrade' => null,
 			'signedCount' => 0,
