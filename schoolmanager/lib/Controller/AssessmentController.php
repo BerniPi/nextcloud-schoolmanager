@@ -575,8 +575,23 @@ class AssessmentController extends Controller {
 		if ($target === null || $target->getCourseId() !== $courseId) {
 			return ['valid' => false, 'value' => null, 'error' => 'Die verknüpfte Originalarbeit gehört nicht zu diesem Unterricht.'];
 		}
+		if (!in_array($target->getType(), [Assessment::TYPE_SCHULARBEIT, Assessment::TYPE_TEST], true)) {
+			return ['valid' => false, 'value' => null, 'error' => 'Wiederholt werden können nur Schularbeiten und Tests.'];
+		}
+		// Eine Wiederholung wird nie noch einmal wiederholt – auch wenn wieder mehr als die Hälfte negativ ist.
 		if ($target->getRepeatOfId() !== null) {
-			return ['valid' => false, 'value' => null, 'error' => 'Die gewählte Arbeit ist selbst bereits eine Wiederholung.'];
+			return ['valid' => false, 'value' => null, 'error' => 'Die gewählte Arbeit ist selbst eine Wiederholung und wird nicht noch einmal wiederholt.'];
+		}
+		$otherRepeats = array_values(array_filter(
+			$this->assessmentMapper->findRepeatIds($targetId),
+			static fn (int $repeatId): bool => $repeatId !== $selfId,
+		));
+		if ($otherRepeats !== []) {
+			return ['valid' => false, 'value' => null, 'error' => 'Zu dieser Arbeit gibt es bereits eine Wiederholung.'];
+		}
+		// Eine Arbeit, die schon wiederholt wurde, kann nicht selbst zur Wiederholung werden (keine Ketten).
+		if ($selfId !== null && $this->assessmentMapper->findRepeatIds($selfId) !== []) {
+			return ['valid' => false, 'value' => null, 'error' => 'Diese Arbeit wurde bereits wiederholt und kann nicht selbst als Wiederholung verknüpft werden.'];
 		}
 		return ['valid' => true, 'value' => $targetId];
 	}

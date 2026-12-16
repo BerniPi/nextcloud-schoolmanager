@@ -18,6 +18,11 @@
 #     return was null -> 500) and CourseGradeTypeMapper::updateWeight() (nonexistent
 #     IQueryBuilder::PARAM_FLOAT -> 500)
 #   - hue_round#create     -> HueRound insert with default maxPoints/allowLate
+#   - hue_round#matrix     -> HÜ-Tabelle inkl. echter Abgabe (isLate-Argumentreihenfolge),
+#                             Einträge ohne Abgabe (grade-student + clear), manualEntry
+#   - participation#matrix -> aktuelle Woche im Modus „alle“
+#   - Wiederholungen       -> repeat_of_id (Migration 0018), keine Wiederholung einer
+#                             Wiederholung, bessere Note zählt
 #   - Hue API auth         -> x-hue-api-key handling (valid + invalid)
 #   - student linking      -> no account takeover via changed e-mail address
 #   - role checks          -> teacher/student/admin permissions (403 negatives)
@@ -471,6 +476,86 @@ code=$(req GET "$APP_URL/api/v1/rounds" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: HÜ-Runden-Liste"
 expect_json '.rounds | length >= 1' "Lehrkraft: HÜ-Runde in der Liste"
 
+# ------------------------------------- HÜ-Tabelle + Einträge ohne Abgabe
+# Manuell geführte HÜ (z. B. im Heft kontrolliert): vergangene Frist nur mit manualEntry.
+code=$(req POST "$APP_URL/api/v1/rounds" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "courseId=$COURSE_ID" \
+	--data-urlencode "title=CI HÜ vergangen" \
+	--data-urlencode "dueDate=$DUE_PAST")
+expect 400 "$code" "Lehrkraft: HÜ mit vergangener Frist ohne manualEntry abgelehnt"
+code=$(req POST "$APP_URL/api/v1/rounds" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "courseId=$COURSE_ID" \
+	--data-urlencode "title=CI HÜ Papier" \
+	--data-urlencode "dueDate=$DUE_PAST" \
+	--data-urlencode "maxPoints=2" \
+	--data-urlencode "allowLate=0" \
+	--data-urlencode "manualEntry=1")
+expect 201 "$code" "Lehrkraft: manuelle HÜ mit vergangener Frist anlegen"
+MANUAL_ROUND_ID="$(jq -r '.round.id // empty' "$BODY")"
+[ -n "$MANUAL_ROUND_ID" ] || fail "ID der manuellen HÜ nicht in der Antwort gefunden"
+
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/rounds/matrix" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: HÜ-Tabelle laden"
+expect_json ".students[0].cells[\"$MANUAL_ROUND_ID\"].status == \"missing\"" "Lehrkraft: HÜ-Tabelle zeigt fehlende HÜ"
+
+code=$(post_json "$APP_URL/api/v1/rounds/$MANUAL_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_USER\",\"grade\":1,\"comment\":\"\"}")
+expect 200 "$code" "Lehrkraft: Punkte ohne Abgabe eintragen"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/rounds/matrix" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: HÜ-Tabelle nach Eintrag"
+expect_json ".students[0].cells[\"$MANUAL_ROUND_ID\"].status == \"graded\" and .students[0].cells[\"$MANUAL_ROUND_ID\"].grade == 1" "Lehrkraft: Eintrag ohne Abgabe gilt als bewertet"
+expect_json "[.rounds[] | select(.id == $MANUAL_ROUND_ID) | .unreturnedCount] == [1]" "Lehrkraft: Eintrag ist noch nicht zurückgegeben"
+
+code=$(post_json "$APP_URL/api/v1/rounds/$MANUAL_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_USER\",\"clear\":true}")
+expect 200 "$code" "Lehrkraft: Eintrag ohne Abgabe wieder entfernen"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/rounds/matrix" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: HÜ-Tabelle nach dem Entfernen"
+expect_json ".students[0].cells[\"$MANUAL_ROUND_ID\"].status == \"missing\" and .students[0].cells[\"$MANUAL_ROUND_ID\"].grade == null" "Lehrkraft: entfernter Eintrag zählt wieder als fehlend"
+
+code=$(post_json "$APP_URL/api/v1/rounds/$MANUAL_ROUND_ID/grade-student" "{\"studentUid\":\"ci-nicht-im-kurs\",\"grade\":1}")
+expect 400 "$code" "Lehrkraft: Eintrag für kursfremden Schüler abgelehnt"
+
+# Runde für eine echte Schülerabgabe (prüft danach die Tabelle mit hochgeladener Datei).
+code=$(req POST "$APP_URL/api/v1/rounds" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "courseId=$COURSE_ID" \
+	--data-urlencode "title=CI HÜ mit Abgabe" \
+	--data-urlencode "dueDate=$DUE_FUTURE")
+expect 201 "$code" "Lehrkraft: HÜ für Schülerabgabe anlegen"
+UPLOAD_ROUND_ID="$(jq -r '.round.id // empty' "$BODY")"
+
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/participation/matrix?mode=all" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Mitarbeits-Tabelle (alle Wochen)"
+expect_json '[.weeks[] | select(.isCurrentWeek)] | length == 1' "Lehrkraft: Mitarbeits-Tabelle enthält die aktuelle Woche"
+
+# -------------------------------------------- Wiederholung von Arbeiten
+# Eine Wiederholung wird nie noch einmal wiederholt; je Original höchstens eine.
+code=$(post_json "$APP_URL/api/v1/courses/$COURSE_ID/assessments" "{\"title\":\"CI Wiederholung\",\"type\":\"wiederholung\",\"date\":\"$TODAY\",\"maxPoints\":100,\"gradingScaleTemplate\":\"austrian-standard\",\"repeatOfId\":$ASSESSMENT_ID}")
+expect 201 "$code" "Lehrkraft: Wiederholung der Schularbeit anlegen"
+expect_json ".assessment.repeatOfId == $ASSESSMENT_ID and .assessment.needsRepeat == false" "Lehrkraft: Wiederholung verknüpft, braucht selbst keine Wiederholung"
+REPEAT_ID="$(jq -r '.assessment.id // empty' "$BODY")"
+code=$(post_json "$APP_URL/api/v1/courses/$COURSE_ID/assessments" "{\"title\":\"CI Wiederholung 2\",\"type\":\"wiederholung\",\"date\":\"$TODAY\",\"maxPoints\":100,\"gradingScaleTemplate\":\"austrian-standard\",\"repeatOfId\":$ASSESSMENT_ID}")
+expect 400 "$code" "Lehrkraft: zweite Wiederholung desselben Originals abgelehnt"
+code=$(post_json "$APP_URL/api/v1/courses/$COURSE_ID/assessments" "{\"title\":\"CI Wiederholung der Wiederholung\",\"type\":\"wiederholung\",\"date\":\"$TODAY\",\"maxPoints\":100,\"gradingScaleTemplate\":\"austrian-standard\",\"repeatOfId\":$REPEAT_ID}")
+expect 400 "$code" "Lehrkraft: Wiederholung einer Wiederholung abgelehnt"
+# Wiederholung 5, Original 2 -> für den Notenvorschlag zählt nur die bessere Note.
+code=$(post_json "$APP_URL/api/v1/assessments/$ASSESSMENT_ID/grade" "{\"studentUid\":\"$STUDENT_USER\",\"points\":85}")
+expect 200 "$code" "Lehrkraft: Original bewerten"
+code=$(post_json "$APP_URL/api/v1/assessments/$REPEAT_ID/grade" "{\"studentUid\":\"$STUDENT_USER\",\"points\":10}")
+expect 200 "$code" "Lehrkraft: Wiederholung bewerten"
+expect_json '.grade == 5' "Lehrkraft: Wiederholung mit Note 5"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-evaluation" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Noten-Vorschlag mit Wiederholung"
+expect_json '.evaluation.students[0].performance.schularbeitGrades == [2]' "Lehrkraft: nur die bessere Note des Paares zählt"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/assessments" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Arbeiten mit Wiederholung laden"
+expect_json "[.assessments[] | select(.id == $REPEAT_ID) | .needsRepeat] == [false]" "Lehrkraft: negative Wiederholung wird nicht erneut wiederholt"
+code=$(req DELETE "$APP_URL/api/v1/assessments/$REPEAT_ID" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Wiederholung wieder löschen"
+code=$(post_json "$APP_URL/api/v1/assessments/$ASSESSMENT_ID/grade" "{\"studentUid\":\"$STUDENT_USER\",\"points\":null}")
+expect 200 "$code" "Lehrkraft: Testnote des Originals wieder entfernen"
+
+TEACHER_JAR="$JAR"
+TEACHER_TOKEN="$TOKEN"
+
 # Rollen-Negativtest: die CI-Lehrkraft ist Mitglied der Gruppe 'lehrer',
 # aber kein Nextcloud-Admin -> Einstellungen dürfen nicht gelesen werden.
 code=$(req GET "$APP_URL/api/v1/settings" -b "$JAR" -H "requesttoken: $TOKEN")
@@ -505,6 +590,19 @@ expect 403 "$code" "Schüler: Mitarbeit erfassen verweigert (403)"
 
 code=$(req GET "$APP_URL/api/v1/settings" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 403 "$code" "Schüler: Einstellungen verweigert (403)"
+
+# Echte Abgabe: die HÜ-Tabelle berechnet dafür „verspätet“ (isLate) – das war der Absturzfall.
+printf 'CI-Abgabe\n' > "$WORKDIR/abgabe.txt"
+code=$(req POST "$APP_URL/api/v1/rounds/$UPLOAD_ROUND_ID/upload" -b "$JAR" -H "requesttoken: $TOKEN" \
+	-F "files[]=@$WORKDIR/abgabe.txt;type=text/plain")
+expect 200 "$code" "Schüler: HÜ-Abgabe hochladen"
+
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/rounds/matrix" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 403 "$code" "Schüler: HÜ-Tabelle verweigert (403)"
+
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/rounds/matrix" -b "$TEACHER_JAR" -H "requesttoken: $TEACHER_TOKEN")
+expect 200 "$code" "Lehrkraft: HÜ-Tabelle mit hochgeladener Abgabe"
+expect_json ".students[0].cells[\"$UPLOAD_ROUND_ID\"].status == \"submitted\"" "Lehrkraft: Abgabe erscheint in der HÜ-Tabelle"
 
 # ------------------------------------------------------- HÜ-API (ohne Session)
 code=$(req GET "$APP_URL/api/hue/rounds" -H "x-hue-api-key: ci-falscher-schluessel")

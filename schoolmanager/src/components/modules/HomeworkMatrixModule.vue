@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
 import { formatDateDe } from '../../utils/grades';
+import { createSaveQueue, hasBadInput } from '../../utils/save-queue';
+import SaveStatus from './SaveStatus.vue';
 import type {
   HomeworkMatrix,
   HomeworkMatrixCell,
   HomeworkMatrixRound,
   HomeworkMatrixStudent,
+  HueRound,
 } from '../../types';
 
 const props = defineProps<{
@@ -16,6 +19,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   openRound: [roundId: number, studentUid?: string];
+  roundCreated: [round: HueRound];
 }>();
 
 const loading = ref(false);
@@ -24,6 +28,11 @@ const matrix = ref<HomeworkMatrix | null>(null);
 const sortBy = ref<'missing' | 'name'>('missing');
 const filterMode = ref<'all' | 'missingOnly'>('all');
 const search = ref('');
+const queue = createSaveQueue();
+
+// Reihenfolge der Zeilen wird nur beim Laden bzw. Umsortieren festgelegt, damit Zeilen beim
+// Eintragen (Fehlt-Zähler ändert sich) nicht unter dem Cursor wegspringen.
+const rowOrder = ref<string[]>([]);
 
 watch(
   () => [props.courseId, props.refreshKey] as const,
@@ -33,17 +42,50 @@ watch(
   { immediate: true },
 );
 
-async function loadMatrix() {
-  loading.value = true;
+watch(sortBy, () => computeRowOrder());
+
+async function loadMatrix(silent = false) {
+  if (!silent) loading.value = true;
+  await queue.idle();
+  if (!silent) queue.reset();
   error.value = null;
   try {
     matrix.value = await api.getHomeworkMatrix(props.courseId);
+    if (!silent) computeRowOrder();
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Hausübungs-Übersicht konnte nicht geladen werden.';
-    matrix.value = null;
+    if (!silent) matrix.value = null;
   } finally {
     loading.value = false;
   }
+}
+
+let refreshScheduled = false;
+/** Lädt Zähler und Status nach, sobald alle Speichervorgänge durch sind (einmal je Schwung). */
+function refreshSoon() {
+  if (refreshScheduled) return;
+  refreshScheduled = true;
+  void queue.idle().then(async () => {
+    refreshScheduled = false;
+    await loadMatrix(true);
+  });
+}
+
+function computeRowOrder() {
+  if (!matrix.value) {
+    rowOrder.value = [];
+    return;
+  }
+  const list = [...matrix.value.students];
+  if (sortBy.value === 'missing') {
+    list.sort((a, b) => {
+      if (b.missingCount !== a.missingCount) return b.missingCount - a.missingCount;
+      return a.displayName.localeCompare(b.displayName, 'de');
+    });
+  } else {
+    list.sort((a, b) => a.displayName.localeCompare(b.displayName, 'de'));
+  }
+  rowOrder.value = list.map((s) => s.studentUid);
 }
 
 const studentsWithMissingCount = computed(() => {
@@ -59,21 +101,14 @@ const hasAnyPointsRound = computed(() => {
 const visibleStudents = computed<HomeworkMatrixStudent[]>(() => {
   if (!matrix.value) return [];
   const q = search.value.trim().toLowerCase();
-  let list = matrix.value.students.filter((s) => {
-    if (filterMode.value === 'missingOnly' && s.missingCount === 0) return false;
-    if (q && !s.displayName.toLowerCase().includes(q)) return false;
-    return true;
-  });
-
-  if (sortBy.value === 'missing') {
-    list = [...list].sort((a, b) => {
-      if (b.missingCount !== a.missingCount) return b.missingCount - a.missingCount;
-      return a.displayName.localeCompare(b.displayName, 'de');
-    });
-  } else {
-    list = [...list].sort((a, b) => a.displayName.localeCompare(b.displayName, 'de'));
-  }
-  return list;
+  const position = new Map(rowOrder.value.map((uid, i) => [uid, i]));
+  return matrix.value.students
+    .filter((s) => {
+      if (filterMode.value === 'missingOnly' && s.missingCount === 0) return false;
+      if (q && !s.displayName.toLowerCase().includes(q)) return false;
+      return true;
+    })
+    .sort((a, b) => (position.get(a.studentUid) ?? 1e9) - (position.get(b.studentUid) ?? 1e9));
 });
 
 function shortDate(iso: string): string {
@@ -82,18 +117,13 @@ function shortDate(iso: string): string {
   return `${parts[2]}.${parts[1]}.`;
 }
 
-function cellLabel(cell: HomeworkMatrixCell | undefined): string {
-  if (!cell) return '–';
-  if (cell.status === 'missing') {
-    return cell.grade === 0 && cell.maxPoints > 0 ? `0/${cell.maxPoints}` : '✗';
-  }
-  if (cell.status === 'graded' && cell.grade !== null) {
-    return `${cell.grade}/${cell.maxPoints}`;
-  }
-  if (cell.status === 'checked') return '✓';
+/** Kurzer Status für leere Punktefelder und Prüf-Knöpfe. */
+function statusHint(cell: HomeworkMatrixCell | undefined): string {
+  if (!cell) return '';
+  if (cell.status === 'missing') return '✗';
   if (cell.status === 'late') return 'Versp.';
   if (cell.status === 'submitted') return 'Abg.';
-  return '–';
+  return '';
 }
 
 function cellClass(cell: HomeworkMatrixCell | undefined): string {
@@ -113,14 +143,188 @@ function cellClass(cell: HomeworkMatrixCell | undefined): string {
 function cellTitle(round: HomeworkMatrixRound, cell: HomeworkMatrixCell | undefined): string {
   const header = `${round.title} (Frist ${formatDateDe(round.dueDate)})`;
   if (!cell) return header;
-  if (cell.status === 'missing') return `${header}: Fehlt / nicht abgegeben`;
-  if (cell.status === 'graded' && cell.grade !== null) {
-    return `${header}: ${cell.grade}/${cell.maxPoints} Punkte${cell.isLate ? ' (verspätet)' : ''}`;
+  const manual = cell.uploadedAt === null ? ' – ohne Abgabe eingetragen' : '';
+  let text: string;
+  if (cell.status === 'missing') text = 'Fehlt / nicht abgegeben';
+  else if (cell.status === 'graded' && cell.grade !== null) {
+    text = `${cell.grade}/${cell.maxPoints} Punkte${cell.isLate ? ' (verspätet)' : ''}${manual}`;
+  } else if (cell.status === 'checked') text = `Geprüft${manual}`;
+  else if (cell.status === 'late') text = 'Verspätet abgegeben (unbewertet)';
+  else if (cell.status === 'submitted') text = 'Abgegeben (unbewertet)';
+  else text = 'Offen';
+  const returned = cell.gradedAt !== null && cell.returnedAt === null ? ' · noch nicht zurückgegeben' : '';
+  const comment = cell.comment ? `\nKommentar: ${cell.comment}` : '';
+  return `${header}: ${text}${returned}${comment}`;
+}
+
+// ---------------------------------------------------------------------------
+// Direkt eintragen (auch ohne Abgabe)
+// ---------------------------------------------------------------------------
+
+function cellKey(student: HomeworkMatrixStudent, round: HomeworkMatrixRound): string {
+  return `${student.studentUid}:${round.id}`;
+}
+
+function savePoints(student: HomeworkMatrixStudent, round: HomeworkMatrixRound, event: Event) {
+  const key = cellKey(student, round);
+  const cell = student.cells[String(round.id)];
+  const input = event.target as HTMLInputElement;
+  const raw = input.value.trim();
+  const label = `${student.displayName} · ${round.title}`;
+
+  if (hasBadInput(event)) {
+    queue.fail(key, `${label}: Punkte sind keine gültige Zahl.`);
+    return;
   }
-  if (cell.status === 'checked') return `${header}: Geprüft`;
-  if (cell.status === 'late') return `${header}: Verspätet abgegeben (unbewertet)`;
-  if (cell.status === 'submitted') return `${header}: Abgegeben (unbewertet)`;
-  return `${header}: Offen`;
+  const previous = cell?.grade ?? null;
+  if (raw === '') {
+    queue.clear(key);
+    if (previous === null) return;
+  } else {
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value < 0 || value > round.maxPoints) {
+      queue.fail(key, `${label}: Punkte müssen eine ganze Zahl zwischen 0 und ${round.maxPoints} sein.`);
+      return;
+    }
+    queue.clear(key);
+    if (value === previous) return;
+  }
+
+  const grade = raw === '' ? null : Number(raw);
+  const comment = cell?.comment ?? '';
+  void queue.enqueue(key, async () => {
+    try {
+      if (grade === null) {
+        await api.clearStudentGrade(round.id, student.studentUid);
+      } else {
+        await api.gradeStudent(round.id, student.studentUid, grade, comment);
+      }
+    } catch (e) {
+      throw new Error(`${label}: ${e instanceof Error ? e.message : 'Punkte konnten nicht gespeichert werden.'}`);
+    }
+    if (cell) {
+      cell.grade = grade;
+      cell.gradedAt = grade === null ? null : Date.now();
+    }
+    refreshSoon();
+  });
+}
+
+function toggleChecked(student: HomeworkMatrixStudent, round: HomeworkMatrixRound) {
+  const key = cellKey(student, round);
+  const cell = student.cells[String(round.id)];
+  const isChecked = cell?.status === 'checked';
+  const label = `${student.displayName} · ${round.title}`;
+  if (cell) {
+    // Sofort sichtbar umschalten; der Nachlade-Schritt setzt den echten Status.
+    cell.status = isChecked ? (cell.uploadedAt !== null ? 'submitted' : 'open') : 'checked';
+    cell.gradedAt = isChecked ? null : Date.now();
+  }
+  void queue.enqueue(key, async () => {
+    try {
+      if (isChecked) {
+        await api.clearStudentGrade(round.id, student.studentUid);
+      } else {
+        await api.gradeStudent(round.id, student.studentUid, null, cell?.comment ?? '');
+      }
+    } catch (e) {
+      throw new Error(`${label}: ${e instanceof Error ? e.message : 'Konnte nicht gespeichert werden.'}`);
+    } finally {
+      refreshSoon();
+    }
+  });
+}
+
+/** Enter/Pfeiltasten springen wie in einer Tabellenkalkulation zur Nachbarzelle derselben Spalte. */
+function onPointsKeydown(event: KeyboardEvent, rowIndex: number, roundId: number) {
+  let delta = 0;
+  if (event.key === 'Enter' || event.key === 'ArrowDown') delta = 1;
+  else if (event.key === 'ArrowUp') delta = -1;
+  if (delta === 0) return;
+  event.preventDefault();
+  const target = document.querySelector<HTMLInputElement>(
+    `#schoolmanager-app [data-hw-cell="${rowIndex + delta}:${roundId}"]`,
+  );
+  if (target) {
+    target.focus();
+    target.select();
+  } else {
+    (event.target as HTMLInputElement).blur();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rückgabe
+// ---------------------------------------------------------------------------
+
+async function returnRound(round: HomeworkMatrixRound) {
+  if (!confirm(`${round.unreturnedCount} Bewertung(en) von „${round.title}“ an die Schüler zurückgeben?`)) return;
+  await queue.idle();
+  try {
+    await api.returnAllSubmissions(round.id);
+    await loadMatrix(true);
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Zurückgeben fehlgeschlagen.';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Hausübung direkt anlegen (manuell, z. B. auf Papier)
+// ---------------------------------------------------------------------------
+
+function todayIso(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+const showQuickAdd = ref(false);
+const quickAdd = reactive({ title: '', dueDate: todayIso(), maxPoints: '2', saving: false, error: null as string | null });
+const quickAddTitleInput = ref<HTMLInputElement | null>(null);
+
+async function openQuickAdd() {
+  showQuickAdd.value = true;
+  quickAdd.title = '';
+  quickAdd.dueDate = todayIso();
+  quickAdd.error = null;
+  await nextTick();
+  quickAddTitleInput.value?.focus();
+}
+
+async function submitQuickAdd() {
+  const title = quickAdd.title.trim();
+  const maxPoints = Number(quickAdd.maxPoints);
+  if (!title) {
+    quickAdd.error = 'Bitte einen Titel eingeben.';
+    return;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(quickAdd.dueDate)) {
+    quickAdd.error = 'Bitte ein gültiges Datum wählen.';
+    return;
+  }
+  if (!Number.isInteger(maxPoints) || maxPoints < 0 || maxPoints > 1000) {
+    quickAdd.error = 'Maximalpunkte müssen eine ganze Zahl zwischen 0 und 1000 sein.';
+    return;
+  }
+  quickAdd.saving = true;
+  quickAdd.error = null;
+  try {
+    const fd = new FormData();
+    fd.append('courseId', String(props.courseId));
+    fd.append('title', title);
+    fd.append('dueDate', quickAdd.dueDate);
+    fd.append('maxPoints', String(maxPoints));
+    // Manuell geführt: Frist darf vergangen sein, keine Benachrichtigung, keine verspätete Abgabe.
+    fd.append('manualEntry', '1');
+    fd.append('allowLate', '0');
+    const { round } = await api.createRound(fd);
+    emit('roundCreated', round);
+    showQuickAdd.value = false;
+    await loadMatrix(true);
+  } catch (e) {
+    quickAdd.error = e instanceof Error ? e.message : 'Hausübung konnte nicht angelegt werden.';
+  } finally {
+    quickAdd.saving = false;
+  }
 }
 </script>
 
@@ -169,18 +373,54 @@ function cellTitle(round: HomeworkMatrixRound, cell: HomeworkMatrixCell | undefi
         </div>
       </div>
 
-      <input
-        v-model="search"
-        type="search"
-        class="sm-input"
-        style="width: 220px"
-        placeholder="Schüler suchen …"
-      />
+      <div class="sm-flex-gap">
+        <input
+          v-model="search"
+          type="search"
+          class="sm-input"
+          style="width: 200px"
+          placeholder="Schüler suchen …"
+        />
+        <button type="button" class="sm-btn sm-btn-sm" @click="openQuickAdd">+ HÜ eintragen</button>
+      </div>
     </div>
+
+    <form
+      v-if="showQuickAdd"
+      class="sm-hw-quickadd"
+      @submit.prevent="submitQuickAdd"
+    >
+      <div class="sm-field" style="flex: 2 1 200px; margin: 0">
+        <label>Titel</label>
+        <input ref="quickAddTitleInput" v-model="quickAdd.title" class="sm-input" maxlength="255" placeholder="z. B. HÜ S. 42/3" />
+      </div>
+      <div class="sm-field" style="flex: 1 1 140px; margin: 0">
+        <label>Datum / Frist</label>
+        <input v-model="quickAdd.dueDate" type="date" class="sm-input" />
+      </div>
+      <div class="sm-field" style="flex: 0 1 110px; margin: 0">
+        <label>Max. Punkte</label>
+        <input v-model="quickAdd.maxPoints" type="number" min="0" max="1000" step="1" class="sm-input" />
+      </div>
+      <div class="sm-flex-gap" style="align-self: flex-end">
+        <button type="submit" class="sm-btn sm-btn-primary sm-btn-sm" :disabled="quickAdd.saving">
+          {{ quickAdd.saving ? 'Lege an …' : 'Anlegen' }}
+        </button>
+        <button type="button" class="sm-btn sm-btn-sm" @click="showQuickAdd = false">Abbrechen</button>
+      </div>
+      <div class="sm-muted" style="flex-basis: 100%; font-size: 12px">
+        Für Hausübungen, die ohne Abgabe in der App geführt werden (z. B. im Heft kontrolliert): Das Datum darf in der
+        Vergangenheit liegen, Schüler werden nicht benachrichtigt. 0 Punkte = nur „geprüft“ abhaken.
+        Angabe, Lösung usw. später über „Bearbeiten“ in der Kartenliste.
+      </div>
+      <div v-if="quickAdd.error" class="sm-alert sm-alert-error" style="flex-basis: 100%; margin: 0">{{ quickAdd.error }}</div>
+    </form>
+
+    <SaveStatus v-if="matrix && matrix.rounds.length > 0" :queue="queue" />
 
     <div v-if="loading" class="sm-muted">Lade Übersichtstabelle …</div>
     <div v-else-if="!matrix || matrix.rounds.length === 0" class="sm-muted">
-      Noch keine Hausübungen vorhanden.
+      Noch keine Hausübungen vorhanden. Neue über „+ Neue Hausübung“ (mit Abgabe) oder „+ HÜ eintragen“ (ohne Abgabe).
     </div>
     <template v-else>
       <div class="sm-sheet-wrap">
@@ -204,6 +444,7 @@ function cellTitle(round: HomeworkMatrixRound, cell: HomeworkMatrixCell | undefi
                 <div class="sm-muted" style="font-size: 11px; font-weight: 400">
                   {{ shortDate(round.dueDate) }}
                   <span v-if="round.maxPoints > 0">· {{ round.maxPoints }}P</span>
+                  <span v-else>· ✓</span>
                 </div>
               </th>
             </tr>
@@ -214,7 +455,7 @@ function cellTitle(round: HomeworkMatrixRound, cell: HomeworkMatrixCell | undefi
                 Keine passenden Schüler gefunden.
               </td>
             </tr>
-            <tr v-for="st in visibleStudents" :key="st.studentUid">
+            <tr v-for="(st, rowIndex) in visibleStudents" :key="st.studentUid">
               <td class="sm-sheet-sticky-col">{{ st.displayName }}</td>
               <td style="text-align: center">
                 <span
@@ -234,15 +475,46 @@ function cellTitle(round: HomeworkMatrixRound, cell: HomeworkMatrixCell | undefi
                 <template v-else>–</template>
               </td>
               <td v-for="round in matrix.rounds" :key="round.id" style="text-align: center">
-                <button
-                  type="button"
-                  class="sm-hw-cell"
-                  :class="cellClass(st.cells[String(round.id)])"
-                  :title="cellTitle(round, st.cells[String(round.id)])"
-                  @click="emit('openRound', round.id, st.studentUid)"
-                >
-                  {{ cellLabel(st.cells[String(round.id)]) }}
-                </button>
+                <div class="sm-hw-cell-wrap">
+                  <input
+                    v-if="round.maxPoints > 0"
+                    type="number"
+                    min="0"
+                    :max="round.maxPoints"
+                    step="1"
+                    inputmode="numeric"
+                    class="sm-hw-cell sm-hw-cell-input"
+                    :class="cellClass(st.cells[String(round.id)])"
+                    :value="st.cells[String(round.id)]?.grade ?? ''"
+                    :placeholder="statusHint(st.cells[String(round.id)])"
+                    :title="cellTitle(round, st.cells[String(round.id)])"
+                    :aria-label="`${st.displayName}, ${round.title}: Punkte`"
+                    :data-hw-cell="`${rowIndex}:${round.id}`"
+                    @change="savePoints(st, round, $event)"
+                    @keydown="onPointsKeydown($event, rowIndex, round.id)"
+                  />
+                  <button
+                    v-else
+                    type="button"
+                    class="sm-hw-cell"
+                    :class="cellClass(st.cells[String(round.id)])"
+                    :title="`${cellTitle(round, st.cells[String(round.id)])}\nKlick: geprüft an/aus`"
+                    :aria-pressed="st.cells[String(round.id)]?.status === 'checked'"
+                    @click="toggleChecked(st, round)"
+                  >
+                    {{ st.cells[String(round.id)]?.status === 'checked' ? '✓' : statusHint(st.cells[String(round.id)]) || '–' }}
+                  </button>
+                  <button
+                    v-if="st.cells[String(round.id)]?.uploadedAt"
+                    type="button"
+                    class="sm-hw-cell-open-btn"
+                    title="Abgabe öffnen und korrigieren"
+                    :aria-label="`Abgabe von ${st.displayName} öffnen`"
+                    @click="emit('openRound', round.id, st.studentUid)"
+                  >
+                    📄
+                  </button>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -257,17 +529,30 @@ function cellTitle(round: HomeworkMatrixRound, cell: HomeworkMatrixCell | undefi
               <td v-for="round in matrix.rounds" :key="round.id" style="text-align: center" class="sm-muted">
                 {{ round.submittedCount }} Abg.
                 <span v-if="round.missingCount > 0" style="color: #912018"> · {{ round.missingCount }} ✗</span>
+                <div v-if="round.unreturnedCount > 0" style="margin-top: 4px">
+                  <button
+                    type="button"
+                    class="sm-btn sm-btn-sm"
+                    style="padding: 1px 6px; font-size: 11px"
+                    :title="`${round.unreturnedCount} Bewertung(en) sehen die Schüler erst nach der Rückgabe`"
+                    @click="returnRound(round)"
+                  >
+                    Zurückgeben ({{ round.unreturnedCount }})
+                  </button>
+                </div>
               </td>
             </tr>
           </tfoot>
         </table>
       </div>
       <div class="sm-muted" style="margin-top: 8px; font-size: 12px">
-        Legende: <strong style="color: #912018">✗</strong> fehlt (Frist abgelaufen) ·
+        Punkte direkt eintippen (auch ohne Abgabe; Enter/↓ springt weiter, leeres Feld entfernt den Eintrag) ·
+        HÜ ohne Punkte per Klick abhaken · 📄 öffnet die Abgabe zur Korrektur ·
+        Schüler sehen Einträge erst nach „Zurückgeben“. Legende:
+        <strong style="color: #912018">✗</strong> fehlt (Frist abgelaufen) ·
         <strong style="color: #14532d">✓ / volle Punkte</strong> ·
         <strong style="color: #8a4600">Versp. / Teilpunkte</strong> ·
-        <strong style="color: #00507a">Abg.</strong> abgegeben (noch unbewertet) ·
-        Klick auf eine Zelle öffnet direkt die Korrektur für diesen Schüler.
+        <strong style="color: #00507a">Abg.</strong> abgegeben (noch unbewertet)
       </div>
     </template>
   </div>

@@ -280,7 +280,10 @@ class GradeEvaluationService {
 		$scale = $assessment->getScaleThresholds();
 		$effectiveScale = $scale !== [] ? $scale : GradingService::DEFAULT_AUSTRIAN_SCALE;
 		$repeatOfId = $assessment->getRepeatOfId();
+		// Wiederholungen (verknüpft oder Typ „wiederholung") werden nie erneut wiederholt;
+		// ein Original mit bereits angelegter Wiederholung braucht keine weitere.
 		$needsRepeat = $repeatOfId === null
+			&& $repeatChild === null
 			&& in_array($assessment->getType(), [Assessment::TYPE_SCHULARBEIT, Assessment::TYPE_TEST], true)
 			&& $gradedGradeCount > 0
 			&& ($negativeCount * 2) > $gradedGradeCount;

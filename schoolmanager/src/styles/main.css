@@ -983,6 +983,58 @@
   filter: brightness(0.95);
 }
 
+#schoolmanager-app .sm-hw-cell-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+#schoolmanager-app .sm-hw-cell-input {
+  cursor: text;
+  min-height: 0;
+  height: 26px;
+  margin: 0;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+#schoolmanager-app .sm-hw-cell-input::-webkit-outer-spin-button,
+#schoolmanager-app .sm-hw-cell-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+#schoolmanager-app .sm-hw-cell-input::placeholder {
+  color: inherit;
+  opacity: 0.85;
+}
+
+#schoolmanager-app .sm-hw-cell-input:focus {
+  outline: 2px solid var(--sm-primary);
+  outline-offset: 0;
+}
+
+#schoolmanager-app .sm-hw-cell-open-btn {
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  min-height: 0;
+}
+
+#schoolmanager-app .sm-hw-quickadd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--sm-border);
+  border-radius: 8px;
+  background: var(--sm-surface-muted, rgba(0, 0, 0, 0.02));
+}
+
 #schoolmanager-app .sm-hw-cell-missing {
   background: rgba(180, 35, 24, 0.14);
   border-color: rgba(180, 35, 24, 0.35);

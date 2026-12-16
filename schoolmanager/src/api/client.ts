@@ -191,6 +191,13 @@ export const api = {
       },
     ),
 
+  /** Entfernt eine Bewertung/„geprüft“ (reine Lehrkraft-Einträge ohne Abgabe werden gelöscht). */
+  clearStudentGrade: (roundId: number, studentUid: string) =>
+    requestJson<{ ok: boolean; submission: null }>(`/api/v1/rounds/${roundId}/grade-student`, {
+      method: 'POST',
+      body: JSON.stringify({ studentUid, clear: true }),
+    }),
+
   returnSubmission: (submissionId: number) =>
     requestJson<{ ok: boolean; submission: TeacherSubmissionRow }>(
       `/api/v1/submissions/${submissionId}/return`,

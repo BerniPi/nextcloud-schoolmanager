@@ -267,6 +267,11 @@ async function openRound(round: HueRound, initialStudentUid?: string) {
   }
 }
 
+function handleMatrixRoundCreated(round: HueRound) {
+  rounds.value.unshift(round);
+  successMsg.value = `Hausübung „${round.title}“ angelegt.`;
+}
+
 function openRoundFromMatrix(roundId: number, studentUid?: string) {
   const round = rounds.value.find((r) => r.id === roundId);
   if (!round) return;
@@ -946,7 +951,7 @@ function handleAiRulesSaved(course: Course) {
       <!-- Rounds list / matrix -->
       <template v-else>
         <div v-if="loadingRounds" class="sm-card sm-muted">Lade Hausübungen …</div>
-        <div v-else-if="rounds.length === 0" class="sm-card sm-muted">
+        <div v-else-if="rounds.length === 0 && homeworkViewMode === 'cards'" class="sm-card sm-muted">
           Noch keine Hausübungen in {{ selectedCourse.groupDisplayName }} · {{ selectedCourse.subject }}.
         </div>
 
@@ -980,6 +985,7 @@ function handleAiRulesSaved(course: Course) {
             :course-id="selectedCourse.id"
             :refresh-key="matrixRefreshKey"
             @open-round="openRoundFromMatrix"
+            @round-created="handleMatrixRoundCreated"
           />
 
           <template v-else>

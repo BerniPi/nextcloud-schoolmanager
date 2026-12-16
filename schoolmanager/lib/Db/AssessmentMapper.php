@@ -63,6 +63,25 @@ class AssessmentMapper extends QBMapper {
 		return $this->findEntities($qb);
 	}
 
+	/**
+	 * IDs der Wiederholungen, die auf diese Arbeit verweisen.
+	 *
+	 * @return int[]
+	 */
+	public function findRepeatIds(int $originalId): array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('id')
+			->from($this->getTableName())
+			->where($qb->expr()->eq('repeat_of_id', $qb->createNamedParameter($originalId, IQueryBuilder::PARAM_INT)));
+		$result = $qb->executeQuery();
+		$ids = [];
+		while (($row = $result->fetch()) !== false) {
+			$ids[] = (int)$row['id'];
+		}
+		$result->closeCursor();
+		return $ids;
+	}
+
 	public function clearRepeatOfId(int $originalId): void {
 		$qb = $this->db->getQueryBuilder();
 		$qb->update($this->getTableName())

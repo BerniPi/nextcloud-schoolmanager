@@ -410,10 +410,20 @@ const typeOptions = computed(() => {
   for (const customType of props.course.customGradeTypes) types.push(customType.typeKey);
   return types.includes(assessmentForm.type) ? types : [...types, assessmentForm.type];
 });
+// Wiederholt werden nur Schularbeiten und Tests – nie eine Wiederholung und nie ein zweites Mal.
 const repeatOriginalOptions = computed(() =>
   assessments.value.filter(
-    (a) => a.id !== editingAssessmentId.value && a.repeatOfId === null,
+    (a) =>
+      a.id !== editingAssessmentId.value &&
+      a.repeatOfId === null &&
+      (a.type === 'schularbeit' || a.type === 'test') &&
+      (a.repeatAssessmentId === null || a.repeatAssessmentId === editingAssessmentId.value),
   ),
+);
+// Eine Arbeit, die bereits wiederholt wurde, kann nicht selbst als Wiederholung verknüpft werden.
+const editingHasRepeat = computed(() =>
+  editingAssessmentId.value !== null &&
+  assessments.value.some((a) => a.id === editingAssessmentId.value && a.repeatAssessmentId !== null),
 );
 const customTypeLabelByKey = computed(() => {
   const map: Record<string, string> = {};
@@ -598,7 +608,10 @@ const templateMaxPointsHint = computed(() => {
             </div>
           </div>
 
-          <div v-if="assessmentForm.type === 'wiederholung' || assessmentForm.repeatOfId !== null" class="sm-field">
+          <div
+            v-if="!editingHasRepeat && (assessmentForm.type === 'wiederholung' || assessmentForm.repeatOfId !== null)"
+            class="sm-field"
+          >
             <label>Wiederholung von (es zählt jeweils die bessere Note)</label>
             <select v-model="assessmentForm.repeatOfId" class="sm-select">
               <option :value="null">– Keine Verknüpfung –</option>

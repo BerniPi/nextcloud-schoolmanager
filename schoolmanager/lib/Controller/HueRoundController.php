@@ -134,6 +134,7 @@ class HueRoundController extends Controller {
 				'submittedCount' => 0,
 				'missingCount' => 0,
 				'gradedCount' => 0,
+				'unreturnedCount' => 0,
 			];
 			$roundPayloads[] = [
 				'id' => $round->getId(),
@@ -145,6 +146,7 @@ class HueRoundController extends Controller {
 				'submittedCount' => 0,
 				'missingCount' => 0,
 				'gradedCount' => 0,
+				'unreturnedCount' => 0,
 			];
 		}
 
@@ -168,13 +170,15 @@ class HueRoundController extends Controller {
 				$uploadedAt = $sub?->getUploadedAt();
 				$grade = $sub?->getGrade();
 				$gradedAt = $sub?->getGradedAt();
-				$isLate = $uploadedAt !== null && $this->gradingService->isLate($round->getDueDate(), $round->getDueTime(), $uploadedAt);
+				$isLate = $uploadedAt !== null && $this->gradingService->isLate($uploadedAt, $round->getDueDate(), $round->getDueTime());
+				// Manuell eingetragen (ohne Abgabe): Punkte > 0 bzw. „geprüft“ gelten als erledigt.
+				$isManuallyDone = $maxPoints > 0 ? ($grade !== null && $grade > 0) : $gradedAt !== null;
 
-				if ($uploadedAt === null && ($isPastDue || ($maxPoints > 0 && $grade === 0))) {
+				if ($uploadedAt === null && !$isManuallyDone && ($isPastDue || ($maxPoints > 0 && $grade === 0))) {
 					$status = 'missing';
 					$missingCount++;
 					$roundStats[$rid]['missingCount']++;
-				} elseif ($grade !== null) {
+				} elseif ($maxPoints > 0 && $grade !== null) {
 					$status = 'graded';
 				} elseif ($maxPoints === 0 && $gradedAt !== null) {
 					$status = 'checked';
@@ -196,6 +200,11 @@ class HueRoundController extends Controller {
 				if ($gradedAt !== null || $grade !== null) {
 					$roundStats[$rid]['gradedCount']++;
 				}
+				// Wie returnAll(): bewertet bzw. geprüft, aber noch nicht zurückgegeben.
+				$isReviewed = $maxPoints > 0 ? $grade !== null : $gradedAt !== null;
+				if ($isReviewed && $sub?->getReturnedAt() === null) {
+					$roundStats[$rid]['unreturnedCount']++;
+				}
 				if ($maxPoints > 0 && $grade !== null) {
 					$pointsEarned += $grade;
 					$pointsPossible += $maxPoints;
@@ -204,6 +213,7 @@ class HueRoundController extends Controller {
 				$cells[(string)$rid] = [
 					'status' => $status,
 					'grade' => $grade,
+					'comment' => $sub?->getComment(),
 					'maxPoints' => $maxPoints,
 					'isLate' => $isLate,
 					'uploadedAt' => $uploadedAt,
@@ -230,6 +240,7 @@ class HueRoundController extends Controller {
 			$rp['submittedCount'] = $roundStats[$rid]['submittedCount'];
 			$rp['missingCount'] = $roundStats[$rid]['missingCount'];
 			$rp['gradedCount'] = $roundStats[$rid]['gradedCount'];
+			$rp['unreturnedCount'] = $roundStats[$rid]['unreturnedCount'];
 		}
 		unset($rp);
 
@@ -280,8 +291,11 @@ class HueRoundController extends Controller {
 			$dueTime = $dueTimeRaw;
 		}
 
+		// Manuell geführte HÜ (z. B. auf Papier, direkt in der Tabelle angelegt): Frist darf in der
+		// Vergangenheit liegen, und es geht keine „Neue Hausübung“-Benachrichtigung hinaus.
+		$manualEntry = filter_var($this->request->getParam('manualEntry', false), FILTER_VALIDATE_BOOLEAN);
 		$deadlineMs = $this->gradingService->deadlineMs($dueDate, $dueTime);
-		if ($deadlineMs <= 0 || $deadlineMs < (int)(microtime(true) * 1000)) {
+		if ($deadlineMs <= 0 || (!$manualEntry && $deadlineMs < (int)(microtime(true) * 1000))) {
 			return new JSONResponse(['error' => 'Das Abgabedatum darf beim Erstellen nicht in der Vergangenheit liegen.'], Http::STATUS_BAD_REQUEST);
 		}
 
@@ -336,7 +350,9 @@ class HueRoundController extends Controller {
 			}
 		}
 
-		$this->notificationService->notifyRoundCreated($course, $saved);
+		if (!$manualEntry) {
+			$this->notificationService->notifyRoundCreated($course, $saved);
+		}
 
 		return new JSONResponse([
 			'round' => $this->serializeRoundForTeacher($saved, $course),
@@ -998,8 +1014,34 @@ class HueRoundController extends Controller {
 		if ($studentUid === '') {
 			return new JSONResponse(['error' => 'studentUid erforderlich.'], Http::STATUS_BAD_REQUEST);
 		}
+		if (!$this->courseStudentMapper->isStudentInCourse($course->getId(), $studentUid)) {
+			return new JSONResponse(['error' => 'Schüler gehört nicht zu diesem Unterricht.'], Http::STATUS_BAD_REQUEST);
+		}
 
 		$submission = $this->submissionMapper->findByRoundAndStudent($round->getId(), $studentUid);
+
+		// Manuellen Eintrag entfernen (Tabelle: Feld geleert bzw. „geprüft“ zurückgenommen).
+		if (filter_var($this->request->getParam('clear', false), FILTER_VALIDATE_BOOLEAN)) {
+			if ($submission === null) {
+				return new JSONResponse(['ok' => true, 'submission' => null]);
+			}
+			if ($submission->getUploadedAt() === null
+				&& $submission->getReturnedAt() === null
+				&& $submission->getFilePath() === null
+				&& $this->submissionFileMapper->findBySubmissionId($submission->getId()) === []) {
+				// Reine Lehrkraft-Eintragung ohne Abgabe: Zeile komplett entfernen.
+				$this->submissionMapper->delete($submission);
+				return new JSONResponse(['ok' => true, 'submission' => null]);
+			}
+			$submission->setGrade(null);
+			$submission->setGradedAt(null);
+			$submission->setGradedBy(null);
+			$this->submissionMapper->update($submission);
+			$teacherName = $this->userManager->get($uid)?->getDisplayName() ?: $uid;
+			$this->eventMapper->logEvent($round->getId(), $studentUid, 'graded', $teacherName, 'Bewertung entfernt');
+			return new JSONResponse(['ok' => true, 'submission' => null]);
+		}
+
 		if ($submission === null) {
 			$submission = new HueSubmission();
 			$submission->setRoundId($round->getId());

@@ -95,7 +95,8 @@ class ParticipationController extends Controller {
 			if (isset($weekTotalsByKey[$key][$entry->getValue()])) {
 				$weekTotalsByKey[$key][$entry->getValue()]++;
 			}
-			$isoStart = (new DateTimeImmutable('now', new DateTimeZone('Europe/Vienna')))
+			// Mitternacht wie isoWeekStart() – sonst fällt im Modus „alle“ die aktuelle Woche weg.
+			$isoStart = (new DateTimeImmutable('today', new DateTimeZone('Europe/Vienna')))
 				->setISODate($entry->getYear(), $entry->getWeekNumber(), 1);
 			if ($earliestStart === null || $isoStart < $earliestStart) {
 				$earliestStart = $isoStart;

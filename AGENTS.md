@@ -57,6 +57,16 @@ Vollständiger Hausübungs- und Abgabe-Workflow:
 - Notenvorschlag: jede eigene Art mit Daten und Gewicht > 0 zählt als eigener Teil (`custom:<typeKey>` in `weightsUsed`, Ø in `breakdown.customAverages`); nur zugewiesene Arten zählen (`onlyGradeTypes`).
 - E2E-Verifikation (14.12.): Zwei Fehler der neuen Implementierung gefunden und gefixt – `CustomGradeTypeService::save()` lieferte bei **Neuanlage** null zurück (`$index` blieb `null` → 500) und `CourseGradeTypeMapper::updateWeight()` nutzte das nicht existierende `IQueryBuilder::PARAM_FLOAT` (→ 500; jetzt `PARAM_STR` + Numeric Affinity der Spalte). Beide Fälle sind im CI-Smoke-Test (`.github/scripts/ci-smoke-test.sh`, Abschnitt „Eigene Notenarten + Mündliche Prüfung") abgedeckt.
 
+### Wiederholung von Schularbeiten/Tests (16.12.2026, Migration `Version0018Date20261216234500`)
+- `sm_assessments.repeat_of_id` verknüpft eine Wiederholung mit dem Original. Hinweis „Wiederholung erforderlich“ (`needsRepeat`), wenn bei einer Schularbeit/einem Test **mehr als die Hälfte** der bewerteten, nicht abwesenden Schüler eine 5 hat.
+- Je Original/Wiederholungs-Paar zählt im Notenvorschlag nur die **bessere** Note (`buildPerformance`, Bereich = Typ des Originals). Wird das Original gelöscht, wird die Verknüpfung gelöst.
+- **Eine Wiederholung wird nie noch einmal wiederholt**, auch wenn wieder zu viele negativ sind: kein `needsRepeat` für Wiederholungen; `resolveRepeatOfId` lehnt ab: Original ist selbst Wiederholung, Original hat schon eine Wiederholung, eine bereits wiederholte Arbeit soll selbst Wiederholung werden (keine Ketten), Original ist keine Schularbeit/kein Test.
+
+### Tabellen-Ansichten (Excel-Stil)
+- Mitarbeit: `GET /courses/{id}/participation/matrix` (Fenster von Wochen oder `mode=all`), Hinweis-Vorlagen in `src/utils/participation-hints.ts`. Wochenbeginne immer auf Mitternacht rechnen (sonst fällt bei `mode=all` die aktuelle Woche weg).
+- Hausübungen: `GET /courses/{id}/rounds/matrix` ist die Standardansicht des HÜ-Reiters. Punkte lassen sich direkt eintippen bzw. HÜ ohne Punkte abhaken – **auch ohne Schülerabgabe** (`grade-student`, legt die Abgabezeile an; nur Schüler des Kurses). `clear: true` entfernt den Eintrag (reine Lehrkraft-Zeilen ohne Datei werden gelöscht). Manuelle Einträge mit Punkten > 0 bzw. „geprüft“ zählen nicht als „Fehlt“. Schüler sehen sie erst nach der Rückgabe (Knopf „Zurückgeben (n)“ je Spalte, `unreturnedCount`).
+- „+ HÜ eintragen“ legt eine Runde mit `manualEntry=1` an: Frist darf in der Vergangenheit liegen, keine „Neue Hausübung“-Benachrichtigung, `allowLate=0`.
+
 ### Automatisches Speichern
 - Eingabetabellen speichern beim Verlassen eines Feldes, ohne Speichern-Knopf: immer über `src/utils/save-queue.ts` (streng nacheinander, Fehler je Schüler) und `SaveStatus.vue`. Nur senden, wenn sich etwas geändert hat; vor Laden oder Zurückgeben `queue.idle()` abwarten. Dialoge, Einstellungen und die Einzelkorrektur behalten ihre Knöpfe.
 - Mitarbeit: Gleicher Wert + gleicher Kommentar löscht den Eintrag (Toggle). Kommentare deshalb nur mit `commentOnly: true` senden.

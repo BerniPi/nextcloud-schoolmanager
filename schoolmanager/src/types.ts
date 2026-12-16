@@ -260,6 +260,7 @@ export type HomeworkMatrixCellStatus =
 export interface HomeworkMatrixCell {
   status: HomeworkMatrixCellStatus;
   grade: number | null;
+  comment: string | null;
   maxPoints: number;
   isLate: boolean;
   uploadedAt: number | null;
@@ -277,6 +278,8 @@ export interface HomeworkMatrixRound {
   submittedCount: number;
   missingCount: number;
   gradedCount: number;
+  /** Bewertet bzw. geprüft, aber noch nicht zurückgegeben (Schüler sehen es noch nicht). */
+  unreturnedCount: number;
 }
 
 export interface HomeworkMatrixStudent {
