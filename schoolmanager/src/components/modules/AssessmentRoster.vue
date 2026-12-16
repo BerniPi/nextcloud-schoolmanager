@@ -8,6 +8,7 @@
 // ---------------------------------------------------------------------------
 import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
+import AssessmentFileLinks from './AssessmentFileLinks.vue';
 import { gradeFromPoints, isPointScale, parseThreshold } from '../../utils/assessment-grade';
 import { assessmentBadgeClass, assessmentTypeLabel, formatDateDe, formatNumber, gradeBadgeClass, gradeLabel } from '../../utils/grades';
 import { focusNeighbourPoints, pointsNavigationStep } from '../../utils/points-navigation';
@@ -118,14 +119,16 @@ function rowChanged(row: AssessmentRosterRow): boolean {
   );
 }
 
-const absentCount = computed(() =>
-  roster.value.filter((r) => gradingDrafts[r.studentUid]?.isAbsent).length,
-);
+/** Offener Fall: abwesend und noch nicht als erledigt („Nacharbeit / Ersatz“) markiert. */
+function isOpenAbsence(studentUid: string): boolean {
+  const draft = gradingDrafts[studentUid];
+  return !!draft?.isAbsent && !draft.isMadeUp;
+}
+
+const absentCount = computed(() => roster.value.filter((r) => isOpenAbsence(r.studentUid)).length);
 
 const visibleRoster = computed(() =>
-  absentFilter.value === 'absent'
-    ? roster.value.filter((r) => gradingDrafts[r.studentUid]?.isAbsent)
-    : roster.value,
+  absentFilter.value === 'absent' ? roster.value.filter((r) => isOpenAbsence(r.studentUid)) : roster.value,
 );
 
 function startGradeCompensation(row: AssessmentRosterRow) {
@@ -299,6 +302,7 @@ defineExpose({ reload: loadRoster });
           <div v-if="assessment.note" class="sm-muted" style="margin-top: 4px; font-size: 13px">
             {{ assessment.note }}
           </div>
+          <AssessmentFileLinks :files="assessment.files ?? []" />
           <div v-if="assessment.repeatOfTitle" class="sm-muted" style="margin-top: 4px; font-size: 13px">
             Wiederholung von <strong>„{{ assessment.repeatOfTitle }}“</strong> – für die Note zählt jeweils das bessere Ergebnis.
             <button
@@ -417,7 +421,7 @@ defineExpose({ reload: loadRoster });
               :class="{ active: absentFilter === 'absent' }"
               @click="absentFilter = 'absent'"
             >
-              Nur Abwesende ({{ absentCount }})
+              Offen: abwesend ({{ absentCount }})
             </button>
           </div>
         </div>
@@ -459,7 +463,15 @@ defineExpose({ reload: loadRoster });
                 </div>
               </td>
               <td>
-                <template v-if="gradingDrafts[row.studentUid]?.isAbsent">
+                <template v-if="gradingDrafts[row.studentUid]?.isAbsent && gradingDrafts[row.studentUid]?.isMadeUp">
+                  <span
+                    class="sm-badge sm-badge-late"
+                    title="Abwesend, Ersatz anderweitig erledigt (z. B. eigene Kompensationsprüfung) oder bewusst entfallen – zählt hier nicht"
+                  >
+                    Entschuldigt · erledigt
+                  </span>
+                </template>
+                <template v-else-if="gradingDrafts[row.studentUid]?.isAbsent">
                   <span class="sm-badge sm-badge-missing">Entschuldigt</span>
                   <div class="sm-flex-gap" style="margin-top: 4px; gap: 4px">
                     <button
@@ -475,10 +487,10 @@ defineExpose({ reload: loadRoster });
                       type="button"
                       class="sm-btn sm-btn-sm"
                       style="padding: 2px 6px; font-size: 11px"
-                      title="Separate mündliche Prüfung als Kompensation anlegen"
+                      title="Eigene Arbeit für die Kompensation anlegen – zählt je nach Wahl als Test, mündliche Prüfung oder eigene Notenart"
                       @click="$emit('createCompensation', assessment, row)"
                     >
-                      + Mündl. Prüfung
+                      + Kompensationsprüfung
                     </button>
                   </div>
                 </template>
@@ -518,6 +530,7 @@ defineExpose({ reload: loadRoster });
                   v-model="gradingDrafts[row.studentUid].isMadeUp"
                   type="checkbox"
                   @change="saveGrade(row)"
+                  :title="gradingDrafts[row.studentUid]?.isAbsent ? 'Bei Abwesenden: Fall erledigt (Ersatz anderweitig oder bewusst entfallen)' : 'Nachgeschrieben bzw. Ersatzleistung'"
                   :aria-label="`Nacharbeit für ${row.displayName}`"
                 />
               </td>

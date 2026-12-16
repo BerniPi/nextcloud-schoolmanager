@@ -6,6 +6,7 @@ namespace OCA\SchoolManager\Controller;
 
 use OCA\SchoolManager\AppInfo\Application;
 use OCA\SchoolManager\Db\Assessment;
+use OCA\SchoolManager\Db\AssessmentFileMapper;
 use OCA\SchoolManager\Db\AssessmentMapper;
 use OCA\SchoolManager\Db\AssessmentResultMapper;
 use OCA\SchoolManager\Db\AssessmentReturnMapper;
@@ -58,6 +59,7 @@ class CourseController extends Controller {
 		private readonly CourseFinalGradeMapper $courseFinalGradeMapper,
 		private readonly CourseGradeTypeMapper $courseGradeTypeMapper,
 		private readonly HueFileService $fileService,
+		private readonly AssessmentFileMapper $assessmentFileMapper,
 		private readonly StudentService $studentService,
 		private readonly CustomGradeTypeService $customGradeTypeService,
 	) {
@@ -223,6 +225,10 @@ class CourseController extends Controller {
 			$this->assessmentMapper->findByCourseId($course->getId())
 		);
 		foreach ($assessmentIds as $assessmentId) {
+			foreach ($this->assessmentFileMapper->findByAssessmentId($assessmentId) as $assessmentFile) {
+				$this->fileService->deleteFile($assessmentFile->getFilePath());
+			}
+			$this->assessmentFileMapper->deleteByAssessmentId($assessmentId);
 			$this->assessmentResultMapper->deleteByAssessmentId($assessmentId);
 			$this->assessmentReturnMapper->deleteByAssessmentId($assessmentId);
 		}

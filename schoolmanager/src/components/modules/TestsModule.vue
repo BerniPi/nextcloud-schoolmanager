@@ -12,6 +12,7 @@ import {
 } from '../../utils/assessment-grade';
 import { assessmentBadgeClass, assessmentTypeLabel, formatDateDe, formatNumber } from '../../utils/grades';
 import type {
+  AssessmentFile,
   AssessmentRosterRow,
   AssessmentSummary,
   AssessmentType,
@@ -19,6 +20,7 @@ import type {
   GradeScaleThreshold,
   GradingScaleTemplate,
 } from '../../types';
+import AssessmentFileLinks from './AssessmentFileLinks.vue';
 import AssessmentRoster from './AssessmentRoster.vue';
 
 const props = defineProps<{
@@ -39,6 +41,51 @@ const showAssessmentModal = ref(false);
 const editingAssessmentId = ref<number | null>(null);
 const editingGradedCount = ref(0);
 const savingAssessment = ref(false);
+
+// Dateien im Dialog: bereits hinterlegte (sofort löschbar) + neu gewählte (werden beim Speichern hochgeladen).
+const existingFiles = ref<AssessmentFile[]>([]);
+const pendingFiles = ref<Array<{ file: File; label: string }>>([]);
+const fileLabel = ref('Angabe');
+const FILE_LABEL_SUGGESTIONS = ['Angabe', 'Angabe A', 'Angabe B', 'Lösung', 'Lösung A', 'Lösung B', 'Notenschlüssel'];
+
+function resetFileState(files: AssessmentFile[] = []) {
+  existingFiles.value = [...files];
+  pendingFiles.value = [];
+  fileLabel.value = 'Angabe';
+}
+
+function onFilesPicked(event: Event) {
+  const input = event.target as HTMLInputElement;
+  for (const file of Array.from(input.files ?? [])) {
+    pendingFiles.value.push({ file, label: fileLabel.value.trim() });
+  }
+  input.value = '';
+}
+
+async function removeExistingFile(file: AssessmentFile) {
+  if (!confirm(`Datei „${file.fileName}“ löschen? Sie wird auch aus deinem Nextcloud-Ordner entfernt (Papierkorb).`)) return;
+  try {
+    const res = await api.deleteAssessmentFile(file.id);
+    existingFiles.value = res.files;
+    void load();
+  } catch (e) {
+    scaleError.value = e instanceof Error ? e.message : 'Datei konnte nicht gelöscht werden.';
+  }
+}
+
+/** Lädt die im Dialog gewählten Dateien hoch; liefert Fehlermeldungen (die Arbeit selbst ist schon gespeichert). */
+async function uploadPendingFiles(assessmentId: number): Promise<string[]> {
+  const errors: string[] = [];
+  for (const item of pendingFiles.value) {
+    try {
+      await api.uploadAssessmentFiles(assessmentId, [item.file], item.label);
+    } catch (e) {
+      errors.push(`${item.file.name}: ${e instanceof Error ? e.message : 'Upload fehlgeschlagen.'}`);
+    }
+  }
+  pendingFiles.value = [];
+  return errors;
+}
 const scaleError = ref<string | null>(null);
 const assessmentForm = reactive({
   title: '',
@@ -129,6 +176,8 @@ function applyScaleToForm(scale: GradeScaleThreshold[]) {
 
 function openCreateModal() {
   editingAssessmentId.value = null;
+  compensation.value = null;
+  resetFileState();
   assessmentForm.title = '';
   // Erste verfügbare Art nach Priorität Schularbeit > Test > Mündliche Prüfung > eigene Art.
   if (hasSchularbeiten.value) assessmentForm.type = 'schularbeit';
@@ -154,6 +203,8 @@ function openCreateModal() {
 
 function openRepeatModal(original: AssessmentSummary) {
   editingAssessmentId.value = null;
+  compensation.value = null;
+  resetFileState();
   assessmentForm.title = `Wiederholung: ${original.title}`;
   assessmentForm.type = 'wiederholung';
   assessmentForm.date = todayIso();
@@ -170,10 +221,31 @@ function openRepeatModal(original: AssessmentSummary) {
   showAssessmentModal.value = true;
 }
 
+// Kompensationsprüfung für einen abwesenden Schüler: Wo sie zählt (Test, mündliche Prüfung oder
+// eigene Notenart), entscheidet die Lehrkraft über „Zählt als“.
+const compensation = ref<{
+  originalId: number;
+  originalTitle: string;
+  studentUid: string;
+  displayName: string;
+  note: string;
+} | null>(null);
+
 function openCompensationModal(original: AssessmentSummary, row: AssessmentRosterRow) {
   editingAssessmentId.value = null;
-  assessmentForm.title = `Mündl. Kompensation: ${original.title} (${row.displayName})`;
-  assessmentForm.type = 'muendlich';
+  resetFileState();
+  compensation.value = {
+    originalId: original.id,
+    originalTitle: original.title,
+    studentUid: row.studentUid,
+    displayName: row.displayName,
+    note: row.note ?? '',
+  };
+  assessmentForm.title = `Kompensation: ${original.title} (${row.displayName})`;
+  // Vorschlag: mündliche Prüfung, sonst die Art der Originalarbeit – jeweils nur, wenn im Unterricht aktiv.
+  if (hasMuendlichePruefungen.value) assessmentForm.type = 'muendlich';
+  else if (activeTypes.value.includes(original.type) && original.type !== 'wiederholung') assessmentForm.type = original.type;
+  else assessmentForm.type = activeTypes.value.find((t) => t !== 'wiederholung') ?? original.type;
   assessmentForm.date = todayIso();
   error.value = null;
   assessmentForm.maxPoints = '10';
@@ -193,6 +265,8 @@ function openCompensationModal(original: AssessmentSummary, row: AssessmentRoste
 
 function openEditModal(assessment: AssessmentSummary) {
   editingAssessmentId.value = assessment.id;
+  compensation.value = null;
+  resetFileState(assessment.files ?? []);
   assessmentForm.title = assessment.title;
   assessmentForm.type = assessment.type;
   assessmentForm.date = assessment.date;
@@ -374,9 +448,34 @@ async function saveAssessment() {
     if (editingAssessmentId.value) {
       await api.updateAssessment(editingAssessmentId.value, payload);
       successMsg.value = `Arbeit „${payload.title}“ aktualisiert.`;
+      const uploadErrors = await uploadPendingFiles(editingAssessmentId.value);
+      if (uploadErrors.length > 0) error.value = `Nicht hochgeladen: ${uploadErrors.join(' · ')}`;
     } else {
-      await api.createAssessment(props.course.id, payload);
+      const { assessment: created } = await api.createAssessment(props.course.id, payload);
       successMsg.value = `Arbeit „${payload.title}“ angelegt.`;
+      const uploadErrors = await uploadPendingFiles(created.id);
+      if (uploadErrors.length > 0) error.value = `Nicht hochgeladen: ${uploadErrors.join(' · ')}`;
+      const comp = compensation.value;
+      if (comp) {
+        // Bei der Originalarbeit bleibt der Schüler abwesend, der Fall gilt aber als erledigt.
+        try {
+          await api.gradeAssessment(comp.originalId, {
+            studentUid: comp.studentUid,
+            points: null,
+            isAbsent: true,
+            isMadeUp: true,
+            note: comp.note,
+          });
+        } catch {
+          successMsg.value += ` Bei „${comp.originalTitle}“ bitte „Nacharbeit / Ersatz“ für ${comp.displayName} selbst anhaken.`;
+        }
+        compensation.value = null;
+        showAssessmentModal.value = false;
+        await load();
+        // Gleich die neue Arbeit öffnen, damit die Note eingetragen werden kann.
+        openRosterById(created.id);
+        return;
+      }
     }
     showAssessmentModal.value = false;
     await load();
@@ -429,6 +528,17 @@ const moduleTypesLabel = computed(() => {
   return parts.join(' · ');
 });
 /** Nur angehakte Notenarten + zugewiesene eigene Notenarten; die Art einer bestehenden Arbeit bleibt wählbar. */
+/** Im Unterricht aktive (zählende) Arten. */
+const activeTypes = computed(() => {
+  const types: Array<AssessmentType | string> = [];
+  if (hasSchularbeiten.value) types.push('schularbeit');
+  if (hasTests.value) types.push('test');
+  if (hasSchularbeiten.value || hasTests.value) types.push('wiederholung');
+  if (hasMuendlichePruefungen.value) types.push('muendlich');
+  for (const customType of props.course.customGradeTypes) types.push(customType.typeKey);
+  return types;
+});
+const selectedTypeInactive = computed(() => !activeTypes.value.includes(assessmentForm.type));
 const typeOptions = computed(() => {
   const types: Array<AssessmentType | string> = [];
   if (hasSchularbeiten.value) types.push('schularbeit');
@@ -559,6 +669,7 @@ const templateMaxPointsHint = computed(() => {
             <div v-if="assessment.note" class="sm-muted" style="margin-top: 4px; font-size: 12px">
               {{ assessment.note }}
             </div>
+            <AssessmentFileLinks :files="assessment.files ?? []" />
             <div v-if="assessment.repeatOfTitle" class="sm-muted" style="margin-top: 4px; font-size: 12px">
               Wiederholung von <strong>„{{ assessment.repeatOfTitle }}“</strong> – es zählt jeweils die bessere Note.
             </div>
@@ -621,14 +732,23 @@ const templateMaxPointsHint = computed(() => {
             />
           </div>
 
+          <div v-if="compensation" class="sm-alert" style="margin-bottom: 12px; padding: 8px 10px; font-size: 13px">
+            Kompensation für <strong>{{ compensation.displayName }}</strong> (abwesend bei „{{ compensation.originalTitle }}“).
+            Unter „Zählt als“ wählen, wo die Note zählt – als Test, als mündliche Prüfung oder als eigene Notenart.
+            Bei der Originalarbeit bleibt der Schüler abwesend, der Fall wird dort als erledigt markiert.
+          </div>
+
           <div class="sm-flex-gap">
             <div class="sm-field" style="flex: 1">
-              <label>Art der Arbeit</label>
+              <label>{{ compensation ? 'Zählt als' : 'Art der Arbeit' }}</label>
               <select v-model="assessmentForm.type" class="sm-select">
                 <option v-for="type in typeOptions" :key="type" :value="type">
                   {{ customTypeLabelByKey[type] ?? assessmentTypeLabel(type) }}
                 </option>
               </select>
+              <div v-if="selectedTypeInactive" style="color: #8a4600; font-size: 12px; margin-top: 4px">
+                Diese Art ist im Unterricht nicht aktiv – die Note zählt derzeit nicht.
+              </div>
             </div>
             <div class="sm-field" style="flex: 1">
               <label>Datum</label>
@@ -750,6 +870,49 @@ const templateMaxPointsHint = computed(() => {
           <div class="sm-field">
             <label>Notiz (nur für Lehrkräfte sichtbar)</label>
             <textarea v-model="assessmentForm.note" class="sm-textarea" rows="2" placeholder="z. B. Themen, Wiederholung, Hinweise …"></textarea>
+          </div>
+
+          <div class="sm-field">
+            <label>Dateien – Angabe, Lösung … (nur für Lehrkräfte sichtbar)</label>
+            <AssessmentFileLinks :files="existingFiles" removable @remove="removeExistingFile" />
+            <ul v-if="pendingFiles.length > 0" class="sm-muted" style="margin: 6px 0; padding-left: 18px; font-size: 13px">
+              <li v-for="(item, idx) in pendingFiles" :key="idx">
+                <strong v-if="item.label">{{ item.label }}:</strong> {{ item.file.name }}
+                <button
+                  type="button"
+                  class="sm-file-chip-remove"
+                  :aria-label="`${item.file.name} nicht hochladen`"
+                  @click="pendingFiles.splice(idx, 1)"
+                >
+                  ×
+                </button>
+              </li>
+            </ul>
+            <div class="sm-flex-gap" style="flex-wrap: wrap; align-items: center">
+              <input
+                v-model="fileLabel"
+                class="sm-input"
+                style="width: 150px"
+                list="sm-assessment-file-labels"
+                maxlength="64"
+                placeholder="Bezeichnung"
+                aria-label="Bezeichnung der Datei"
+              />
+              <datalist id="sm-assessment-file-labels">
+                <option v-for="suggestion in FILE_LABEL_SUGGESTIONS" :key="suggestion" :value="suggestion" />
+              </datalist>
+              <input
+                type="file"
+                multiple
+                accept=".pdf,.docx,.odt,.txt,.png,.jpg,.jpeg,.webp,.gif"
+                aria-label="Dateien auswählen"
+                @change="onFilesPicked"
+              />
+            </div>
+            <div class="sm-muted" style="font-size: 12px; margin-top: 4px">
+              Erst Bezeichnung wählen (z. B. „Angabe A“), dann Datei(en) auswählen. Hochgeladen wird beim Speichern –
+              abgelegt in deinem Nextcloud-Ordner unter SchoolManager/…/Arbeiten/. Schüler sehen die Dateien nie.
+            </div>
           </div>
 
           <div class="sm-flex-gap" style="justify-content: flex-end; margin-top: 16px">

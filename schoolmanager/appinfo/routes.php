@@ -54,6 +54,10 @@ return [
 		['name' => 'assessment#update', 'url' => '/api/v1/assessments/{id}/update', 'verb' => 'POST'],
 		['name' => 'assessment#destroy', 'url' => '/api/v1/assessments/{id}', 'verb' => 'DELETE'],
 		['name' => 'assessment#grade', 'url' => '/api/v1/assessments/{id}/grade', 'verb' => 'POST'],
+		// Dateien zu Arbeiten (Angabe A/B, Lösung …) – nur für Lehrkräfte
+		['name' => 'assessment#uploadFiles', 'url' => '/api/v1/assessments/{id}/files', 'verb' => 'POST'],
+		['name' => 'assessment#downloadFile', 'url' => '/api/v1/assessment-files/{fileId}/file', 'verb' => 'GET'],
+		['name' => 'assessment#deleteFile', 'url' => '/api/v1/assessment-files/{fileId}', 'verb' => 'DELETE'],
 		['name' => 'assessment#returnPaper', 'url' => '/api/v1/assessments/{id}/return', 'verb' => 'POST'],
 		['name' => 'assessment#returnAll', 'url' => '/api/v1/assessments/{id}/return-all', 'verb' => 'POST'],
 		['name' => 'assessment#signReturn', 'url' => '/api/v1/assessments/{id}/sign-return', 'verb' => 'POST'],

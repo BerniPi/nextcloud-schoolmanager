@@ -171,10 +171,12 @@ class HueRoundController extends Controller {
 				$grade = $sub?->getGrade();
 				$gradedAt = $sub?->getGradedAt();
 				$isLate = $uploadedAt !== null && $this->gradingService->isLate($uploadedAt, $round->getDueDate(), $round->getDueTime());
-				// Manuell eingetragen (ohne Abgabe): Punkte > 0 bzw. „geprüft“ gelten als erledigt.
-				$isManuallyDone = $maxPoints > 0 ? ($grade !== null && $grade > 0) : $gradedAt !== null;
+				// „nicht gemacht“ (x/-/n/f) zählt wie 0 Punkte. Eine eingetragene 0 heißt „gemacht, aber
+				// 0 Punkte“ und gilt – wie jede Punkteeintragung bzw. „geprüft“ ohne Abgabe – als erledigt.
+				$notDone = $maxPoints > 0 && $sub?->getNotDone() === 1;
+				$isManuallyDone = !$notDone && ($maxPoints > 0 ? $grade !== null : $gradedAt !== null);
 
-				if ($uploadedAt === null && !$isManuallyDone && ($isPastDue || ($maxPoints > 0 && $grade === 0))) {
+				if ($notDone || ($uploadedAt === null && !$isManuallyDone && $isPastDue)) {
 					$status = 'missing';
 					$missingCount++;
 					$roundStats[$rid]['missingCount']++;
@@ -213,6 +215,7 @@ class HueRoundController extends Controller {
 				$cells[(string)$rid] = [
 					'status' => $status,
 					'grade' => $grade,
+					'notDone' => $notDone,
 					'comment' => $sub?->getComment(),
 					'maxPoints' => $maxPoints,
 					'isLate' => $isLate,
@@ -705,6 +708,13 @@ class HueRoundController extends Controller {
 			$submission->setFileName($lastStored['name']);
 			$submission->setFileSize($lastStored['size']);
 			$submission->setUploadedAt($nowMs);
+			// War als „nicht gemacht“ eingetragen und wird nun doch abgegeben: neu bewerten lassen.
+			if ($submission->getNotDone() === 1) {
+				$submission->setNotDone(0);
+				$submission->setGrade(null);
+				$submission->setGradedAt(null);
+				$submission->setGradedBy(null);
+			}
 			/** @var HueSubmission $submission */
 			$submission = $this->submissionMapper->update($submission);
 		}
@@ -1034,6 +1044,7 @@ class HueRoundController extends Controller {
 				return new JSONResponse(['ok' => true, 'submission' => null]);
 			}
 			$submission->setGrade(null);
+			$submission->setNotDone(0);
 			$submission->setGradedAt(null);
 			$submission->setGradedBy(null);
 			$this->submissionMapper->update($submission);
@@ -1058,6 +1069,18 @@ class HueRoundController extends Controller {
 		$commentRaw = $this->request->getParam('comment');
 		$maxPoints = $round->getMaxPoints();
 
+		// „nicht gemacht“ (Tabelle: x, -, n oder f) zählt wie 0 Punkte, ist aber von „0 Punkte“ unterscheidbar.
+		$notDone = filter_var($this->request->getParam('notDone', false), FILTER_VALIDATE_BOOLEAN);
+		if ($notDone) {
+			if ($maxPoints <= 0) {
+				return new JSONResponse(['error' => '„Nicht gemacht“ gibt es nur bei Hausübungen mit Punkten.'], Http::STATUS_BAD_REQUEST);
+			}
+			if ($submission->getUploadedAt() !== null) {
+				return new JSONResponse(['error' => 'Es liegt eine Abgabe vor – bitte Punkte eintragen (0 = sehr schlecht gemacht).'], Http::STATUS_BAD_REQUEST);
+			}
+			$gradeRaw = '0';
+		}
+
 		$grade = null;
 		if ($maxPoints > 0) {
 			if (!is_numeric($gradeRaw) || (string)(int)$gradeRaw !== (string)$gradeRaw) {
@@ -1079,6 +1102,7 @@ class HueRoundController extends Controller {
 		}
 
 		$submission->setGrade($grade);
+		$submission->setNotDone($notDone ? 1 : 0);
 		$submission->setComment($comment);
 		$submission->setGradedAt((int)(microtime(true) * 1000));
 		$submission->setGradedBy($teacherUid);
@@ -1086,7 +1110,9 @@ class HueRoundController extends Controller {
 		$updated = $this->submissionMapper->update($submission);
 
 		$teacherName = $this->userManager->get($teacherUid)?->getDisplayName() ?: $teacherUid;
-		$baseDetail = $maxPoints > 0 ? "{$grade}/{$maxPoints} Punkte" : 'Geprüft (ohne Punkte)';
+		$baseDetail = $maxPoints > 0
+			? ($notDone ? "Nicht gemacht (0/{$maxPoints} Punkte)" : "{$grade}/{$maxPoints} Punkte")
+			: 'Geprüft (ohne Punkte)';
 		$detail = $baseDetail . ($comment !== null ? ' · ' . $comment : '');
 		$this->eventMapper->logEvent($round->getId(), $updated->getStudentUid(), 'graded', $teacherName, $detail);
 
@@ -1111,6 +1137,7 @@ class HueRoundController extends Controller {
 				'events' => $events,
 				'late' => $this->gradingService->isLate($updated->getUploadedAt(), $round->getDueDate(), $round->getDueTime()),
 				'grade' => $updated->getGrade(),
+				'notDone' => $updated->getNotDone() === 1,
 				'comment' => $updated->getComment(),
 				'gradedAt' => $updated->getGradedAt(),
 				'returnedAt' => $updated->getReturnedAt(),

@@ -8,6 +8,8 @@ use DateTimeImmutable;
 use DateTimeZone;
 use OCA\SchoolManager\AppInfo\Application;
 use OCA\SchoolManager\Db\Assessment;
+use OCA\SchoolManager\Db\AssessmentFile;
+use OCA\SchoolManager\Db\AssessmentFileMapper;
 use OCA\SchoolManager\Db\AssessmentMapper;
 use OCA\SchoolManager\Db\AssessmentResult;
 use OCA\SchoolManager\Db\AssessmentResultMapper;
@@ -20,15 +22,19 @@ use OCA\SchoolManager\Db\CourseStudentMapper;
 use OCA\SchoolManager\Service\GradeEvaluationService;
 use OCA\SchoolManager\Service\GradingScaleService;
 use OCA\SchoolManager\Service\GradingService;
+use OCA\SchoolManager\Service\HueFileService;
 use OCA\SchoolManager\Service\NotificationService;
 use OCA\SchoolManager\Service\RoleService;
 use OCA\SchoolManager\Service\StudentService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
+use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
+use OCP\AppFramework\Http\DataDownloadResponse;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
 use OCP\IUserSession;
+use RuntimeException;
 
 /**
  * Tests, Schularbeiten & Mündliche Prüfungen: anlegen, bewerten (automatische Note
@@ -57,6 +63,8 @@ class AssessmentController extends Controller {
 		private readonly GradingScaleService $gradingScaleService,
 		private readonly NotificationService $notificationService,
 		private readonly GradeEvaluationService $gradeEvaluationService,
+		private readonly AssessmentFileMapper $assessmentFileMapper,
+		private readonly HueFileService $fileService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -221,6 +229,7 @@ class AssessmentController extends Controller {
 		}
 
 		$this->assessmentMapper->clearRepeatOfId($assessment->getId());
+		$this->deleteAllFiles($assessment->getId());
 		$this->assessmentResultMapper->deleteByAssessmentId($assessment->getId());
 		$this->assessmentReturnMapper->deleteByAssessmentId($assessment->getId());
 		$this->assessmentMapper->delete($assessment);
@@ -522,6 +531,141 @@ class AssessmentController extends Controller {
 	/**
 	 * @return Assessment|JSONResponse
 	 */
+	// -----------------------------------------------------------------------
+	// Dateien zu Arbeiten (Angabe Gruppe A/B, Lösung …) – nur für Lehrkräfte.
+	// Abgelegt im Nextcloud-Ordner der Lehrkraft: SchoolManager/<Jahr>/<Klasse - Fach>/Arbeiten/…
+	// -----------------------------------------------------------------------
+
+	#[NoAdminRequired]
+	public function uploadFiles(int $id): JSONResponse {
+		$assessment = $this->requireOwnAssessment($id);
+		if ($assessment instanceof JSONResponse) {
+			return $assessment;
+		}
+		$course = $this->courseMapper->findById($assessment->getCourseId());
+		if ($course === null) {
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		$labelRaw = trim((string)$this->request->getParam('label', ''));
+		$label = $labelRaw !== '' ? mb_substr($labelRaw, 0, 64) : null;
+
+		$uploads = $this->collectUploadedFiles();
+		if ($uploads === []) {
+			return new JSONResponse(['error' => 'Bitte mindestens eine Datei auswählen.'], Http::STATUS_BAD_REQUEST);
+		}
+
+		$nowMs = (int)(microtime(true) * 1000);
+		foreach ($uploads as $upload) {
+			try {
+				$stored = $this->fileService->storeAssessmentFile($course, $assessment, $upload);
+			} catch (RuntimeException $e) {
+				return new JSONResponse([
+					'error' => $e->getMessage(),
+					'files' => $this->serializeFiles($assessment->getId()),
+				], Http::STATUS_BAD_REQUEST);
+			}
+			$file = new AssessmentFile();
+			$file->setAssessmentId($assessment->getId());
+			$file->setLabel($label);
+			$file->setFilePath($stored['path']);
+			$file->setFileName($stored['name']);
+			$file->setFileSize($stored['size']);
+			$file->setUploadedAt($nowMs);
+			$this->assessmentFileMapper->insert($file);
+		}
+
+		return new JSONResponse(['ok' => true, 'files' => $this->serializeFiles($assessment->getId())]);
+	}
+
+	#[NoAdminRequired]
+	#[NoCSRFRequired]
+	public function downloadFile(int $fileId): DataDownloadResponse|JSONResponse {
+		$file = $this->assessmentFileMapper->findById($fileId);
+		if ($file === null) {
+			return new JSONResponse(['error' => 'Datei nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+		$assessment = $this->requireOwnAssessment($file->getAssessmentId());
+		if ($assessment instanceof JSONResponse) {
+			return $assessment;
+		}
+		try {
+			$content = $this->fileService->readFile($file->getFilePath());
+		} catch (RuntimeException $e) {
+			return new JSONResponse(['error' => 'Datei nicht mehr vorhanden (im Nextcloud-Ordner gelöscht oder verschoben?).'], Http::STATUS_NOT_FOUND);
+		}
+		return new DataDownloadResponse(
+			$content,
+			$file->getFileName(),
+			$this->fileService->contentTypeForFileName($file->getFileName()),
+		);
+	}
+
+	#[NoAdminRequired]
+	public function deleteFile(int $fileId): JSONResponse {
+		$file = $this->assessmentFileMapper->findById($fileId);
+		if ($file === null) {
+			return new JSONResponse(['error' => 'Datei nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+		$assessment = $this->requireOwnAssessment($file->getAssessmentId());
+		if ($assessment instanceof JSONResponse) {
+			return $assessment;
+		}
+		$this->fileService->deleteFile($file->getFilePath());
+		$this->assessmentFileMapper->delete($file);
+
+		return new JSONResponse(['ok' => true, 'files' => $this->serializeFiles($assessment->getId())]);
+	}
+
+	/**
+	 * @return array<int, array{id: int, label: ?string, fileName: string, fileSize: int, uploadedAt: int}>
+	 */
+	private function serializeFiles(int $assessmentId): array {
+		return array_map(
+			static fn (AssessmentFile $f): array => $f->toArray(),
+			$this->assessmentFileMapper->findByAssessmentId($assessmentId),
+		);
+	}
+
+	private function deleteAllFiles(int $assessmentId): void {
+		foreach ($this->assessmentFileMapper->findByAssessmentId($assessmentId) as $file) {
+			$this->fileService->deleteFile($file->getFilePath());
+		}
+		$this->assessmentFileMapper->deleteByAssessmentId($assessmentId);
+	}
+
+	/**
+	 * Liest `files[]` (mehrere) bzw. `file` (eine) aus dem Multipart-Upload.
+	 *
+	 * @return array<int, array{name: string, tmp_name: string, size: int, error: int}>
+	 */
+	private function collectUploadedFiles(): array {
+		$list = [];
+		$multi = $this->request->getUploadedFile('files');
+		if (is_array($multi) && isset($multi['name'])) {
+			if (is_array($multi['name'])) {
+				foreach ($multi['name'] as $idx => $name) {
+					$list[] = [
+						'name' => (string)$name,
+						'tmp_name' => (string)($multi['tmp_name'][$idx] ?? ''),
+						'size' => (int)($multi['size'][$idx] ?? 0),
+						'error' => (int)($multi['error'][$idx] ?? UPLOAD_ERR_NO_FILE),
+					];
+				}
+			} else {
+				$list[] = $multi;
+			}
+		}
+		$single = $this->request->getUploadedFile('file');
+		if (is_array($single) && isset($single['name']) && !is_array($single['name'])) {
+			$list[] = $single;
+		}
+		return array_values(array_filter(
+			$list,
+			static fn (array $f): bool => ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE,
+		));
+	}
+
 	private function requireOwnAssessment(int $id): Assessment|JSONResponse {
 		$uid = $this->userSession->getUser()?->getUID() ?? '';
 		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
@@ -558,6 +702,7 @@ class AssessmentController extends Controller {
 			),
 			'isCounted' => $assessment->isCounted(),
 			'note' => $assessment->getNote(),
+			'files' => $this->serializeFiles($assessment->getId()),
 			'totalStudents' => 0,
 			'gradedCount' => 0,
 			'absentCount' => 0,

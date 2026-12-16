@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OCA\SchoolManager\Service;
 
 use OCA\SchoolManager\AppInfo\Application;
+use OCA\SchoolManager\Db\Assessment;
 use OCA\SchoolManager\Db\Course;
 use OCA\SchoolManager\Db\HueRound;
 use OCP\Files\File;
@@ -128,6 +129,36 @@ class HueFileService {
 		$safeName = $this->sanitizeFileName((string)$uploadedFile['name']);
 		$segments = $this->buildRoundSegments($course, $round);
 		$segments[] = '_Musterloesung';
+
+		$teacherUid = $course->getTeacherUid();
+		$folder = $this->ensureUserFolder($teacherUid, $segments);
+		$finalName = $this->writeUniqueToUserFolder($folder, $safeName, $uploadedFile['tmp_name']);
+		$relPath = implode('/', $segments) . '/' . $finalName;
+
+		return [
+			'path' => 'user:' . $teacherUid . ':/' . $relPath,
+			'name' => $finalName,
+			'size' => (int)$uploadedFile['size'],
+		];
+	}
+
+	/**
+	 * Stores a teacher-only file of an assessment (Angabe, Lösung …) in the teacher's Nextcloud folder:
+	 * SchoolManager/<SchoolYear>/<Class - Subject>/Arbeiten/<Date Title>/<FileName>
+	 *
+	 * @param array{tmp_name: string, name: string, size: int, error: int} $uploadedFile
+	 * @return array{path: string, name: string, size: int}
+	 */
+	public function storeAssessmentFile(Course $course, Assessment $assessment, array $uploadedFile): array {
+		$this->validateUpload($uploadedFile);
+		$safeName = $this->sanitizeFileName((string)$uploadedFile['name']);
+		$segments = [
+			'SchoolManager',
+			$this->sanitizeFolderSegment($course->getSchoolYear()),
+			$this->sanitizeFolderSegment($course->getGroupId() . ' - ' . $course->getSubject()),
+			'Arbeiten',
+			$this->sanitizeFolderSegment(trim($assessment->getDate() . ' ' . $assessment->getTitle())),
+		];
 
 		$teacherUid = $course->getTeacherUid();
 		$folder = $this->ensureUserFolder($teacherUid, $segments);

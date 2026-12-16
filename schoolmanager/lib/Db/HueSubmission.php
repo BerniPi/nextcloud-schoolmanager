@@ -29,6 +29,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setGradedBy(?string $gradedBy)
  * @method int|null getReturnedAt()
  * @method void setReturnedAt(?int $returnedAt)
+ * @method int getNotDone()
+ * @method void setNotDone(int $notDone)
  */
 class HueSubmission extends Entity {
 	protected int $roundId = 0;
@@ -42,6 +44,8 @@ class HueSubmission extends Entity {
 	protected ?int $gradedAt = null;
 	protected ?string $gradedBy = null;
 	protected ?int $returnedAt = null;
+	/** 1 = „nicht gemacht“ (zählt wie 0 Punkte), 0 = normal bewertet/offen. */
+	protected int $notDone = 0;
 
 	public function __construct() {
 		$this->addType('id', 'integer');
@@ -51,5 +55,6 @@ class HueSubmission extends Entity {
 		$this->addType('grade', 'integer');
 		$this->addType('gradedAt', 'integer');
 		$this->addType('returnedAt', 'integer');
+		$this->addType('notDone', 'integer');
 	}
 }

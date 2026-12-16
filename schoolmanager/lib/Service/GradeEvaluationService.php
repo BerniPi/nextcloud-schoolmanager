@@ -7,6 +7,8 @@ namespace OCA\SchoolManager\Service;
 use DateTimeImmutable;
 use DateTimeZone;
 use OCA\SchoolManager\Db\Assessment;
+use OCA\SchoolManager\Db\AssessmentFile;
+use OCA\SchoolManager\Db\AssessmentFileMapper;
 use OCA\SchoolManager\Db\AssessmentMapper;
 use OCA\SchoolManager\Db\AssessmentResultMapper;
 use OCA\SchoolManager\Db\AssessmentReturnMapper;
@@ -45,6 +47,7 @@ class GradeEvaluationService {
 		private readonly StudentMapper $studentMapper,
 		private readonly StudentService $studentService,
 		private readonly GradingService $gradingService,
+		private readonly AssessmentFileMapper $assessmentFileMapper,
 	) {
 	}
 
@@ -256,7 +259,11 @@ class GradeEvaluationService {
 		$negativeCount = 0;
 		foreach ($results as $result) {
 			if ($result->isAbsent()) {
-				$absentCount++;
+				// Abwesend + „Nacharbeit / Ersatz“ = erledigt (z. B. eigene Kompensationsprüfung oder
+				// bewusst entfallen) – zählt nicht mehr als offener Fall.
+				if (!$result->isMadeUp()) {
+					$absentCount++;
+				}
 			} elseif ($result->getPoints() !== null || $result->getGrade() !== null) {
 				$gradedCount++;
 			}
@@ -307,6 +314,10 @@ class GradeEvaluationService {
 			'gradeIntervals' => $this->gradingService->getGradeIntervals($assessment->getMaxPoints(), $effectiveScale),
 			'isCounted' => $assessment->isCounted(),
 			'note' => $assessment->getNote(),
+			'files' => array_map(
+				static fn (AssessmentFile $f): array => $f->toArray(),
+				$this->assessmentFileMapper->findByAssessmentId($assessment->getId()),
+			),
 			'repeatOfId' => $repeatOfId,
 			'repeatOfTitle' => $repeatOfId !== null ? ($titleById[$repeatOfId] ?? null) : null,
 			'repeatAssessmentId' => $repeatChild?->getId(),

@@ -19,8 +19,10 @@
 #     IQueryBuilder::PARAM_FLOAT -> 500)
 #   - hue_round#create     -> HueRound insert with default maxPoints/allowLate
 #   - hue_round#matrix     -> HÜ-Tabelle inkl. echter Abgabe (isLate-Argumentreihenfolge),
-#                             Einträge ohne Abgabe (grade-student + clear), manualEntry
+#                             Einträge ohne Abgabe (grade-student + clear), manualEntry,
+#                             „nicht gemacht“ (Migration 0019, not_done) vs. 0 Punkte
 #   - participation#matrix -> aktuelle Woche im Modus „alle“
+#   - assessment files     -> Upload/Download/Löschen (Migration 0020), Schüler 403
 #   - Wiederholungen       -> repeat_of_id (Migration 0018), keine Wiederholung einer
 #                             Wiederholung, bessere Note zählt
 #   - Hue API auth         -> x-hue-api-key handling (valid + invalid)
@@ -511,6 +513,22 @@ code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/rounds/matrix" -b "$JAR" -H "
 expect 200 "$code" "Lehrkraft: HÜ-Tabelle nach dem Entfernen"
 expect_json ".students[0].cells[\"$MANUAL_ROUND_ID\"].status == \"missing\" and .students[0].cells[\"$MANUAL_ROUND_ID\"].grade == null" "Lehrkraft: entfernter Eintrag zählt wieder als fehlend"
 
+# 0 Punkte = gemacht, aber schlecht (nicht „fehlt“); „nicht gemacht“ zählt wie 0 Punkte, aber als fehlend.
+code=$(post_json "$APP_URL/api/v1/rounds/$MANUAL_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_USER\",\"grade\":0}")
+expect 200 "$code" "Lehrkraft: 0 Punkte ohne Abgabe eintragen"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/rounds/matrix" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: HÜ-Tabelle nach 0 Punkten"
+expect_json ".students[0].cells[\"$MANUAL_ROUND_ID\"].status == \"graded\" and .students[0].cells[\"$MANUAL_ROUND_ID\"].notDone == false" "Lehrkraft: 0 Punkte gelten als gemacht"
+code=$(post_json "$APP_URL/api/v1/rounds/$MANUAL_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_USER\",\"notDone\":true}")
+expect 200 "$code" "Lehrkraft: „nicht gemacht“ eintragen"
+expect_json '.submission.notDone == true and .submission.grade == 0' "Lehrkraft: „nicht gemacht“ wird mit 0 Punkten gespeichert"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/rounds/matrix" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: HÜ-Tabelle nach „nicht gemacht“"
+expect_json ".students[0].cells[\"$MANUAL_ROUND_ID\"].status == \"missing\" and .students[0].cells[\"$MANUAL_ROUND_ID\"].notDone == true and .students[0].missingCount >= 1" "Lehrkraft: „nicht gemacht“ zählt als fehlend"
+expect_json ".students[0].pointsPossible >= 2" "Lehrkraft: „nicht gemacht“ zählt bei den Punkten mit"
+code=$(post_json "$APP_URL/api/v1/rounds/$MANUAL_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_USER\",\"clear\":true}")
+expect 200 "$code" "Lehrkraft: „nicht gemacht“ wieder entfernen"
+
 code=$(post_json "$APP_URL/api/v1/rounds/$MANUAL_ROUND_ID/grade-student" "{\"studentUid\":\"ci-nicht-im-kurs\",\"grade\":1}")
 expect 400 "$code" "Lehrkraft: Eintrag für kursfremden Schüler abgelehnt"
 
@@ -552,6 +570,31 @@ code=$(req DELETE "$APP_URL/api/v1/assessments/$REPEAT_ID" -b "$JAR" -H "request
 expect 200 "$code" "Lehrkraft: Wiederholung wieder löschen"
 code=$(post_json "$APP_URL/api/v1/assessments/$ASSESSMENT_ID/grade" "{\"studentUid\":\"$STUDENT_USER\",\"points\":null}")
 expect 200 "$code" "Lehrkraft: Testnote des Originals wieder entfernen"
+
+# ---------------------------------------- Dateien zu Arbeiten (Migration 0020)
+printf 'CI-Angabe\n' > "$WORKDIR/angabe.txt"
+code=$(req POST "$APP_URL/api/v1/assessments/$ASSESSMENT_ID/files" -b "$JAR" -H "requesttoken: $TOKEN" \
+	-F "label=Angabe A" -F "files[]=@$WORKDIR/angabe.txt;type=text/plain")
+expect 200 "$code" "Lehrkraft: Angabe zur Schularbeit hochladen"
+expect_json '.files | length == 1 and .[0].label == "Angabe A"' "Lehrkraft: Datei mit Bezeichnung gespeichert"
+ASSESS_FILE_ID="$(jq -r '.files[0].id // empty' "$BODY")"
+code=$(req GET "$APP_URL/api/v1/assessment-files/$ASSESS_FILE_ID/file" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Angabe herunterladen"
+grep -q 'CI-Angabe' "$BODY" || fail "Heruntergeladene Angabe hat nicht den erwarteten Inhalt"
+ok "Lehrkraft: Angabe-Inhalt stimmt" "$LAST_CODE"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/assessments" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Arbeiten mit Dateien laden"
+expect_json "[.assessments[] | select(.id == $ASSESSMENT_ID) | .files | length] == [1]" "Lehrkraft: Datei erscheint an der Arbeit"
+code=$(req POST "$APP_URL/api/v1/assessments/$ASSESSMENT_ID/files" -b "$JAR" -H "requesttoken: $TOKEN" \
+	-F "files[]=@$WORKDIR/angabe.txt;filename=loesung.exe")
+expect 400 "$code" "Lehrkraft: unerlaubter Dateityp abgelehnt"
+code=$(req POST "$APP_URL/api/v1/assessments/$ASSESSMENT_ID/files" -b "$JAR" -H "requesttoken: $TOKEN" \
+	-F "label=Lösung" -F "files[]=@$WORKDIR/angabe.txt;type=text/plain")
+expect 200 "$code" "Lehrkraft: zweite Datei (Lösung) hochladen"
+code=$(req DELETE "$APP_URL/api/v1/assessment-files/$ASSESS_FILE_ID" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Datei löschen"
+expect_json '.files | length == 1 and .[0].label == "Lösung"' "Lehrkraft: nur die gelöschte Datei ist weg"
+ASSESS_FILE_ID="$(jq -r '.files[0].id // empty' "$BODY")"
 
 TEACHER_JAR="$JAR"
 TEACHER_TOKEN="$TOKEN"
@@ -599,6 +642,9 @@ expect 200 "$code" "Schüler: HÜ-Abgabe hochladen"
 
 code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/rounds/matrix" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 403 "$code" "Schüler: HÜ-Tabelle verweigert (403)"
+
+code=$(req GET "$APP_URL/api/v1/assessment-files/$ASSESS_FILE_ID/file" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 403 "$code" "Schüler: Datei einer Arbeit verweigert (403)"
 
 code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/rounds/matrix" -b "$TEACHER_JAR" -H "requesttoken: $TEACHER_TOKEN")
 expect 200 "$code" "Lehrkraft: HÜ-Tabelle mit hochgeladener Abgabe"

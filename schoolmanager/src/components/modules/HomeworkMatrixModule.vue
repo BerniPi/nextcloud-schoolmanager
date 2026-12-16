@@ -2,7 +2,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
 import { formatDateDe } from '../../utils/grades';
-import { createSaveQueue, hasBadInput } from '../../utils/save-queue';
+import { createSaveQueue } from '../../utils/save-queue';
 import SaveStatus from './SaveStatus.vue';
 import type {
   HomeworkMatrix,
@@ -117,10 +117,25 @@ function shortDate(iso: string): string {
   return `${parts[2]}.${parts[1]}.`;
 }
 
+/** Eingaben für „nicht gemacht“ im Punktefeld (zählt wie 0 Punkte). */
+const NOT_DONE_TOKENS = ['x', '-', 'n', 'f', '✗', '–'];
+const NOT_DONE_LABEL = 'x';
+
+function isNotDoneInput(raw: string): boolean {
+  return NOT_DONE_TOKENS.includes(raw.trim().toLowerCase());
+}
+
+/** Wert im Punktefeld: Punkte, „x“ für nicht gemacht oder leer. */
+function pointsValue(cell: HomeworkMatrixCell | undefined): string {
+  if (!cell) return '';
+  if (cell.notDone) return NOT_DONE_LABEL;
+  return cell.grade === null ? '' : String(cell.grade);
+}
+
 /** Kurzer Status für leere Punktefelder und Prüf-Knöpfe. */
 function statusHint(cell: HomeworkMatrixCell | undefined): string {
   if (!cell) return '';
-  if (cell.status === 'missing') return '✗';
+  if (cell.status === 'missing') return 'fehlt';
   if (cell.status === 'late') return 'Versp.';
   if (cell.status === 'submitted') return 'Abg.';
   return '';
@@ -128,6 +143,7 @@ function statusHint(cell: HomeworkMatrixCell | undefined): string {
 
 function cellClass(cell: HomeworkMatrixCell | undefined): string {
   if (!cell) return 'sm-hw-cell-open';
+  if (cell.notDone) return 'sm-hw-cell-missing sm-hw-cell-notdone';
   if (cell.status === 'missing') return 'sm-hw-cell-missing';
   if (cell.status === 'checked') return 'sm-hw-cell-checked';
   if (cell.status === 'late') return 'sm-hw-cell-late';
@@ -145,7 +161,8 @@ function cellTitle(round: HomeworkMatrixRound, cell: HomeworkMatrixCell | undefi
   if (!cell) return header;
   const manual = cell.uploadedAt === null ? ' – ohne Abgabe eingetragen' : '';
   let text: string;
-  if (cell.status === 'missing') text = 'Fehlt / nicht abgegeben';
+  if (cell.notDone) text = `Nicht gemacht (zählt wie 0/${cell.maxPoints} Punkte)`;
+  else if (cell.status === 'missing') text = 'Fehlt – noch nichts eingetragen';
   else if (cell.status === 'graded' && cell.grade !== null) {
     text = `${cell.grade}/${cell.maxPoints} Punkte${cell.isLate ? ' (verspätet)' : ''}${manual}`;
   } else if (cell.status === 'checked') text = `Geprüft${manual}`;
@@ -172,29 +189,40 @@ function savePoints(student: HomeworkMatrixStudent, round: HomeworkMatrixRound, 
   const raw = input.value.trim();
   const label = `${student.displayName} · ${round.title}`;
 
-  if (hasBadInput(event)) {
-    queue.fail(key, `${label}: Punkte sind keine gültige Zahl.`);
-    return;
-  }
   const previous = cell?.grade ?? null;
-  if (raw === '') {
+  const previousNotDone = cell?.notDone ?? false;
+  const notDone = isNotDoneInput(raw);
+  if (notDone) {
+    if (cell?.uploadedAt) {
+      queue.fail(key, `${label}: Es liegt eine Abgabe vor – bitte Punkte eintragen (0 = sehr schlecht gemacht).`);
+      return;
+    }
+    queue.clear(key);
+    input.value = NOT_DONE_LABEL;
+    if (previousNotDone) return;
+  } else if (raw === '') {
     queue.clear(key);
     if (previous === null) return;
   } else {
     const value = Number(raw);
     if (!Number.isInteger(value) || value < 0 || value > round.maxPoints) {
-      queue.fail(key, `${label}: Punkte müssen eine ganze Zahl zwischen 0 und ${round.maxPoints} sein.`);
+      queue.fail(
+        key,
+        `${label}: Punkte 0–${round.maxPoints} eingeben oder x / - / n / f für „nicht gemacht“.`,
+      );
       return;
     }
     queue.clear(key);
-    if (value === previous) return;
+    if (value === previous && !previousNotDone) return;
   }
 
-  const grade = raw === '' ? null : Number(raw);
+  const grade = notDone ? 0 : raw === '' ? null : Number(raw);
   const comment = cell?.comment ?? '';
   void queue.enqueue(key, async () => {
     try {
-      if (grade === null) {
+      if (notDone) {
+        await api.markStudentNotDone(round.id, student.studentUid, comment);
+      } else if (grade === null) {
         await api.clearStudentGrade(round.id, student.studentUid);
       } else {
         await api.gradeStudent(round.id, student.studentUid, grade, comment);
@@ -204,6 +232,7 @@ function savePoints(student: HomeworkMatrixStudent, round: HomeworkMatrixRound, 
     }
     if (cell) {
       cell.grade = grade;
+      cell.notDone = notDone;
       cell.gradedAt = grade === null ? null : Date.now();
     }
     refreshSoon();
@@ -478,17 +507,15 @@ async function submitQuickAdd() {
                 <div class="sm-hw-cell-wrap">
                   <input
                     v-if="round.maxPoints > 0"
-                    type="number"
-                    min="0"
-                    :max="round.maxPoints"
-                    step="1"
-                    inputmode="numeric"
+                    type="text"
+                    autocomplete="off"
+                    maxlength="4"
                     class="sm-hw-cell sm-hw-cell-input"
                     :class="cellClass(st.cells[String(round.id)])"
-                    :value="st.cells[String(round.id)]?.grade ?? ''"
+                    :value="pointsValue(st.cells[String(round.id)])"
                     :placeholder="statusHint(st.cells[String(round.id)])"
                     :title="cellTitle(round, st.cells[String(round.id)])"
-                    :aria-label="`${st.displayName}, ${round.title}: Punkte`"
+                    :aria-label="`${st.displayName}, ${round.title}: Punkte oder x für nicht gemacht`"
                     :data-hw-cell="`${rowIndex}:${round.id}`"
                     @change="savePoints(st, round, $event)"
                     @keydown="onPointsKeydown($event, rowIndex, round.id)"
@@ -528,7 +555,7 @@ async function submitQuickAdd() {
               <td v-if="hasAnyPointsRound" style="text-align: center">–</td>
               <td v-for="round in matrix.rounds" :key="round.id" style="text-align: center" class="sm-muted">
                 {{ round.submittedCount }} Abg.
-                <span v-if="round.missingCount > 0" style="color: #912018"> · {{ round.missingCount }} ✗</span>
+                <span v-if="round.missingCount > 0" style="color: #912018"> · {{ round.missingCount }} fehlen</span>
                 <div v-if="round.unreturnedCount > 0" style="margin-top: 4px">
                   <button
                     type="button"
@@ -547,9 +574,10 @@ async function submitQuickAdd() {
       </div>
       <div class="sm-muted" style="margin-top: 8px; font-size: 12px">
         Punkte direkt eintippen (auch ohne Abgabe; Enter/↓ springt weiter, leeres Feld entfernt den Eintrag) ·
+        <strong>0</strong> = gemacht, aber 0 Punkte · <strong>x</strong> (oder - / n / f) = nicht gemacht, zählt wie 0 Punkte ·
         HÜ ohne Punkte per Klick abhaken · 📄 öffnet die Abgabe zur Korrektur ·
         Schüler sehen Einträge erst nach „Zurückgeben“. Legende:
-        <strong style="color: #912018">✗</strong> fehlt (Frist abgelaufen) ·
+        <strong style="color: #912018">fehlt</strong> Frist abgelaufen, noch nichts eingetragen (zählt nicht) ·
         <strong style="color: #14532d">✓ / volle Punkte</strong> ·
         <strong style="color: #8a4600">Versp. / Teilpunkte</strong> ·
         <strong style="color: #00507a">Abg.</strong> abgegeben (noch unbewertet)

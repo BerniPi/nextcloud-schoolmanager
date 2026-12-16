@@ -260,6 +260,8 @@ export type HomeworkMatrixCellStatus =
 export interface HomeworkMatrixCell {
   status: HomeworkMatrixCellStatus;
   grade: number | null;
+  /** „nicht gemacht“ (x/-/n/f) – grade ist dann 0 und zählt wie 0 Punkte. */
+  notDone: boolean;
   comment: string | null;
   maxPoints: number;
   isLate: boolean;
@@ -333,6 +335,15 @@ export interface GradeInterval {
   description: string;
 }
 
+export interface AssessmentFile {
+  id: number;
+  /** z. B. „Angabe A“, „Lösung“ – frei wählbar, optional. */
+  label: string | null;
+  fileName: string;
+  fileSize: number;
+  uploadedAt: number;
+}
+
 export interface AssessmentSummary {
   id: number;
   title: string;
@@ -346,6 +357,8 @@ export interface AssessmentSummary {
   gradeIntervals: GradeInterval[];
   isCounted: boolean;
   note: string | null;
+  /** Hinterlegte Dateien (Angabe, Lösung …) – nur für Lehrkräfte. */
+  files: AssessmentFile[];
   repeatOfId: number | null;
   repeatOfTitle: string | null;
   repeatAssessmentId: number | null;

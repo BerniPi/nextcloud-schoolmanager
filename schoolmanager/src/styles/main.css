@@ -1014,6 +1014,11 @@
   outline-offset: 0;
 }
 
+#schoolmanager-app .sm-hw-cell-notdone {
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
 #schoolmanager-app .sm-hw-cell-open-btn {
   border: none;
   background: transparent;
@@ -1070,5 +1075,48 @@
 #schoolmanager-app .sm-hw-cell-open {
   background: transparent;
   border-color: var(--sm-border);
+  color: var(--sm-text-muted);
+}
+
+/* Dateien zu Arbeiten (Angabe, Lösung …) */
+#schoolmanager-app .sm-file-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+#schoolmanager-app .sm-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--sm-border);
+  border-radius: 12px;
+  font-size: 12px;
+  max-width: 100%;
+}
+
+#schoolmanager-app .sm-file-chip a {
+  color: inherit;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 260px;
+}
+
+#schoolmanager-app .sm-file-chip a:hover {
+  text-decoration: underline;
+}
+
+#schoolmanager-app .sm-file-chip-remove {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  padding: 0 2px;
+  min-height: 0;
+  font-size: 14px;
+  line-height: 1;
   color: var(--sm-text-muted);
 }

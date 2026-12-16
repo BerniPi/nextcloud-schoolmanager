@@ -1,4 +1,5 @@
 import type {
+  AssessmentFile,
   AdminSettings,
   AppConfig,
   AssessmentRosterRow,
@@ -191,6 +192,13 @@ export const api = {
       },
     ),
 
+  /** HÜ „nicht gemacht“ (zählt wie 0 Punkte; nur bei HÜ mit Punkten und ohne Abgabe). */
+  markStudentNotDone: (roundId: number, studentUid: string, comment: string) =>
+    requestJson<{ ok: boolean; submission: TeacherSubmissionRow }>(`/api/v1/rounds/${roundId}/grade-student`, {
+      method: 'POST',
+      body: JSON.stringify({ studentUid, notDone: true, comment }),
+    }),
+
   /** Entfernt eine Bewertung/„geprüft“ (reine Lehrkraft-Einträge ohne Abgabe werden gelöscht). */
   clearStudentGrade: (roundId: number, studentUid: string) =>
     requestJson<{ ok: boolean; submission: null }>(`/api/v1/rounds/${roundId}/grade-student`, {
@@ -380,6 +388,18 @@ export const api = {
     }),
   deleteAssessment: (assessmentId: number) =>
     requestJson<{ ok: boolean }>(`/api/v1/assessments/${assessmentId}`, { method: 'DELETE' }),
+  uploadAssessmentFiles: (assessmentId: number, files: File[], label: string) => {
+    const fd = new FormData();
+    for (const file of files) fd.append('files[]', file);
+    if (label.trim()) fd.append('label', label.trim());
+    return requestJson<{ ok: boolean; files: AssessmentFile[] }>(`/api/v1/assessments/${assessmentId}/files`, {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  deleteAssessmentFile: (fileId: number) =>
+    requestJson<{ ok: boolean; files: AssessmentFile[] }>(`/api/v1/assessment-files/${fileId}`, { method: 'DELETE' }),
+  assessmentFileUrl: (fileId: number) => appUrl(`/api/v1/assessment-files/${fileId}/file`),
   gradeAssessment: (
     assessmentId: number,
     payload: {
