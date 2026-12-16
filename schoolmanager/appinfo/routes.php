@@ -25,6 +25,7 @@ return [
 
 		// HÜ rounds & submissions (session auth)
 		['name' => 'hue_round#index', 'url' => '/api/v1/rounds', 'verb' => 'GET'],
+		['name' => 'hue_round#matrix', 'url' => '/api/v1/courses/{id}/rounds/matrix', 'verb' => 'GET'],
 		['name' => 'hue_round#create', 'url' => '/api/v1/rounds', 'verb' => 'POST'],
 		['name' => 'hue_round#show', 'url' => '/api/v1/rounds/{id}', 'verb' => 'GET'],
 		['name' => 'hue_round#update', 'url' => '/api/v1/rounds/{id}/update', 'verb' => 'POST'],
@@ -43,6 +44,7 @@ return [
 
 		// Mitarbeit (weekly + / ~ / − per ISO week)
 		['name' => 'participation#index', 'url' => '/api/v1/courses/{id}/participation', 'verb' => 'GET'],
+		['name' => 'participation#matrix', 'url' => '/api/v1/courses/{id}/participation/matrix', 'verb' => 'GET'],
 		['name' => 'participation#set', 'url' => '/api/v1/courses/{id}/participation', 'verb' => 'POST'],
 
 		// Tests & Schularbeiten

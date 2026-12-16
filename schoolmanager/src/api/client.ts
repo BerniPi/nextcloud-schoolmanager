@@ -16,10 +16,12 @@ import type {
   GradeScaleThreshold,
   GradingPolicy,
   GradingScaleTemplate,
+  HomeworkMatrix,
   HueRound,
   ImportedStudent,
   ObservationBase,
   ObservationRow,
+  ParticipationMatrix,
   ParticipationValue,
   ParticipationWeek,
   StudentCourseGrades,
@@ -151,6 +153,8 @@ export const api = {
     requestJson<{ round: HueRound; submissions: TeacherSubmissionRow[]; gradingPolicy: GradingPolicy }>(
       `/api/v1/rounds/${roundId}`,
     ),
+  getHomeworkMatrix: (courseId: number) =>
+    requestJson<HomeworkMatrix>(`/api/v1/courses/${courseId}/rounds/matrix`),
   deleteRound: (roundId: number) =>
     requestJson<{ ok: boolean }>(`/api/v1/rounds/${roundId}`, { method: 'DELETE' }),
 
@@ -269,6 +273,19 @@ export const api = {
     requestJson<ParticipationWeek>(
       `/api/v1/courses/${courseId}/participation${date ? `?date=${encodeURIComponent(date)}` : ''}`,
     ),
+  getParticipationMatrix: (
+    courseId: number,
+    params?: { endDate?: string; weeks?: number; mode?: 'window' | 'all' },
+  ) => {
+    const query = new URLSearchParams();
+    if (params?.endDate) query.set('endDate', params.endDate);
+    if (params?.weeks !== undefined) query.set('weeks', String(params.weeks));
+    if (params?.mode) query.set('mode', params.mode);
+    const qs = query.toString();
+    return requestJson<ParticipationMatrix>(
+      `/api/v1/courses/${courseId}/participation/matrix${qs ? `?${qs}` : ''}`,
+    );
+  },
   setParticipation: (
     courseId: number,
     payload: { studentUid: string; date?: string; value: ParticipationValue | null; comment?: string; commentOnly?: boolean },
@@ -298,6 +315,7 @@ export const api = {
       gradingScale?: GradeScaleThreshold[];
       note?: string;
       isCounted?: boolean;
+      repeatOfId?: number | null;
     },
   ) =>
     requestJson<{ assessment: AssessmentSummary }>(`/api/v1/courses/${courseId}/assessments`, {
@@ -346,6 +364,7 @@ export const api = {
       gradingScale?: GradeScaleThreshold[];
       note?: string;
       isCounted?: boolean;
+      repeatOfId?: number | null;
     },
   ) =>
     requestJson<{ assessment: AssessmentSummary }>(`/api/v1/assessments/${assessmentId}/update`, {

@@ -7,6 +7,7 @@ import { focusNeighbourPoints, pointsNavigationStep } from '../utils/points-navi
 import { createSaveQueue, hasBadInput } from '../utils/save-queue';
 import { loadPdfRenderer } from '../utils/pdf-loader';
 import GradingSplitView from './GradingSplitView.vue';
+import HomeworkMatrixModule from './modules/HomeworkMatrixModule.vue';
 import MitarbeitModule from './modules/MitarbeitModule.vue';
 import TestsModule from './modules/TestsModule.vue';
 import UeberpruefungenModule from './modules/UeberpruefungenModule.vue';
@@ -43,6 +44,8 @@ const emit = defineEmits<{
 
 type CourseModuleTab = 'hausuebungen' | 'mitarbeit' | 'tests' | 'ueberpruefungen' | 'noten';
 const activeModule = ref<CourseModuleTab>('hausuebungen');
+const homeworkViewMode = ref<'matrix' | 'cards'>('matrix');
+const matrixRefreshKey = ref(0);
 
 // Nur die für den Kurs angehakten Notenarten anzeigen.
 const moduleTabs = computed(() => {
@@ -219,6 +222,7 @@ async function handleRoundSaved(payload: { round: HueRound; created: boolean }) 
   error.value = null;
   if (created) {
     rounds.value.unshift(round);
+    matrixRefreshKey.value++;
     successMsg.value = `Hausübung „${round.title}“ erstellt.`;
     return;
   }
@@ -226,13 +230,14 @@ async function handleRoundSaved(payload: { round: HueRound; created: boolean }) 
   if (idx !== -1) {
     rounds.value[idx] = round;
   }
+  matrixRefreshKey.value++;
   if (activeRound.value?.id === round.id) {
     await openRound(round);
   }
   successMsg.value = `Hausübung „${round.title}“ aktualisiert.`;
 }
 
-async function openRound(round: HueRound) {
+async function openRound(round: HueRound, initialStudentUid?: string) {
   await queue.idle();
   queue.reset();
   loadingDetails.value = true;
@@ -252,11 +257,20 @@ async function openRound(round: HueRound) {
         comment: row.comment ?? '',
       };
     }
+    if (initialStudentUid) {
+      openSplitView(initialStudentUid);
+    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Details konnten nicht geladen werden.';
   } finally {
     loadingDetails.value = false;
   }
+}
+
+function openRoundFromMatrix(roundId: number, studentUid?: string) {
+  const round = rounds.value.find((r) => r.id === roundId);
+  if (!round) return;
+  void openRound(round, studentUid);
 }
 
 async function deleteRound(round: HueRound) {
@@ -929,47 +943,82 @@ function handleAiRulesSaved(course: Course) {
         </div>
       </template>
 
-      <!-- Rounds list -->
+      <!-- Rounds list / matrix -->
       <template v-else>
         <div v-if="loadingRounds" class="sm-card sm-muted">Lade Hausübungen …</div>
         <div v-else-if="rounds.length === 0" class="sm-card sm-muted">
           Noch keine Hausübungen in {{ selectedCourse.groupDisplayName }} · {{ selectedCourse.subject }}.
         </div>
 
-        <div v-for="round in rounds" :key="round.id" class="sm-card">
-          <div class="sm-row-between">
-            <div>
-              <h3 style="margin: 0 0 4px; font-size: 17px">{{ round.title }}</h3>
-              <div class="sm-muted">
-                Frist: {{ formatDueDate(round.dueDate, round.dueTime) }}
-                <span v-if="round.allowLate === false" class="sm-badge sm-badge-late" style="margin-left: 6px">
-                  Keine verspätete Abgabe
-                </span>
-                <span v-if="round.stats">
-                  · Abgaben: <strong>{{ round.stats.uploaded }}/{{ round.stats.students }}</strong>
-                  · Bewertet: <strong>{{ round.stats.graded }}/{{ round.stats.students }}</strong>
-                  <span v-if="round.stats.returned !== undefined">
-                    · Zurückgegeben: <strong>{{ round.stats.returned }}/{{ round.stats.students }}</strong>
-                  </span>
-                  <span v-if="round.stats.late > 0" style="color: #8a4600">
-                    · {{ round.stats.late }} verspätet
-                  </span>
-                </span>
-              </div>
+        <template v-else>
+          <div class="sm-row-between" style="margin-bottom: 10px">
+            <div class="sm-muted">
+              {{ rounds.length }} {{ rounds.length === 1 ? 'Hausübung' : 'Hausübungen' }}
             </div>
-            <div class="sm-flex-gap">
-              <button class="sm-btn sm-btn-primary sm-btn-sm" @click="openRound(round)">
-                Abgaben prüfen
+            <div class="sm-segmented" role="group" aria-label="Hausübungen-Ansicht">
+              <button
+                type="button"
+                class="sm-segmented-btn"
+                :class="{ active: homeworkViewMode === 'matrix' }"
+                @click="homeworkViewMode = 'matrix'"
+              >
+                Tabelle (Übersicht)
               </button>
-              <button class="sm-btn sm-btn-sm" @click="openEditRoundModal(round)">
-                Bearbeiten
-              </button>
-              <button class="sm-btn sm-btn-danger sm-btn-sm" @click="deleteRound(round)">
-                Löschen
+              <button
+                type="button"
+                class="sm-segmented-btn"
+                :class="{ active: homeworkViewMode === 'cards' }"
+                @click="homeworkViewMode = 'cards'"
+              >
+                Kartenliste
               </button>
             </div>
           </div>
-        </div>
+
+          <HomeworkMatrixModule
+            v-if="homeworkViewMode === 'matrix'"
+            :course-id="selectedCourse.id"
+            :refresh-key="matrixRefreshKey"
+            @open-round="openRoundFromMatrix"
+          />
+
+          <template v-else>
+            <div v-for="round in rounds" :key="round.id" class="sm-card">
+              <div class="sm-row-between">
+                <div>
+                  <h3 style="margin: 0 0 4px; font-size: 17px">{{ round.title }}</h3>
+                  <div class="sm-muted">
+                    Frist: {{ formatDueDate(round.dueDate, round.dueTime) }}
+                    <span v-if="round.allowLate === false" class="sm-badge sm-badge-late" style="margin-left: 6px">
+                      Keine verspätete Abgabe
+                    </span>
+                    <span v-if="round.stats">
+                      · Abgaben: <strong>{{ round.stats.uploaded }}/{{ round.stats.students }}</strong>
+                      · Bewertet: <strong>{{ round.stats.graded }}/{{ round.stats.students }}</strong>
+                      <span v-if="round.stats.returned !== undefined">
+                        · Zurückgegeben: <strong>{{ round.stats.returned }}/{{ round.stats.students }}</strong>
+                      </span>
+                      <span v-if="round.stats.late > 0" style="color: #8a4600">
+                        · {{ round.stats.late }} verspätet
+                      </span>
+                    </span>
+                  </div>
+                </div>
+                <div class="sm-flex-gap">
+                  <button class="sm-btn sm-btn-primary sm-btn-sm" @click="openRound(round)">
+                    Abgaben prüfen
+                  </button>
+                  <button class="sm-btn sm-btn-sm" @click="openEditRoundModal(round)">
+                    Bearbeiten
+                  </button>
+                  <button class="sm-btn sm-btn-danger sm-btn-sm" @click="deleteRound(round)">
+                    Löschen
+                  </button>
+                </div>
+              </div>
+            </div>
+          </template>
+        </template>
       </template>
     </template>
 

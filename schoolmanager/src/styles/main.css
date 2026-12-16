@@ -739,3 +739,284 @@
   margin: 2px 0;
   word-break: break-word;
 }
+
+/* Segmented View Switcher */
+.sm-segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--sm-border-dark);
+  background: var(--sm-bg-hover);
+  gap: 2px;
+}
+
+#schoolmanager-app .sm-segmented-btn {
+  border: 0;
+  background: transparent;
+  color: var(--sm-text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+#schoolmanager-app .sm-segmented-btn:hover {
+  color: var(--sm-text);
+}
+
+#schoolmanager-app .sm-segmented-btn.active {
+  background: var(--sm-bg);
+  color: var(--sm-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* Excel-style Sheet Table */
+.sm-sheet-wrap {
+  overflow: auto;
+  max-height: 70vh;
+  border: 1px solid var(--sm-border-dark);
+  border-radius: 8px;
+  background: var(--sm-bg);
+}
+
+.sm-sheet {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+}
+
+.sm-sheet th,
+.sm-sheet td {
+  border-right: 1px solid var(--sm-border);
+  border-bottom: 1px solid var(--sm-border);
+  padding: 6px 8px;
+  vertical-align: middle;
+  background: var(--sm-bg);
+}
+
+.sm-sheet th:last-child,
+.sm-sheet td:last-child {
+  border-right: 0;
+}
+
+.sm-sheet thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--sm-bg-hover);
+  color: var(--sm-text);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  border-bottom: 2px solid var(--sm-border-dark);
+  white-space: nowrap;
+}
+
+.sm-sheet tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--sm-bg-hover) 45%, var(--sm-bg));
+}
+
+.sm-sheet tbody tr:hover td {
+  background: color-mix(in srgb, var(--sm-primary-light) 55%, var(--sm-bg));
+}
+
+.sm-sheet-sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 165px;
+  max-width: 220px;
+  border-right: 2px solid var(--sm-border-dark) !important;
+  font-weight: 600;
+}
+
+.sm-sheet thead .sm-sheet-sticky-col {
+  z-index: 4;
+}
+
+.sm-sheet tfoot td {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--sm-bg-hover);
+  border-top: 2px solid var(--sm-border-dark);
+  border-bottom: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.sm-sheet tfoot .sm-sheet-sticky-col {
+  z-index: 4;
+}
+
+.sm-sheet-col-current {
+  background: color-mix(in srgb, var(--sm-primary-light) 65%, var(--sm-bg)) !important;
+}
+
+/* Compact Participation Cell Pills & Hint Chips */
+.sm-sheet-cell {
+  min-width: 108px;
+  text-align: center;
+}
+
+.sm-mini-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+#schoolmanager-app .sm-mini-pill {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--sm-border-dark);
+  background: var(--sm-bg);
+  color: var(--sm-text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+#schoolmanager-app .sm-mini-pill:hover {
+  color: var(--sm-text);
+  border-color: var(--sm-text-muted);
+}
+
+#schoolmanager-app .sm-mini-pill.selected.sm-mini-pill-plus {
+  background: rgba(22, 101, 52, 0.16);
+  border-color: #166534;
+  color: #14532d;
+}
+
+#schoolmanager-app .sm-mini-pill.selected.sm-mini-pill-tilde {
+  background: rgba(0, 103, 158, 0.14);
+  border-color: #00679e;
+  color: #00507a;
+}
+
+#schoolmanager-app .sm-mini-pill.selected.sm-mini-pill-minus {
+  background: rgba(180, 35, 24, 0.15);
+  border-color: #b42318;
+  color: #912018;
+}
+
+#schoolmanager-app .sm-cell-note-btn {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px dashed var(--sm-border-dark);
+  background: transparent;
+  color: var(--sm-text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+#schoolmanager-app .sm-cell-note-btn:hover,
+#schoolmanager-app .sm-cell-note-btn.has-note {
+  border-style: solid;
+  border-color: var(--sm-primary);
+  color: var(--sm-primary);
+  background: var(--sm-primary-light);
+}
+
+.sm-cell-note-tag {
+  display: block;
+  margin-top: 3px;
+  max-width: 108px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--sm-text-muted);
+  cursor: pointer;
+}
+
+.sm-hint-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#schoolmanager-app .sm-hint-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--sm-border-dark);
+  background: var(--sm-bg);
+  color: var(--sm-text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+#schoolmanager-app .sm-hint-chip:hover {
+  background: var(--sm-bg-hover);
+}
+
+#schoolmanager-app .sm-hint-chip.active {
+  background: var(--sm-primary);
+  border-color: var(--sm-primary);
+  color: var(--sm-primary-text);
+}
+
+/* Homework Matrix Cells */
+#schoolmanager-app .sm-hw-cell {
+  width: 100%;
+  min-width: 58px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+  display: inline-block;
+}
+
+#schoolmanager-app .sm-hw-cell:hover {
+  filter: brightness(0.95);
+}
+
+#schoolmanager-app .sm-hw-cell-missing {
+  background: rgba(180, 35, 24, 0.14);
+  border-color: rgba(180, 35, 24, 0.35);
+  color: #912018;
+}
+
+#schoolmanager-app .sm-hw-cell-graded-full,
+#schoolmanager-app .sm-hw-cell-checked {
+  background: rgba(22, 101, 52, 0.14);
+  border-color: rgba(22, 101, 52, 0.3);
+  color: #14532d;
+}
+
+#schoolmanager-app .sm-hw-cell-graded-part,
+#schoolmanager-app .sm-hw-cell-late {
+  background: rgba(180, 83, 9, 0.14);
+  border-color: rgba(180, 83, 9, 0.32);
+  color: #8a4600;
+}
+
+#schoolmanager-app .sm-hw-cell-graded-zero {
+  background: rgba(180, 35, 24, 0.14);
+  border-color: rgba(180, 35, 24, 0.35);
+  color: #912018;
+}
+
+#schoolmanager-app .sm-hw-cell-submitted {
+  background: rgba(0, 103, 158, 0.12);
+  border-color: rgba(0, 103, 158, 0.28);
+  color: #00507a;
+}
+
+#schoolmanager-app .sm-hw-cell-open {
+  background: transparent;
+  border-color: var(--sm-border);
+  color: var(--sm-text-muted);
+}

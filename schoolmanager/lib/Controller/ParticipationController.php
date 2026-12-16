@@ -61,6 +61,120 @@ class ParticipationController extends Controller {
 	}
 
 	#[NoAdminRequired]
+	public function matrix(int $id): JSONResponse {
+		$course = $this->requireOwnCourse($id);
+		if ($course instanceof JSONResponse) {
+			return $course;
+		}
+
+		$endDateRaw = trim((string)($this->request->getParam('endDate') ?? ''));
+		$endParsed = $endDateRaw !== '' ? DateTimeImmutable::createFromFormat('!Y-m-d', $endDateRaw) : false;
+		$endDate = $endParsed !== false ? $endParsed->format('Y-m-d') : $this->todayVienna();
+
+		$weeksCount = (int)$this->request->getParam('weeks', 8);
+		$weeksCount = max(4, min(26, $weeksCount));
+		$mode = (string)$this->request->getParam('mode', 'window');
+		if ($mode !== 'all') {
+			$mode = 'window';
+		}
+
+		$entries = $this->participationMapper->findByCourse($course->getId());
+		$byStudentWeek = [];
+		$weekTotalsByKey = [];
+		$earliestStart = null;
+		foreach ($entries as $entry) {
+			$key = sprintf('%d-W%02d', $entry->getYear(), $entry->getWeekNumber());
+			$byStudentWeek[$entry->getStudentUid()][$key] = [
+				'value' => $entry->getValue(),
+				'comment' => $entry->getComment(),
+				'entryDate' => $entry->getEntryDate(),
+			];
+			if (!isset($weekTotalsByKey[$key])) {
+				$weekTotalsByKey[$key] = ['plus' => 0, 'tilde' => 0, 'minus' => 0];
+			}
+			if (isset($weekTotalsByKey[$key][$entry->getValue()])) {
+				$weekTotalsByKey[$key][$entry->getValue()]++;
+			}
+			$isoStart = (new DateTimeImmutable('now', new DateTimeZone('Europe/Vienna')))
+				->setISODate($entry->getYear(), $entry->getWeekNumber(), 1);
+			if ($earliestStart === null || $isoStart < $earliestStart) {
+				$earliestStart = $isoStart;
+			}
+		}
+
+		$currentMonday = $this->isoWeekStart($this->todayVienna());
+		$currentWeekInfo = $this->isoWeek($this->todayVienna());
+		$currentKey = sprintf('%d-W%02d', $currentWeekInfo['year'], $currentWeekInfo['weekNumber']);
+
+		$weekStarts = [];
+		if ($mode === 'all') {
+			$minStart = $currentMonday->modify('-7 weeks');
+			$start = ($earliestStart !== null && $earliestStart < $minStart) ? $earliestStart : $minStart;
+			$capStart = $currentMonday->modify('-51 weeks');
+			if ($start < $capStart) {
+				$start = $capStart;
+			}
+			for ($d = $start; $d <= $currentMonday; $d = $d->modify('+7 days')) {
+				$weekStarts[] = $d;
+			}
+		} else {
+			$endMonday = $this->isoWeekStart($endDate);
+			for ($i = $weeksCount - 1; $i >= 0; $i--) {
+				$weekStarts[] = $endMonday->modify("-{$i} weeks");
+			}
+		}
+
+		$weeks = [];
+		foreach ($weekStarts as $ws) {
+			$wn = (int)$ws->format('W');
+			$wy = (int)$ws->format('o');
+			$key = sprintf('%d-W%02d', $wy, $wn);
+			$we = $ws->modify('+6 days');
+			$weeks[] = [
+				'key' => $key,
+				'weekNumber' => $wn,
+				'weekYear' => $wy,
+				'date' => $ws->format('Y-m-d'),
+				'weekStart' => $ws->format('Y-m-d'),
+				'weekEnd' => $we->format('Y-m-d'),
+				'isCurrentWeek' => $key === $currentKey,
+				'totals' => $weekTotalsByKey[$key] ?? ['plus' => 0, 'tilde' => 0, 'minus' => 0],
+			];
+		}
+
+		$studentUids = $this->courseStudentMapper->findStudentUidsByCourseId($course->getId());
+		$infoByUid = [];
+		foreach ($this->studentService->resolveRosterByKeys($studentUids) as $row) {
+			$infoByUid[$row['uid']] = $row;
+		}
+		$totalsByUid = $this->participationMapper->countGroupedByStudent($course->getId());
+		$courseTotals = $this->participationMapper->countByCourse($course->getId());
+
+		$students = [];
+		foreach ($studentUids as $studentUid) {
+			$info = $infoByUid[$studentUid] ?? null;
+			$totals = $totalsByUid[$studentUid] ?? ['plus' => 0, 'tilde' => 0, 'minus' => 0];
+			$entryMap = $byStudentWeek[$studentUid] ?? [];
+			$students[] = [
+				'studentUid' => $studentUid,
+				'displayName' => $info['displayName'] ?? $studentUid,
+				'email' => $info['email'] ?? null,
+				'totals' => $totals,
+				'score' => $this->gradingService->calculateParticipationScore($totals),
+				'entries' => (object)$entryMap,
+			];
+		}
+
+		return new JSONResponse([
+			'courseId' => $course->getId(),
+			'weeks' => $weeks,
+			'totals' => $courseTotals,
+			'courseScore' => $this->gradingService->calculateParticipationScore($courseTotals),
+			'students' => $students,
+		]);
+	}
+
+	#[NoAdminRequired]
 	public function set(int $id): JSONResponse {
 		$course = $this->requireOwnCourse($id);
 		if ($course instanceof JSONResponse) {

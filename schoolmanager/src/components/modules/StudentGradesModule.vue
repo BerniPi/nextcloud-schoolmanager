@@ -63,7 +63,12 @@ const props = defineProps<{
         </thead>
         <tbody>
           <tr v-for="grade in gradeCourse.assessments" :key="grade.assessmentId">
-            <td style="font-weight: 600">{{ grade.title }}</td>
+            <td style="font-weight: 600">
+              {{ grade.title }}
+              <div v-if="grade.repeatOfTitle" class="sm-muted" style="font-size: 11px; font-weight: 400">
+                Wiederholung von „{{ grade.repeatOfTitle }}“ (bessere Note zählt)
+              </div>
+            </td>
             <td>
               <span class="sm-badge" :class="assessmentBadgeClass(grade.type)">
                 {{ grade.typeLabel ?? assessmentTypeLabel(grade.type) }}

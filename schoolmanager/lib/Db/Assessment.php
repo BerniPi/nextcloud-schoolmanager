@@ -25,6 +25,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setIsCounted(int $isCounted)
  * @method string|null getNote()
  * @method void setNote(?string $note)
+ * @method int|null getRepeatOfId()
+ * @method void setRepeatOfId(?int $repeatOfId)
  * @method int getCreatedAt()
  * @method void setCreatedAt(int $createdAt)
  */
@@ -42,6 +44,7 @@ class Assessment extends Entity {
 	protected string $gradingScale = '';
 	protected int $isCounted = 1;
 	protected ?string $note = null;
+	protected ?int $repeatOfId = null;
 	protected int $createdAt = 0;
 
 	public function __construct() {
@@ -49,6 +52,7 @@ class Assessment extends Entity {
 		$this->addType('courseId', 'integer');
 		$this->addType('maxPoints', 'float');
 		$this->addType('isCounted', 'integer');
+		$this->addType('repeatOfId', 'integer');
 		$this->addType('createdAt', 'integer');
 	}
 
@@ -89,6 +93,7 @@ class Assessment extends Entity {
 			'gradingScale' => $this->getScaleThresholds(),
 			'isCounted' => $this->isCounted(),
 			'note' => $this->getNote(),
+			'repeatOfId' => $this->getRepeatOfId(),
 			'createdAt' => $this->getCreatedAt(),
 		];
 	}

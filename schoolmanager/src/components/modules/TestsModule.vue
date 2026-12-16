@@ -40,6 +40,7 @@ const assessmentForm = reactive({
   maxPoints: '20',
   note: '',
   isCounted: true,
+  repeatOfId: null as number | null,
 });
 type ScaleMode = 'template' | 'percent' | 'points';
 const SCALE_MODES: Array<{ id: ScaleMode; label: string }> = [
@@ -92,6 +93,11 @@ function openRoster(assessment: AssessmentSummary) {
   activeAssessment.value = assessment;
 }
 
+function openRosterById(assessmentId: number) {
+  const target = assessments.value.find((a) => a.id === assessmentId);
+  if (target) activeAssessment.value = target;
+}
+
 function closeRoster() {
   activeAssessment.value = null;
 }
@@ -99,6 +105,20 @@ function closeRoster() {
 // ---------------------------------------------------------------------------
 // Anlegen / Bearbeiten
 // ---------------------------------------------------------------------------
+
+function applyScaleToForm(scale: GradeScaleThreshold[]) {
+  const match = templates.value.find((t) => scalesEqual(t.scale, scale));
+  if (match) {
+    scaleMode.value = 'template';
+    selectedTemplateId.value = match.id;
+  } else if (isPointScale(scale)) {
+    scaleMode.value = 'points';
+    setPointThresholdsFromScale(scale);
+  } else {
+    scaleMode.value = 'percent';
+    setCustomThresholdsFromScale(scale);
+  }
+}
 
 function openCreateModal() {
   editingAssessmentId.value = null;
@@ -114,6 +134,7 @@ function openCreateModal() {
   assessmentForm.maxPoints = '20';
   assessmentForm.note = '';
   assessmentForm.isCounted = true;
+  assessmentForm.repeatOfId = null;
   scaleMode.value = 'template';
   selectedTemplateId.value = defaultTemplateId();
   setCustomThresholdsFromScale(null);
@@ -121,6 +142,24 @@ function openCreateModal() {
   scaleError.value = null;
   templateName.value = '';
   templateMsg.value = null;
+  showAssessmentModal.value = true;
+}
+
+function openRepeatModal(original: AssessmentSummary) {
+  editingAssessmentId.value = null;
+  assessmentForm.title = `Wiederholung: ${original.title}`;
+  assessmentForm.type = 'wiederholung';
+  assessmentForm.date = todayIso();
+  error.value = null;
+  assessmentForm.maxPoints = String(original.maxPoints);
+  assessmentForm.note = '';
+  assessmentForm.isCounted = true;
+  assessmentForm.repeatOfId = original.id;
+  scaleError.value = null;
+  templateName.value = '';
+  templateMsg.value = null;
+  editingGradedCount.value = 0;
+  applyScaleToForm(original.gradingScale);
   showAssessmentModal.value = true;
 }
 
@@ -133,22 +172,12 @@ function openEditModal(assessment: AssessmentSummary) {
   assessmentForm.maxPoints = String(assessment.maxPoints);
   assessmentForm.note = assessment.note ?? '';
   assessmentForm.isCounted = assessment.isCounted;
+  assessmentForm.repeatOfId = assessment.repeatOfId ?? null;
   scaleError.value = null;
   templateName.value = '';
   templateMsg.value = null;
   editingGradedCount.value = assessment.gradedCount;
-
-  const match = templates.value.find((t) => scalesEqual(t.scale, assessment.gradingScale));
-  if (match) {
-    scaleMode.value = 'template';
-    selectedTemplateId.value = match.id;
-  } else if (isPointScale(assessment.gradingScale)) {
-    scaleMode.value = 'points';
-    setPointThresholdsFromScale(assessment.gradingScale);
-  } else {
-    scaleMode.value = 'percent';
-    setCustomThresholdsFromScale(assessment.gradingScale);
-  }
+  applyScaleToForm(assessment.gradingScale);
   showAssessmentModal.value = true;
 }
 
@@ -312,6 +341,7 @@ async function saveAssessment() {
       gradingScale,
       note: assessmentForm.note.trim(),
       isCounted: assessmentForm.isCounted,
+      repeatOfId: assessmentForm.repeatOfId,
     };
     if (editingAssessmentId.value) {
       await api.updateAssessment(editingAssessmentId.value, payload);
@@ -374,11 +404,17 @@ const moduleTypesLabel = computed(() => {
 const typeOptions = computed(() => {
   const types: Array<AssessmentType | string> = [];
   if (hasSchularbeiten.value) types.push('schularbeit');
-  if (hasTests.value) types.push('test', 'wiederholung');
+  if (hasTests.value) types.push('test');
+  if (hasSchularbeiten.value || hasTests.value) types.push('wiederholung');
   if (hasMuendlichePruefungen.value) types.push('muendlich');
   for (const customType of props.course.customGradeTypes) types.push(customType.typeKey);
   return types.includes(assessmentForm.type) ? types : [...types, assessmentForm.type];
 });
+const repeatOriginalOptions = computed(() =>
+  assessments.value.filter(
+    (a) => a.id !== editingAssessmentId.value && a.repeatOfId === null,
+  ),
+);
 const customTypeLabelByKey = computed(() => {
   const map: Record<string, string> = {};
   for (const customType of props.course.customGradeTypes) map[customType.typeKey] = customType.label;
@@ -428,6 +464,8 @@ const templateMaxPointsHint = computed(() => {
       @close="closeRoster"
       @edit="openEditModal"
       @delete="deleteAssessment"
+      @create-repeat="openRepeatModal"
+      @open-assessment="openRosterById"
       @refresh="load"
     />
 
@@ -479,6 +517,35 @@ const templateMaxPointsHint = computed(() => {
             <div v-if="assessment.note" class="sm-muted" style="margin-top: 4px; font-size: 12px">
               {{ assessment.note }}
             </div>
+            <div v-if="assessment.repeatOfTitle" class="sm-muted" style="margin-top: 4px; font-size: 12px">
+              Wiederholung von <strong>„{{ assessment.repeatOfTitle }}“</strong> – es zählt jeweils die bessere Note.
+            </div>
+            <div v-else-if="assessment.repeatAssessmentId" class="sm-muted" style="margin-top: 4px; font-size: 12px">
+              Wiederholt durch
+              <button
+                type="button"
+                class="sm-btn sm-btn-sm"
+                style="padding: 1px 8px; margin: 0 4px"
+                @click="openRosterById(assessment.repeatAssessmentId)"
+              >
+                {{ assessment.repeatAssessmentTitle }}
+              </button>
+              (bessere Note zählt).
+            </div>
+            <div
+              v-if="assessment.needsRepeat && !assessment.repeatAssessmentId"
+              class="sm-alert sm-alert-error"
+              style="margin-top: 8px; margin-bottom: 0; padding: 6px 10px; font-size: 13px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap"
+            >
+              <span>
+                <strong>Wiederholung erforderlich:</strong>
+                {{ assessment.negativeCount }} von {{ assessment.gradedGradeCount }} negativ
+                ({{ Math.round((assessment.negativeCount / assessment.gradedGradeCount) * 100) }} % – mehr als die Hälfte Note 5).
+              </span>
+              <button type="button" class="sm-btn sm-btn-sm" @click="openRepeatModal(assessment)">
+                Wiederholung anlegen
+              </button>
+            </div>
           </div>
           <div class="sm-flex-gap">
             <button class="sm-btn sm-btn-primary sm-btn-sm" @click="openRoster(assessment)">
@@ -529,6 +596,16 @@ const templateMaxPointsHint = computed(() => {
               <label>Maximalpunkte</label>
               <input v-model="assessmentForm.maxPoints" type="number" min="0.1" max="1000" step="any" class="sm-input" required />
             </div>
+          </div>
+
+          <div v-if="assessmentForm.type === 'wiederholung' || assessmentForm.repeatOfId !== null" class="sm-field">
+            <label>Wiederholung von (es zählt jeweils die bessere Note)</label>
+            <select v-model="assessmentForm.repeatOfId" class="sm-select">
+              <option :value="null">– Keine Verknüpfung –</option>
+              <option v-for="orig in repeatOriginalOptions" :key="orig.id" :value="orig.id">
+                {{ orig.title }} ({{ formatDateDe(orig.date) }})
+              </option>
+            </select>
           </div>
 
           <div class="sm-field">

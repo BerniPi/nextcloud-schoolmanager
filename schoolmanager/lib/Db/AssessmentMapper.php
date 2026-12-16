@@ -63,6 +63,14 @@ class AssessmentMapper extends QBMapper {
 		return $this->findEntities($qb);
 	}
 
+	public function clearRepeatOfId(int $originalId): void {
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->getTableName())
+			->set('repeat_of_id', $qb->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+			->where($qb->expr()->eq('repeat_of_id', $qb->createNamedParameter($originalId, IQueryBuilder::PARAM_INT)));
+		$qb->executeStatement();
+	}
+
 	public function deleteByCourseId(int $courseId): void {
 		$qb = $this->db->getQueryBuilder();
 		$qb->delete($this->getTableName())

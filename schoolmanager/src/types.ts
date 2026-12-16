@@ -215,6 +215,88 @@ export interface ParticipationWeek {
   students: ParticipationWeekStudent[];
 }
 
+export interface ParticipationMatrixWeek {
+  key: string;
+  weekNumber: number;
+  weekYear: number;
+  date: string;
+  weekStart: string;
+  weekEnd: string;
+  isCurrentWeek: boolean;
+  totals: ParticipationTotals;
+}
+
+export interface ParticipationCellEntry {
+  value: ParticipationValue;
+  comment: string | null;
+  entryDate: string;
+}
+
+export interface ParticipationMatrixStudent {
+  studentUid: string;
+  displayName: string;
+  email: string | null;
+  totals: ParticipationTotals;
+  score: number | null;
+  entries: Record<string, ParticipationCellEntry>;
+}
+
+export interface ParticipationMatrix {
+  courseId: number;
+  weeks: ParticipationMatrixWeek[];
+  totals: ParticipationTotals;
+  courseScore: number | null;
+  students: ParticipationMatrixStudent[];
+}
+
+export type HomeworkMatrixCellStatus =
+  | 'missing'
+  | 'graded'
+  | 'checked'
+  | 'late'
+  | 'submitted'
+  | 'open';
+
+export interface HomeworkMatrixCell {
+  status: HomeworkMatrixCellStatus;
+  grade: number | null;
+  maxPoints: number;
+  isLate: boolean;
+  uploadedAt: number | null;
+  gradedAt: number | null;
+  returnedAt: number | null;
+}
+
+export interface HomeworkMatrixRound {
+  id: number;
+  title: string;
+  dueDate: string;
+  dueTime: string | null;
+  maxPoints: number;
+  isPastDue: boolean;
+  submittedCount: number;
+  missingCount: number;
+  gradedCount: number;
+}
+
+export interface HomeworkMatrixStudent {
+  studentUid: string;
+  displayName: string;
+  email: string | null;
+  missingCount: number;
+  submittedCount: number;
+  lateCount: number;
+  pointsEarned: number;
+  pointsPossible: number;
+  cells: Record<string, HomeworkMatrixCell>;
+}
+
+export interface HomeworkMatrix {
+  courseId: number;
+  rounds: HomeworkMatrixRound[];
+  students: HomeworkMatrixStudent[];
+}
+
 // ---------------------------------------------------------------------------
 // Tests & Schularbeiten
 // ---------------------------------------------------------------------------
@@ -261,6 +343,13 @@ export interface AssessmentSummary {
   gradeIntervals: GradeInterval[];
   isCounted: boolean;
   note: string | null;
+  repeatOfId: number | null;
+  repeatOfTitle: string | null;
+  repeatAssessmentId: number | null;
+  repeatAssessmentTitle: string | null;
+  negativeCount: number;
+  gradedGradeCount: number;
+  needsRepeat: boolean;
   totalStudents: number;
   gradedCount: number;
   averagePoints: number | null;
@@ -435,6 +524,7 @@ export interface StudentAssessmentGrade {
   type: AssessmentType | string;
   /** Label der eigenen Notenart aus dem Kurs-Snapshot; null = System-Typ. */
   typeLabel: string | null;
+  repeatOfTitle?: string | null;
   date: string;
   maxPoints: number;
   points: number | null;

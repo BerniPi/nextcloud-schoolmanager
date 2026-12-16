@@ -108,6 +108,10 @@ class AssessmentController extends Controller {
 		if (!$scaleResult['valid']) {
 			return new JSONResponse(['error' => $scaleResult['error']], Http::STATUS_BAD_REQUEST);
 		}
+		$repeatResult = $this->resolveRepeatOfId($course->getId(), $this->request->getParam('repeatOfId', null));
+		if (!$repeatResult['valid']) {
+			return new JSONResponse(['error' => $repeatResult['error']], Http::STATUS_BAD_REQUEST);
+		}
 
 		$assessment = new Assessment();
 		$assessment->setCourseId($course->getId());
@@ -118,6 +122,7 @@ class AssessmentController extends Controller {
 		$assessment->setGradingScale(json_encode($scaleResult['scale'], JSON_THROW_ON_ERROR));
 		$assessment->setIsCounted($isCounted === false ? 0 : 1);
 		$assessment->setNote($this->cleanNote($noteRaw));
+		$assessment->setRepeatOfId($repeatResult['value']);
 		$assessment->setCreatedAt((int)(microtime(true) * 1000));
 
 		$saved = $this->assessmentMapper->insert($assessment);
@@ -181,6 +186,15 @@ class AssessmentController extends Controller {
 			}
 		}
 
+		$repeatResult = $this->resolveRepeatOfId(
+			$assessment->getCourseId(),
+			$this->request->getParam('repeatOfId', $assessment->getRepeatOfId()),
+			$assessment->getId(),
+		);
+		if (!$repeatResult['valid']) {
+			return new JSONResponse(['error' => $repeatResult['error']], Http::STATUS_BAD_REQUEST);
+		}
+
 		$assessment->setTitle($title);
 		$assessment->setType($type);
 		$assessment->setDate($parsedDate);
@@ -188,6 +202,7 @@ class AssessmentController extends Controller {
 		$assessment->setGradingScale(json_encode($scaleResult['scale'], JSON_THROW_ON_ERROR));
 		$assessment->setIsCounted($isCounted === false ? 0 : 1);
 		$assessment->setNote($this->cleanNote($noteRaw));
+		$assessment->setRepeatOfId($repeatResult['value']);
 
 		$this->assessmentMapper->update($assessment);
 		if ($gradingChanged) {
@@ -205,6 +220,7 @@ class AssessmentController extends Controller {
 			return $assessment;
 		}
 
+		$this->assessmentMapper->clearRepeatOfId($assessment->getId());
 		$this->assessmentResultMapper->deleteByAssessmentId($assessment->getId());
 		$this->assessmentReturnMapper->deleteByAssessmentId($assessment->getId());
 		$this->assessmentMapper->delete($assessment);
@@ -539,6 +555,30 @@ class AssessmentController extends Controller {
 			'signedCount' => 0,
 			'overdueCount' => 0,
 		];
+	}
+
+	/**
+	 * @return array{valid: bool, value: ?int, error?: string}
+	 */
+	private function resolveRepeatOfId(int $courseId, mixed $raw, ?int $selfId = null): array {
+		if ($raw === null || $raw === '' || $raw === 0 || $raw === '0') {
+			return ['valid' => true, 'value' => null];
+		}
+		if (!is_numeric($raw) || (int)$raw <= 0) {
+			return ['valid' => false, 'value' => null, 'error' => 'Ungültige Verknüpfung zur Originalarbeit.'];
+		}
+		$targetId = (int)$raw;
+		if ($selfId !== null && $targetId === $selfId) {
+			return ['valid' => false, 'value' => null, 'error' => 'Eine Arbeit kann nicht ihre eigene Wiederholung sein.'];
+		}
+		$target = $this->assessmentMapper->findById($targetId);
+		if ($target === null || $target->getCourseId() !== $courseId) {
+			return ['valid' => false, 'value' => null, 'error' => 'Die verknüpfte Originalarbeit gehört nicht zu diesem Unterricht.'];
+		}
+		if ($target->getRepeatOfId() !== null) {
+			return ['valid' => false, 'value' => null, 'error' => 'Die gewählte Arbeit ist selbst bereits eine Wiederholung.'];
+		}
+		return ['valid' => true, 'value' => $targetId];
 	}
 
 	private function parseDate(string $raw): ?string {

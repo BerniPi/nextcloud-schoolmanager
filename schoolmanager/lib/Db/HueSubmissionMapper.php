@@ -31,6 +31,23 @@ class HueSubmissionMapper extends QBMapper {
 	}
 
 	/**
+	 * @param int[] $roundIds
+	 * @return HueSubmission[]
+	 */
+	public function findByRoundIds(array $roundIds): array {
+		if ($roundIds === []) {
+			return [];
+		}
+
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('*')
+			->from($this->getTableName())
+			->where($qb->expr()->in('round_id', $qb->createNamedParameter($roundIds, IQueryBuilder::PARAM_INT_ARRAY)));
+
+		return $this->findEntities($qb);
+	}
+
+	/**
 	 * @return HueSubmission[]
 	 */
 	public function findByRoundId(int $roundId): array {

@@ -101,6 +101,146 @@ class HueRoundController extends Controller {
 	}
 
 	#[NoAdminRequired]
+	public function matrix(int $id): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen die Hausübungs-Übersicht abrufen.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$course = $this->courseMapper->findById($id);
+		if ($course === null || $course->getTeacherUid() !== $uid) {
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		$rounds = array_reverse($this->roundMapper->findByCourseIds([$course->getId()]));
+		$roundIds = array_map(static fn (HueRound $r): int => $r->getId(), $rounds);
+		$submissionsByRoundStudent = [];
+		foreach ($this->submissionMapper->findByRoundIds($roundIds) as $sub) {
+			$submissionsByRoundStudent[$sub->getRoundId()][$sub->getStudentUid()] = $sub;
+		}
+
+		$studentUids = $this->courseStudentMapper->findStudentUidsByCourseId($course->getId());
+		$roster = $this->studentService->resolveRosterByKeys($studentUids);
+		$nowMs = (int)(microtime(true) * 1000);
+
+		$roundPayloads = [];
+		$roundIsPastDue = [];
+		$roundStats = [];
+		foreach ($rounds as $round) {
+			$deadlineMs = $this->gradingService->deadlineMs($round->getDueDate(), $round->getDueTime());
+			$isPastDue = $deadlineMs > 0 && $deadlineMs < $nowMs;
+			$roundIsPastDue[$round->getId()] = $isPastDue;
+			$roundStats[$round->getId()] = [
+				'submittedCount' => 0,
+				'missingCount' => 0,
+				'gradedCount' => 0,
+			];
+			$roundPayloads[] = [
+				'id' => $round->getId(),
+				'title' => $round->getTitle(),
+				'dueDate' => $round->getDueDate(),
+				'dueTime' => $round->getDueTime(),
+				'maxPoints' => $round->getMaxPoints(),
+				'isPastDue' => $isPastDue,
+				'submittedCount' => 0,
+				'missingCount' => 0,
+				'gradedCount' => 0,
+			];
+		}
+
+		$students = [];
+		foreach ($roster as $row) {
+			$studentUid = $row['uid'];
+			$missingCount = 0;
+			$submittedCount = 0;
+			$lateCount = 0;
+			$pointsEarned = 0;
+			$pointsPossible = 0;
+			$cells = [];
+
+			foreach ($rounds as $round) {
+				$rid = $round->getId();
+				$maxPoints = $round->getMaxPoints();
+				$isPastDue = $roundIsPastDue[$rid];
+				/** @var HueSubmission|null $sub */
+				$sub = $submissionsByRoundStudent[$rid][$studentUid] ?? null;
+
+				$uploadedAt = $sub?->getUploadedAt();
+				$grade = $sub?->getGrade();
+				$gradedAt = $sub?->getGradedAt();
+				$isLate = $uploadedAt !== null && $this->gradingService->isLate($round->getDueDate(), $round->getDueTime(), $uploadedAt);
+
+				if ($uploadedAt === null && ($isPastDue || ($maxPoints > 0 && $grade === 0))) {
+					$status = 'missing';
+					$missingCount++;
+					$roundStats[$rid]['missingCount']++;
+				} elseif ($grade !== null) {
+					$status = 'graded';
+				} elseif ($maxPoints === 0 && $gradedAt !== null) {
+					$status = 'checked';
+				} elseif ($uploadedAt !== null && $isLate) {
+					$status = 'late';
+				} elseif ($uploadedAt !== null) {
+					$status = 'submitted';
+				} else {
+					$status = 'open';
+				}
+
+				if ($uploadedAt !== null) {
+					$submittedCount++;
+					$roundStats[$rid]['submittedCount']++;
+					if ($isLate) {
+						$lateCount++;
+					}
+				}
+				if ($gradedAt !== null || $grade !== null) {
+					$roundStats[$rid]['gradedCount']++;
+				}
+				if ($maxPoints > 0 && $grade !== null) {
+					$pointsEarned += $grade;
+					$pointsPossible += $maxPoints;
+				}
+
+				$cells[(string)$rid] = [
+					'status' => $status,
+					'grade' => $grade,
+					'maxPoints' => $maxPoints,
+					'isLate' => $isLate,
+					'uploadedAt' => $uploadedAt,
+					'gradedAt' => $gradedAt,
+					'returnedAt' => $sub?->getReturnedAt(),
+				];
+			}
+
+			$students[] = [
+				'studentUid' => $studentUid,
+				'displayName' => $row['displayName'],
+				'email' => $row['email'],
+				'missingCount' => $missingCount,
+				'submittedCount' => $submittedCount,
+				'lateCount' => $lateCount,
+				'pointsEarned' => $pointsEarned,
+				'pointsPossible' => $pointsPossible,
+				'cells' => (object)$cells,
+			];
+		}
+
+		foreach ($roundPayloads as &$rp) {
+			$rid = $rp['id'];
+			$rp['submittedCount'] = $roundStats[$rid]['submittedCount'];
+			$rp['missingCount'] = $roundStats[$rid]['missingCount'];
+			$rp['gradedCount'] = $roundStats[$rid]['gradedCount'];
+		}
+		unset($rp);
+
+		return new JSONResponse([
+			'courseId' => $course->getId(),
+			'rounds' => $roundPayloads,
+			'students' => $students,
+		]);
+	}
+
+	#[NoAdminRequired]
 	public function create(): JSONResponse {
 		$uid = $this->userSession->getUser()?->getUID() ?? '';
 		if ($uid === '' || !$this->roleService->isTeacher($uid)) {

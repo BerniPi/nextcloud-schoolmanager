@@ -20,6 +20,20 @@ class ParticipationEntryMapper extends QBMapper {
 	/**
 	 * @return ParticipationEntry[]
 	 */
+	public function findByCourse(int $courseId): array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('*')
+			->from($this->getTableName())
+			->where($qb->expr()->eq('course_id', $qb->createNamedParameter($courseId, IQueryBuilder::PARAM_INT)))
+			->orderBy('year', 'ASC')
+			->addOrderBy('week_number', 'ASC');
+
+		return $this->findEntities($qb);
+	}
+
+	/**
+	 * @return ParticipationEntry[]
+	 */
 	public function findByCourseWeek(int $courseId, int $weekNumber, int $year): array {
 		$qb = $this->db->getQueryBuilder();
 		$qb->select('*')

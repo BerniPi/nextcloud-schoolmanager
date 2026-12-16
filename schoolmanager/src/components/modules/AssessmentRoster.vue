@@ -31,6 +31,8 @@ const emit = defineEmits<{
   (e: 'close'): void;
   (e: 'edit', assessment: AssessmentSummary): void;
   (e: 'delete', assessment: AssessmentSummary): void;
+  (e: 'createRepeat', assessment: AssessmentSummary): void;
+  (e: 'openAssessment', assessmentId: number): void;
   (e: 'refresh'): void;
 }>();
 
@@ -256,11 +258,56 @@ defineExpose({ reload: loadRoster });
           <div v-if="assessment.note" class="sm-muted" style="margin-top: 4px; font-size: 13px">
             {{ assessment.note }}
           </div>
+          <div v-if="assessment.repeatOfTitle" class="sm-muted" style="margin-top: 4px; font-size: 13px">
+            Wiederholung von <strong>„{{ assessment.repeatOfTitle }}“</strong> – für die Note zählt jeweils das bessere Ergebnis.
+            <button
+              v-if="assessment.repeatOfId"
+              type="button"
+              class="sm-btn sm-btn-sm"
+              style="margin-left: 6px; padding: 1px 8px"
+              @click="$emit('openAssessment', assessment.repeatOfId)"
+            >
+              Zum Original
+            </button>
+          </div>
+          <div v-else-if="assessment.repeatAssessmentId" class="sm-muted" style="margin-top: 4px; font-size: 13px">
+            Wiederholt durch <strong>„{{ assessment.repeatAssessmentTitle }}“</strong> – für die Note zählt jeweils das bessere Ergebnis.
+            <button
+              type="button"
+              class="sm-btn sm-btn-sm"
+              style="margin-left: 6px; padding: 1px 8px"
+              @click="$emit('openAssessment', assessment.repeatAssessmentId)"
+            >
+              Zur Wiederholung
+            </button>
+          </div>
         </div>
         <div class="sm-flex-gap" style="flex-wrap: wrap">
+          <button
+            v-if="assessment.needsRepeat && !assessment.repeatAssessmentId"
+            class="sm-btn sm-btn-primary sm-btn-sm"
+            @click="$emit('createRepeat', assessment)"
+          >
+            Wiederholung anlegen
+          </button>
           <button class="sm-btn sm-btn-sm" @click="$emit('edit', assessment)">Bearbeiten</button>
           <button class="sm-btn sm-btn-danger sm-btn-sm" @click="$emit('delete', assessment)">Löschen</button>
         </div>
+      </div>
+
+      <div
+        v-if="assessment.needsRepeat && !assessment.repeatAssessmentId"
+        class="sm-alert sm-alert-error"
+        style="margin-bottom: 12px; padding: 8px 12px; font-size: 13px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap"
+      >
+        <span>
+          <strong>Wiederholung erforderlich:</strong>
+          {{ assessment.negativeCount }} von {{ assessment.gradedGradeCount }} bewerteten Arbeiten sind negativ
+          ({{ Math.round((assessment.negativeCount / assessment.gradedGradeCount) * 100) }} % – mehr als die Hälfte Note 5).
+        </span>
+        <button type="button" class="sm-btn sm-btn-sm" @click="$emit('createRepeat', assessment)">
+          Wiederholung anlegen
+        </button>
       </div>
 
       <details style="margin-bottom: 12px">
