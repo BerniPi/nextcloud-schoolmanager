@@ -671,6 +671,23 @@ code=$(req GET "$APP_URL/api/v1/settings" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Admin: Einstellungen abrufbar"
 expect_json '.hasHueApiKey == true' "Admin: HÜ-API-Key ist konfiguriert"
 
+# Anzeigename der App (Menü/Seitentitel) ist einstellbar, Standard „Unterricht“.
+expect_json '.appLabel == "Unterricht"' "Admin: Standard-Anzeigename ist „Unterricht“"
+code=$(req POST "$APP_URL/api/v1/settings" -b "$JAR" -H "requesttoken: $TOKEN" -H "Content-Type: application/json" \
+	--data '{"appLabel":"   "}')
+expect 400 "$code" "Admin: leerer Anzeigename abgelehnt"
+code=$(req POST "$APP_URL/api/v1/settings" -b "$JAR" -H "requesttoken: $TOKEN" -H "Content-Type: application/json" \
+	--data '{"appLabel":"Kurse"}')
+expect 200 "$code" "Admin: Anzeigename auf „Kurse“ ändern"
+expect_json '.appLabel == "Kurse"' "Admin: Anzeigename gespeichert"
+code=$(req GET "$APP_URL/" -b "$JAR")
+expect 200 "$code" "Admin: App-Seite mit neuem Namen"
+tr -d '\n\t' < "$BODY" | grep -q '<title>[^<]*Kurse' || fail "Seitentitel enthält den Anzeigenamen „Kurse“ nicht"
+ok "Admin: Seitentitel zeigt den Anzeigenamen" "$LAST_CODE"
+code=$(req POST "$APP_URL/api/v1/settings" -b "$JAR" -H "requesttoken: $TOKEN" -H "Content-Type: application/json" \
+	--data '{"appLabel":"Unterricht"}')
+expect 200 "$code" "Admin: Anzeigename zurücksetzen"
+
 # ------------------------------------- Schülerverknüpfung (Identitätsschutz)
 # Die E-Mail ist von Benutzern änderbar und damit kein Identitätsnachweis: ein
 # zweites Konto mit derselben Adresse darf keinen Schüler übernehmen.

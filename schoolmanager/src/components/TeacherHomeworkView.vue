@@ -28,6 +28,9 @@ import type {
   TeacherSubmissionRow,
 } from '../types';
 
+/** Projektname (fest); der Menüname in Nextcloud ist einstellbar (appLabel). */
+const projectName = 'Unterrichtsmanager';
+
 const props = defineProps<{
   courses: Course[];
   groups: ClassGroup[];
@@ -594,7 +597,7 @@ function handleAiRulesSaved(course: Course) {
 
     <template v-else-if="!selectedCourse">
       <div class="sm-card">
-        <h2 style="margin: 0 0 8px; font-size: 19px">Willkommen bei SchoolManager</h2>
+        <h2 style="margin: 0 0 8px; font-size: 19px">Willkommen im {{ projectName }}</h2>
         <p class="sm-muted" style="margin: 0 0 14px">
           Lege deinen ersten Unterricht (Klasse/Gruppe + Fach) an, um Hausübungen zu stellen und Abgaben einzusammeln.
         </p>

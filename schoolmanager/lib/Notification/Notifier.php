@@ -6,6 +6,7 @@ namespace OCA\SchoolManager\Notification;
 
 use OCA\SchoolManager\AppInfo\Application;
 use OCA\SchoolManager\Db\Assessment;
+use OCA\SchoolManager\Service\BrandingService;
 use OCP\IURLGenerator;
 use OCP\Notification\INotification;
 use OCP\Notification\INotifier;
@@ -21,6 +22,7 @@ class Notifier implements INotifier {
 
 	public function __construct(
 		private readonly IURLGenerator $urlGenerator,
+		private readonly BrandingService $branding,
 	) {
 	}
 
@@ -29,7 +31,7 @@ class Notifier implements INotifier {
 	}
 
 	public function getName(): string {
-		return 'SchoolManager';
+		return $this->branding->getAppLabel();
 	}
 
 	public function prepare(INotification $notification, string $languageCode): INotification {
@@ -40,7 +42,7 @@ class Notifier implements INotifier {
 		$params = $notification->getSubjectParameters();
 		$link = $this->urlGenerator->linkToRouteAbsolute('schoolmanager.page.index');
 		$notification->setLink($link);
-		$notification->setIcon($this->urlGenerator->getAbsoluteURL($this->urlGenerator->imagePath(Application::APP_ID, 'app.svg')));
+		$notification->setIcon($this->urlGenerator->getAbsoluteURL($this->urlGenerator->imagePath(Application::APP_ID, 'app-dark.svg')));
 
 		switch ($notification->getSubject()) {
 			case 'hue_created':

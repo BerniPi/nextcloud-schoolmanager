@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { api } from '../api/client';
+import { api, loadInitialConfig } from '../api/client';
 import {
   detectDocumentCornersForFile,
   renderStagedThumbnail,
@@ -24,6 +24,8 @@ import type { HueRound, StudentCourseGrades } from '../types';
 const props = defineProps<{
   maxUploadMb: number;
 }>();
+
+const appLabel = loadInitialConfig().appLabel;
 
 const loading = ref(true);
 const error = ref<string | null>(null);
@@ -566,7 +568,7 @@ function onDrop(round: HueRound, event: DragEvent) {
   <div class="sm-shell">
     <aside class="sm-sidebar" :class="{ open: sidebarOpen }">
       <div class="sm-sidebar-header">
-        <span class="sm-sidebar-brand">SchoolManager</span>
+        <span class="sm-sidebar-brand">{{ appLabel }}</span>
         <button
           v-if="sidebarOpen"
           type="button"

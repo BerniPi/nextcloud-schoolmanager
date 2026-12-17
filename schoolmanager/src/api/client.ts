@@ -60,6 +60,7 @@ export function loadInitialConfig(): AppConfig {
     isAdmin: false,
     teacherGroup: 'lehrer',
     maxUploadMb: 25,
+    appLabel: 'Unterricht',
   };
 
   if (typeof document === 'undefined') return fallback;
@@ -241,6 +242,7 @@ export const api = {
 
   getSettings: () => requestJson<AdminSettings>('/api/v1/settings'),
   updateSettings: (payload: {
+    appLabel?: string;
     teacherGroup?: string;
     maxUploadMb?: number;
     generateHueApiKey?: boolean;

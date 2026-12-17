@@ -2,7 +2,7 @@
 <info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
       xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
 	<id>schoolmanager</id>
-	<name>SchoolManager</name>
+	<name>Unterrichtsmanager</name>
 	<summary>Hausübungen, Abgaben und Notenverwaltung für Schulen</summary>
 	<description><![CDATA[Nextcloud-App für Lehrkräfte und Schüler: Aufgaben stellen, Abgaben sicher einsammeln, bewerten (inkl. HÜ-KI-API) und Rückmeldungen geben.]]></description>
 	<version>0.4.8</version>
@@ -19,12 +19,4 @@
 			<step>OCA\SchoolManager\Migration\MigrateStudentKeys</step>
 		</post-migration>
 	</repair-steps>
-	<navigations>
-		<navigation>
-			<name>SchoolManager</name>
-			<route>schoolmanager.page.index</route>
-			<icon>app.svg</icon>
-			<order>10</order>
-		</navigation>
-	</navigations>
 </info>

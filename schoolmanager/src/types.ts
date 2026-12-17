@@ -8,6 +8,8 @@ export interface AppConfig {
   teacherGroup: string;
   maxUploadMb: number;
   aiEnabled?: boolean;
+  /** Anzeigename der App in Nextcloud (Admin-Einstellung, z. B. „Unterricht“ oder „Kurse“). */
+  appLabel: string;
 }
 
 export interface StudentOption {
@@ -146,6 +148,7 @@ export interface GradingPolicy {
 }
 
 export interface AdminSettings {
+  appLabel: string;
   teacherGroup: string;
   maxUploadMb: number;
   hasHueApiKey: boolean;

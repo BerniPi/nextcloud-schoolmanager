@@ -9,6 +9,7 @@ use DateTimeZone;
 use OCA\SchoolManager\AppInfo\Application;
 use OCA\SchoolManager\Db\AssessmentReturnMapper;
 use OCA\SchoolManager\Service\AiReviewService;
+use OCA\SchoolManager\Service\BrandingService;
 use OCA\SchoolManager\Service\HueFileService;
 use OCA\SchoolManager\Service\NotificationService;
 use OCA\SchoolManager\Service\RoleService;
@@ -32,6 +33,7 @@ class PageController extends Controller {
 		private readonly AiReviewService $aiReviewService,
 		private readonly AssessmentReturnMapper $assessmentReturnMapper,
 		private readonly NotificationService $notificationService,
+		private readonly BrandingService $branding,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -57,6 +59,7 @@ class PageController extends Controller {
 			'teacherGroup' => $this->roleService->getTeacherGroup(),
 			'maxUploadMb' => $this->fileService->getMaxUploadMb(),
 			'aiEnabled' => $this->aiReviewService->isReady(),
+			'appLabel' => $this->branding->getAppLabel(),
 		]);
 
 		$this->sendDueReturnNotifications($role, $uid, $studentKey);

@@ -7,6 +7,8 @@ const saving = ref(false);
 const error = ref<string | null>(null);
 const successMsg = ref<string | null>(null);
 
+const appLabel = ref('Unterricht');
+const savedAppLabel = ref('Unterricht');
 const teacherGroup = ref('lehrer');
 const maxUploadMb = ref(25);
 const hasHueApiKey = ref(false);
@@ -27,6 +29,8 @@ async function load() {
   error.value = null;
   try {
     const s = await api.getSettings();
+    appLabel.value = s.appLabel;
+    savedAppLabel.value = s.appLabel;
     teacherGroup.value = s.teacherGroup;
     maxUploadMb.value = s.maxUploadMb;
     hasHueApiKey.value = s.hasHueApiKey;
@@ -47,14 +51,20 @@ async function saveSettings() {
   error.value = null;
   successMsg.value = null;
   try {
+    const labelChanged = appLabel.value.trim() !== savedAppLabel.value;
     const res = await api.updateSettings({
+      appLabel: appLabel.value.trim(),
       teacherGroup: teacherGroup.value.trim(),
       maxUploadMb: maxUploadMb.value,
     });
+    appLabel.value = res.appLabel;
+    savedAppLabel.value = res.appLabel;
     teacherGroup.value = res.teacherGroup;
     maxUploadMb.value = res.maxUploadMb;
     hasHueApiKey.value = res.hasHueApiKey;
-    successMsg.value = 'Einstellungen gespeichert.';
+    successMsg.value = labelChanged
+      ? 'Einstellungen gespeichert. Der neue Name erscheint im Nextcloud-Menü nach dem Neuladen der Seite.'
+      : 'Einstellungen gespeichert.';
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Speichern fehlgeschlagen.';
   } finally {
@@ -169,6 +179,18 @@ load();
     <div v-if="loading" class="sm-muted">Lade Einstellungen …</div>
 
     <form v-else @submit.prevent="saveSettings">
+      <div class="sm-field" style="max-width: 340px">
+        <label>Name der App in Nextcloud</label>
+        <input v-model="appLabel" type="text" class="sm-input" maxlength="40" list="sm-app-label-options" required />
+        <datalist id="sm-app-label-options">
+          <option value="Unterricht" />
+          <option value="Kurse" />
+        </datalist>
+        <div class="sm-muted" style="margin-top: 4px">
+          So heißt die App im Nextcloud-Menü, im Seitentitel und bei Benachrichtigungen (z. B. „Unterricht“ oder „Kurse“).
+        </div>
+      </div>
+
       <div class="sm-field" style="max-width: 340px">
         <label>Nextcloud-Lehrergruppe (Gruppen-ID)</label>
         <input v-model="teacherGroup" type="text" class="sm-input" required />

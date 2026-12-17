@@ -6,6 +6,7 @@ namespace OCA\SchoolManager\Controller;
 
 use OCA\SchoolManager\AppInfo\Application;
 use OCA\SchoolManager\Service\AiReviewService;
+use OCA\SchoolManager\Service\BrandingService;
 use OCA\SchoolManager\Service\HueFileService;
 use OCA\SchoolManager\Service\RoleService;
 use OCP\AppFramework\Controller;
@@ -25,6 +26,7 @@ class SettingsController extends Controller {
 		private readonly RoleService $roleService,
 		private readonly HueFileService $fileService,
 		private readonly AiReviewService $aiReviewService,
+		private readonly BrandingService $branding,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -37,6 +39,7 @@ class SettingsController extends Controller {
 
 		$apiKey = trim($this->config->getAppValue(Application::APP_ID, 'hue_api_key', ''));
 		return new JSONResponse(array_merge([
+			'appLabel' => $this->branding->getAppLabel(),
 			'teacherGroup' => $this->roleService->getTeacherGroup(),
 			'maxUploadMb' => $this->fileService->getMaxUploadMb(),
 			'hasHueApiKey' => $apiKey !== '',
@@ -47,6 +50,15 @@ class SettingsController extends Controller {
 		$uid = $this->userSession->getUser()?->getUID() ?? '';
 		if ($uid === '' || !$this->roleService->isAdmin($uid)) {
 			return new JSONResponse(['error' => 'Nur Admins dürfen Einstellungen ändern.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$appLabel = $this->request->getParam('appLabel');
+		if ($appLabel !== null) {
+			try {
+				$this->branding->setAppLabel((string)$appLabel);
+			} catch (\InvalidArgumentException $e) {
+				return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+			}
 		}
 
 		$teacherGroup = $this->request->getParam('teacherGroup');
@@ -91,6 +103,7 @@ class SettingsController extends Controller {
 		}
 
 		return new JSONResponse(array_merge([
+			'appLabel' => $this->branding->getAppLabel(),
 			'teacherGroup' => $this->roleService->getTeacherGroup(),
 			'maxUploadMb' => $this->fileService->getMaxUploadMb(),
 			'hasHueApiKey' => $apiKey !== '',

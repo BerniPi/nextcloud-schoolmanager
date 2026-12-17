@@ -78,7 +78,7 @@ function handleCourseDeleted(courseId: number) {
   <div v-else class="sm-shell">
     <aside v-if="!inSplitView" class="sm-sidebar" :class="{ open: sidebarOpen }">
       <div class="sm-sidebar-header">
-        <span class="sm-sidebar-brand">SchoolManager</span>
+        <span class="sm-sidebar-brand">{{ config.appLabel }}</span>
         <button
           v-if="sidebarOpen"
           type="button"
@@ -147,7 +147,7 @@ function handleCourseDeleted(courseId: number) {
         <button type="button" class="sm-btn sm-btn-sm" @click="sidebarOpen = !sidebarOpen">
           ☰ Menü
         </button>
-        <strong>SchoolManager</strong>
+        <strong>{{ config.appLabel }}</strong>
       </div>
 
       <SettingsView v-if="activeSection === 'settings' && config.isAdmin" />
