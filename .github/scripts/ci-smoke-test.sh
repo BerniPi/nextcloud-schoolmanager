@@ -502,7 +502,7 @@ MANUAL_ROUND_ID="$(jq -r '.round.id // empty' "$BODY")"
 
 code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/rounds/matrix" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: HÜ-Tabelle laden"
-expect_json ".students[0].cells[\"$MANUAL_ROUND_ID\"].status == \"missing\"" "Lehrkraft: HÜ-Tabelle zeigt fehlende HÜ"
+expect_json ".students[0].cells[\"$MANUAL_ROUND_ID\"].status == \"overdue\" and .students[0].overdueCount >= 1 and .students[0].missingCount == 0" "Lehrkraft: leere HÜ nach Fristende ist „offen“, nicht „fehlt“"
 
 code=$(post_json "$APP_URL/api/v1/rounds/$MANUAL_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_USER\",\"grade\":1,\"comment\":\"\"}")
 expect 200 "$code" "Lehrkraft: Punkte ohne Abgabe eintragen"
@@ -515,7 +515,7 @@ code=$(post_json "$APP_URL/api/v1/rounds/$MANUAL_ROUND_ID/grade-student" "{\"stu
 expect 200 "$code" "Lehrkraft: Eintrag ohne Abgabe wieder entfernen"
 code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/rounds/matrix" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: HÜ-Tabelle nach dem Entfernen"
-expect_json ".students[0].cells[\"$MANUAL_ROUND_ID\"].status == \"missing\" and .students[0].cells[\"$MANUAL_ROUND_ID\"].grade == null" "Lehrkraft: entfernter Eintrag zählt wieder als fehlend"
+expect_json ".students[0].cells[\"$MANUAL_ROUND_ID\"].status == \"overdue\" and .students[0].cells[\"$MANUAL_ROUND_ID\"].grade == null" "Lehrkraft: entfernter Eintrag ist wieder „offen“"
 
 # 0 Punkte = gemacht, aber schlecht (nicht „fehlt“); „nicht gemacht“ zählt wie 0 Punkte, aber als fehlend.
 code=$(post_json "$APP_URL/api/v1/rounds/$MANUAL_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_USER\",\"grade\":0}")
@@ -528,7 +528,7 @@ expect 200 "$code" "Lehrkraft: „nicht gemacht“ eintragen"
 expect_json '.submission.notDone == true and .submission.grade == 0' "Lehrkraft: „nicht gemacht“ wird mit 0 Punkten gespeichert"
 code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/rounds/matrix" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: HÜ-Tabelle nach „nicht gemacht“"
-expect_json ".students[0].cells[\"$MANUAL_ROUND_ID\"].status == \"missing\" and .students[0].cells[\"$MANUAL_ROUND_ID\"].notDone == true and .students[0].missingCount >= 1" "Lehrkraft: „nicht gemacht“ zählt als fehlend"
+expect_json ".students[0].cells[\"$MANUAL_ROUND_ID\"].status == \"missing\" and .students[0].cells[\"$MANUAL_ROUND_ID\"].notDone == true and .students[0].missingCount >= 1" "Lehrkraft: „nicht gemacht“ zählt als fehlt (nicht als offen)"
 expect_json ".students[0].pointsPossible >= 2" "Lehrkraft: „nicht gemacht“ zählt bei den Punkten mit"
 code=$(post_json "$APP_URL/api/v1/rounds/$MANUAL_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_USER\",\"clear\":true}")
 expect 200 "$code" "Lehrkraft: „nicht gemacht“ wieder entfernen"

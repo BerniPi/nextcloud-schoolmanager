@@ -252,7 +252,10 @@ export interface ParticipationMatrix {
 }
 
 export type HomeworkMatrixCellStatus =
+  /** als „nicht gemacht“ (x) eingetragen – zählt wie 0 Punkte */
   | 'missing'
+  /** Frist vorbei, noch nichts eingetragen – zählt nicht */
+  | 'overdue'
   | 'graded'
   | 'checked'
   | 'late'
@@ -281,6 +284,7 @@ export interface HomeworkMatrixRound {
   isPastDue: boolean;
   submittedCount: number;
   missingCount: number;
+  overdueCount: number;
   gradedCount: number;
   /** Bewertet bzw. geprüft, aber noch nicht zurückgegeben (Schüler sehen es noch nicht). */
   unreturnedCount: number;
@@ -291,6 +295,7 @@ export interface HomeworkMatrixStudent {
   displayName: string;
   email: string | null;
   missingCount: number;
+  overdueCount: number;
   submittedCount: number;
   lateCount: number;
   pointsEarned: number;

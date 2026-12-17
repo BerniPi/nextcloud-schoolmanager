@@ -1046,6 +1046,14 @@
   color: #912018;
 }
 
+/* Frist vorbei, noch nichts eingetragen: nur ein Hinweis (zählt nicht), daher neutral statt rot. */
+#schoolmanager-app .sm-hw-cell-overdue {
+  background: rgba(75, 85, 99, 0.08);
+  border-color: rgba(75, 85, 99, 0.45);
+  border-style: dashed;
+  color: #4b5563;
+}
+
 #schoolmanager-app .sm-hw-cell-graded-full,
 #schoolmanager-app .sm-hw-cell-checked {
   background: rgba(22, 101, 52, 0.14);

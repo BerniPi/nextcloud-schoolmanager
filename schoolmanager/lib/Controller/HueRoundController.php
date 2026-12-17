@@ -135,6 +135,7 @@ class HueRoundController extends Controller {
 			$roundStats[$round->getId()] = [
 				'submittedCount' => 0,
 				'missingCount' => 0,
+				'overdueCount' => 0,
 				'gradedCount' => 0,
 				'unreturnedCount' => 0,
 			];
@@ -147,6 +148,7 @@ class HueRoundController extends Controller {
 				'isPastDue' => $isPastDue,
 				'submittedCount' => 0,
 				'missingCount' => 0,
+				'overdueCount' => 0,
 				'gradedCount' => 0,
 				'unreturnedCount' => 0,
 			];
@@ -156,6 +158,7 @@ class HueRoundController extends Controller {
 		foreach ($roster as $row) {
 			$studentUid = $row['uid'];
 			$missingCount = 0;
+			$overdueCount = 0;
 			$submittedCount = 0;
 			$lateCount = 0;
 			$pointsEarned = 0;
@@ -178,10 +181,16 @@ class HueRoundController extends Controller {
 				$notDone = $maxPoints > 0 && $sub?->getNotDone() === 1;
 				$isManuallyDone = !$notDone && ($maxPoints > 0 ? $grade !== null : $gradedAt !== null);
 
-				if ($notDone || ($uploadedAt === null && !$isManuallyDone && $isPastDue)) {
+				// „fehlt“ = als nicht gemacht eingetragen (zählt wie 0 Punkte). „offen“ (intern 'overdue') =
+				// Frist vorbei, aber noch nicht beurteilt – nur ein Hinweis, zählt nicht in der Note.
+				if ($notDone) {
 					$status = 'missing';
 					$missingCount++;
 					$roundStats[$rid]['missingCount']++;
+				} elseif ($uploadedAt === null && !$isManuallyDone && $isPastDue) {
+					$status = 'overdue';
+					$overdueCount++;
+					$roundStats[$rid]['overdueCount']++;
 				} elseif ($maxPoints > 0 && $grade !== null) {
 					$status = 'graded';
 				} elseif ($maxPoints === 0 && $gradedAt !== null) {
@@ -232,6 +241,7 @@ class HueRoundController extends Controller {
 				'displayName' => $row['displayName'],
 				'email' => $row['email'],
 				'missingCount' => $missingCount,
+				'overdueCount' => $overdueCount,
 				'submittedCount' => $submittedCount,
 				'lateCount' => $lateCount,
 				'pointsEarned' => $pointsEarned,
@@ -244,6 +254,7 @@ class HueRoundController extends Controller {
 			$rid = $rp['id'];
 			$rp['submittedCount'] = $roundStats[$rid]['submittedCount'];
 			$rp['missingCount'] = $roundStats[$rid]['missingCount'];
+			$rp['overdueCount'] = $roundStats[$rid]['overdueCount'];
 			$rp['gradedCount'] = $roundStats[$rid]['gradedCount'];
 			$rp['unreturnedCount'] = $roundStats[$rid]['unreturnedCount'];
 		}

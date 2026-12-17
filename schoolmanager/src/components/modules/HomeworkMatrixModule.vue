@@ -80,6 +80,7 @@ function computeRowOrder() {
   if (sortBy.value === 'missing') {
     list.sort((a, b) => {
       if (b.missingCount !== a.missingCount) return b.missingCount - a.missingCount;
+      if (b.overdueCount !== a.overdueCount) return b.overdueCount - a.overdueCount;
       return a.displayName.localeCompare(b.displayName, 'de');
     });
   } else {
@@ -90,7 +91,7 @@ function computeRowOrder() {
 
 const studentsWithMissingCount = computed(() => {
   if (!matrix.value) return 0;
-  return matrix.value.students.filter((s) => s.missingCount > 0).length;
+  return matrix.value.students.filter((s) => s.missingCount > 0 || s.overdueCount > 0).length;
 });
 
 const hasAnyPointsRound = computed(() => {
@@ -104,7 +105,7 @@ const visibleStudents = computed<HomeworkMatrixStudent[]>(() => {
   const position = new Map(rowOrder.value.map((uid, i) => [uid, i]));
   return matrix.value.students
     .filter((s) => {
-      if (filterMode.value === 'missingOnly' && s.missingCount === 0) return false;
+      if (filterMode.value === 'missingOnly' && s.missingCount === 0 && s.overdueCount === 0) return false;
       if (q && !s.displayName.toLowerCase().includes(q)) return false;
       return true;
     })
@@ -136,6 +137,7 @@ function pointsValue(cell: HomeworkMatrixCell | undefined): string {
 function statusHint(cell: HomeworkMatrixCell | undefined): string {
   if (!cell) return '';
   if (cell.status === 'missing') return 'fehlt';
+  if (cell.status === 'overdue') return 'offen';
   if (cell.status === 'late') return 'Versp.';
   if (cell.status === 'submitted') return 'Abg.';
   return '';
@@ -145,6 +147,7 @@ function cellClass(cell: HomeworkMatrixCell | undefined): string {
   if (!cell) return 'sm-hw-cell-open';
   if (cell.notDone) return 'sm-hw-cell-missing sm-hw-cell-notdone';
   if (cell.status === 'missing') return 'sm-hw-cell-missing';
+  if (cell.status === 'overdue') return 'sm-hw-cell-overdue';
   if (cell.status === 'checked') return 'sm-hw-cell-checked';
   if (cell.status === 'late') return 'sm-hw-cell-late';
   if (cell.status === 'submitted') return 'sm-hw-cell-submitted';
@@ -162,7 +165,7 @@ function cellTitle(round: HomeworkMatrixRound, cell: HomeworkMatrixCell | undefi
   const manual = cell.uploadedAt === null ? ' – ohne Abgabe eingetragen' : '';
   let text: string;
   if (cell.notDone) text = `Nicht gemacht (zählt wie 0/${cell.maxPoints} Punkte)`;
-  else if (cell.status === 'missing') text = 'Fehlt – noch nichts eingetragen';
+  else if (cell.status === 'overdue') text = 'Offen – noch nicht beurteilt (zählt nicht)';
   else if (cell.status === 'graded' && cell.grade !== null) {
     text = `${cell.grade}/${cell.maxPoints} Punkte${cell.isLate ? ' (verspätet)' : ''}${manual}`;
   } else if (cell.status === 'checked') text = `Geprüft${manual}`;
@@ -248,7 +251,13 @@ function toggleChecked(student: HomeworkMatrixStudent, round: HomeworkMatrixRoun
   const label = `${student.displayName} · ${round.title}`;
   if (cell) {
     // Sofort sichtbar umschalten; der Nachlade-Schritt setzt den echten Status.
-    cell.status = isChecked ? (cell.uploadedAt !== null ? 'submitted' : 'open') : 'checked';
+    cell.status = isChecked
+      ? cell.uploadedAt !== null
+        ? 'submitted'
+        : round.isPastDue
+          ? 'overdue'
+          : 'open'
+      : 'checked';
     cell.gradedAt = isChecked ? null : Date.now();
   }
   void queue.enqueue(key, async () => {
@@ -372,7 +381,7 @@ async function submitQuickAdd() {
             :class="{ active: sortBy === 'missing' }"
             @click="sortBy = 'missing'"
           >
-            Meiste fehlend zuerst
+            Meiste fehlend/offen zuerst
           </button>
           <button
             type="button"
@@ -399,7 +408,7 @@ async function submitQuickAdd() {
             :class="{ active: filterMode === 'missingOnly' }"
             @click="filterMode = 'missingOnly'"
           >
-            Mit fehlenden HÜ ({{ studentsWithMissingCount }})
+            Mit fehlenden/offenen HÜ ({{ studentsWithMissingCount }})
           </button>
         </div>
       </div>
@@ -459,7 +468,7 @@ async function submitQuickAdd() {
           <thead>
             <tr>
               <th class="sm-sheet-sticky-col">Schüler</th>
-              <th style="text-align: center; width: 68px">Fehlt</th>
+              <th style="text-align: center; width: 68px" title="fehlt = als nicht gemacht (x) eingetragen · offen = noch nicht beurteilt">Fehlt</th>
               <th style="text-align: center; width: 68px">Abg.</th>
               <th v-if="hasAnyPointsRound" style="text-align: center; width: 76px">Punkte</th>
               <th
@@ -493,10 +502,19 @@ async function submitQuickAdd() {
                   v-if="st.missingCount > 0"
                   class="sm-badge"
                   :class="st.missingCount >= 3 ? 'sm-badge-missing' : 'sm-badge-late'"
+                  :title="`${st.missingCount} × nicht gemacht (zählt wie 0 Punkte)`"
                 >
                   {{ st.missingCount }}
                 </span>
                 <span v-else class="sm-muted">0</span>
+                <div
+                  v-if="st.overdueCount > 0"
+                  class="sm-muted"
+                  style="font-size: 11px"
+                  :title="`${st.overdueCount} × noch nicht beurteilt (zählt nicht)`"
+                >
+                  +{{ st.overdueCount }} offen
+                </div>
               </td>
               <td style="text-align: center" class="sm-muted">
                 {{ st.submittedCount }}/{{ matrix.rounds.length }}
@@ -552,12 +570,20 @@ async function submitQuickAdd() {
               <td class="sm-sheet-sticky-col">Klasse ({{ matrix.students.length }})</td>
               <td style="text-align: center">
                 {{ matrix.students.reduce((sum, s) => sum + s.missingCount, 0) }}
+                <div
+                  v-if="matrix.students.some((s) => s.overdueCount > 0)"
+                  class="sm-muted"
+                  style="font-size: 11px; font-weight: 400"
+                >
+                  +{{ matrix.students.reduce((sum, s) => sum + s.overdueCount, 0) }} offen
+                </div>
               </td>
               <td style="text-align: center">–</td>
               <td v-if="hasAnyPointsRound" style="text-align: center">–</td>
               <td v-for="round in matrix.rounds" :key="round.id" style="text-align: center" class="sm-muted">
                 {{ round.submittedCount }} Abg.
                 <span v-if="round.missingCount > 0" style="color: #912018"> · {{ round.missingCount }} fehlen</span>
+                <span v-if="round.overdueCount > 0"> · {{ round.overdueCount }} offen</span>
                 <div v-if="round.unreturnedCount > 0" style="margin-top: 4px">
                   <button
                     type="button"
@@ -579,7 +605,8 @@ async function submitQuickAdd() {
         <strong>0</strong> = gemacht, aber 0 Punkte · <strong>x</strong> (oder - / n / f) = nicht gemacht, zählt wie 0 Punkte ·
         HÜ ohne Punkte per Klick abhaken · 📄 öffnet die Abgabe zur Korrektur ·
         Schüler sehen Einträge erst nach „Zurückgeben“. Legende:
-        <strong style="color: #912018">fehlt</strong> Frist abgelaufen, noch nichts eingetragen (zählt nicht) ·
+        <strong style="color: #912018">x / fehlt</strong> nicht gemacht (zählt wie 0 Punkte) ·
+        <strong style="color: #4b5563">offen</strong> Frist vorbei, noch nicht beurteilt (zählt nicht) ·
         <strong style="color: #14532d">✓ / volle Punkte</strong> ·
         <strong style="color: #8a4600">Versp. / Teilpunkte</strong> ·
         <strong style="color: #00507a">Abg.</strong> abgegeben (noch unbewertet)
