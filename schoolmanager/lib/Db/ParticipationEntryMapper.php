@@ -72,6 +72,16 @@ class ParticipationEntryMapper extends QBMapper {
 	}
 
 	/**
+	 * @return array{plus: int, tilde: int, minus: int}
+	 */
+	public function countByCourseStudentUntil(int $courseId, string $studentUid, string $cutoffDate): array {
+		return $this->countValues(static fn(IQueryBuilder $qb): IQueryBuilder => $qb
+			->where($qb->expr()->eq('course_id', $qb->createNamedParameter($courseId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('student_uid', $qb->createNamedParameter($studentUid)))
+			->andWhere($qb->expr()->lte('entry_date', $qb->createNamedParameter($cutoffDate))));
+	}
+
+	/**
 	 * Course-wide totals over all weeks.
 	 *
 	 * @return array{plus: int, tilde: int, minus: int}

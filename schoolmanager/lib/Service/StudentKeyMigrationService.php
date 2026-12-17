@@ -34,6 +34,7 @@ class StudentKeyMigrationService {
 		'sm_observation_scores' => ['observation_id'],
 		'sm_early_warnings' => null,
 		'sm_course_final_grades' => ['course_id', 'semester'],
+		'sm_grade_snapshot_entries' => ['snapshot_id'],
 		'sm_grade_audit_log' => null,
 	];
 

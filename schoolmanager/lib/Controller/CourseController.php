@@ -385,6 +385,34 @@ class CourseController extends Controller {
 	}
 
 	#[NoAdminRequired]
+	public function updateStudentVisibility(int $id): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen die Schüler-Sichtbarkeit ändern.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$course = $this->courseMapper->findById($id);
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		$normalized = Course::normalizeStudentVisibleParts($this->request->getParam('studentVisibleParts', null));
+		if ($normalized === null) {
+			return new JSONResponse(['error' => 'Ungültige Auswahl für die Schüler-Sichtbarkeit.'], Http::STATUS_BAD_REQUEST);
+		}
+
+		$course->setStudentVisibleParts($normalized);
+		/** @var Course $updated */
+		$updated = $this->courseMapper->update($course);
+
+		$studentUids = $this->courseStudentMapper->findStudentUidsByCourseId($updated->getId());
+		$data = $this->coursePayload($updated, $studentUids);
+		$data['studentUids'] = $studentUids;
+
+		return new JSONResponse(['course' => $data]);
+	}
+
+	#[NoAdminRequired]
 	public function updateAiPrompt(int $id): JSONResponse {
 		$uid = $this->userSession->getUser()?->getUID() ?? '';
 		if ($uid === '' || !$this->roleService->isTeacher($uid)) {

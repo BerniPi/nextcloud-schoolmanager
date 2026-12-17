@@ -31,6 +31,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setAiPrompt(?string $aiPrompt)
  * @method string|null getGradeTypes()
  * @method void setGradeTypes(?string $gradeTypes)
+ * @method string|null getStudentVisibleParts()
+ * @method void setStudentVisibleParts(?string $parts)
  * @method string getGradeMethod()
  * @method float getFiveBest()
  * @method void setFiveBest(float $value)
@@ -45,6 +47,10 @@ class Course extends Entity {
 	/** Notenarten, die eine Lehrkraft je Kurs anhaken kann. */
 	public const GRADE_TYPES = ['hausuebungen', 'mitarbeit', 'tests', 'schularbeiten', 'muendliche_pruefungen', 'ueberpruefungen'];
 
+	/** Teilbereiche, die je Unterricht für Schüler im Tab „Noten“ freigegeben werden können. */
+	public const STUDENT_VISIBLE_PARTS = ['arbeiten', 'hausuebungen', 'ueberpruefungen', 'mitarbeit', 'teilnoten', 'notenvorschlag', 'endnote'];
+	public const DEFAULT_STUDENT_VISIBLE_PARTS = ['arbeiten', 'hausuebungen', 'endnote'];
+
 	protected string $teacherUid = '';
 	protected string $groupId = '';
 	protected string $subject = '';
@@ -57,6 +63,7 @@ class Course extends Entity {
 	protected float $weightMuendlichePruefungen = 10.0;
 	protected ?string $aiPrompt = null;
 	protected ?string $gradeTypes = null;
+	protected ?string $studentVisibleParts = null;
 	/** Notenvorschlag: 'mean' (gewichtetes Mittel) oder 'median' (gewichteter Median über Kommanoten). */
 	protected string $gradeMethod = self::GRADE_METHOD_MEAN;
 	/** Kommanote des besten Fünfers (knapp unter der Grenze zur 4), 4,5–5,0. */
@@ -127,6 +134,31 @@ class Course extends Entity {
 		return $types !== [] ? implode(',', $types) : null;
 	}
 
+	/**
+	 * @return list<string> für Schüler im Tab „Noten“ freigegebene Bereiche
+	 */
+	public function getStudentVisiblePartList(): array {
+		$raw = $this->getStudentVisibleParts();
+		if ($raw === null) {
+			return self::DEFAULT_STUDENT_VISIBLE_PARTS;
+		}
+		if ($raw === '') {
+			return [];
+		}
+		return array_values(array_intersect(self::STUDENT_VISIBLE_PARTS, explode(',', $raw)));
+	}
+
+	/**
+	 * Prüft die Sichtbarkeits-Auswahl aus der Anfrage; leeres Array ('') ist erlaubt.
+	 */
+	public static function normalizeStudentVisibleParts(mixed $raw): ?string {
+		if (!is_array($raw)) {
+			return null;
+		}
+		$parts = array_values(array_intersect(self::STUDENT_VISIBLE_PARTS, array_filter($raw, 'is_string')));
+		return implode(',', $parts);
+	}
+
 	public function toArray(): array {
 		return [
 			'id' => $this->getId(),
@@ -142,6 +174,7 @@ class Course extends Entity {
 			'weightMuendlichePruefungen' => $this->getWeightMuendlichePruefungen(),
 			'aiPrompt' => $this->getAiPrompt(),
 			'gradeTypes' => $this->getGradeTypeList(),
+			'studentVisibleParts' => $this->getStudentVisiblePartList(),
 			...$this->getGradeOptions(),
 			'createdAt' => $this->getCreatedAt(),
 		];

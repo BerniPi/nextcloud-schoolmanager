@@ -17,6 +17,10 @@ use OCA\SchoolManager\Db\CourseStudentMapper;
 use OCA\SchoolManager\Db\EarlyWarning;
 use OCA\SchoolManager\Db\EarlyWarningMapper;
 use OCA\SchoolManager\Db\GradeAuditLogMapper;
+use OCA\SchoolManager\Db\GradeSnapshot;
+use OCA\SchoolManager\Db\GradeSnapshotEntry;
+use OCA\SchoolManager\Db\GradeSnapshotEntryMapper;
+use OCA\SchoolManager\Db\GradeSnapshotMapper;
 use OCA\SchoolManager\Service\CourseAccessService;
 use OCA\SchoolManager\Service\GradeAuditService;
 use OCA\SchoolManager\Service\GradeEvaluationService;
@@ -60,6 +64,8 @@ class GradeController extends Controller {
 		private readonly GradeAuditService $gradeAuditService,
 		private readonly GradeAuditLogMapper $gradeAuditLogMapper,
 		private readonly AssessmentMapper $assessmentMapper,
+		private readonly GradeSnapshotMapper $gradeSnapshotMapper,
+		private readonly GradeSnapshotEntryMapper $gradeSnapshotEntryMapper,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -390,6 +396,353 @@ class GradeController extends Controller {
 		}
 		$logs = $this->gradeAuditLogMapper->findByCourse($course->getId());
 		return new JSONResponse(['entries' => $this->gradeAuditService->formatEntries($logs, $titles)]);
+	}
+
+	#[NoAdminRequired]
+	public function snapshots(int $id): JSONResponse {
+		$course = $this->requireOwnCourse($id);
+		if ($course instanceof JSONResponse) {
+			return $course;
+		}
+
+		$evaluation = $this->gradeEvaluationService->evaluateCourse($course);
+		$roster = [];
+		foreach ($evaluation['students'] as $stu) {
+			$roster[] = [
+				'studentUid' => (string)$stu['studentUid'],
+				'displayName' => (string)($stu['displayName'] ?? $stu['studentUid']),
+				'email' => $stu['email'] ?? null,
+			];
+		}
+
+		$out = [];
+		foreach ($this->gradeSnapshotMapper->findByCourseId($course->getId()) as $snapshot) {
+			$out[] = $this->formatSnapshotWithEntries($snapshot, $roster);
+		}
+
+		return new JSONResponse(['snapshots' => $out]);
+	}
+
+	#[NoAdminRequired]
+	public function createSnapshot(int $id): JSONResponse {
+		$course = $this->requireOwnCourse($id);
+		if ($course instanceof JSONResponse) {
+			return $course;
+		}
+
+		$title = trim((string)$this->request->getParam('title', ''));
+		if ($title === '') {
+			$title = 'Schulnachricht';
+		}
+		if (mb_strlen($title) > 128) {
+			$title = mb_substr($title, 0, 128);
+		}
+
+		$cutoffRaw = trim((string)$this->request->getParam('cutoffDate', ''));
+		$cutoffDate = $cutoffRaw !== '' ? $this->parseDate($cutoffRaw) : $this->todayVienna();
+		if ($cutoffDate === null) {
+			return new JSONResponse(['error' => 'Ungültiges Stichtags-Datum (JJJJ-MM-TT).'], Http::STATUS_BAD_REQUEST);
+		}
+
+		$visible = (bool)$this->request->getParam('visibleToStudents', false);
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		$now = time();
+
+		$snapshot = new GradeSnapshot();
+		$snapshot->setCourseId($course->getId());
+		$snapshot->setTitle($title);
+		$snapshot->setCutoffDate($cutoffDate);
+		$snapshot->setVisibleToStudents($visible ? 1 : 0);
+		$snapshot->setCreatedBy($uid);
+		$snapshot->setCreatedAt($now);
+		$snapshot = $this->gradeSnapshotMapper->insert($snapshot);
+
+		$evaluation = $this->gradeEvaluationService->evaluateCourse($course, $cutoffDate);
+		$roster = [];
+		foreach ($evaluation['students'] as $stu) {
+			$studentUid = (string)$stu['studentUid'];
+			$roster[] = [
+				'studentUid' => $studentUid,
+				'displayName' => (string)($stu['displayName'] ?? $studentUid),
+				'email' => $stu['email'] ?? null,
+			];
+			$rawSuggested = $stu['breakdown']['suggestedGrade'] ?? null;
+			$suggestedInt = $rawSuggested !== null ? (int)round((float)$rawSuggested) : null;
+			$suggestedDec = $rawSuggested !== null ? number_format((float)$rawSuggested, 2, '.', '') : null;
+
+			$entry = new GradeSnapshotEntry();
+			$entry->setSnapshotId($snapshot->getId());
+			$entry->setStudentUid($studentUid);
+			$entry->setSuggestedGrade($suggestedInt);
+			$entry->setSuggestedDecimal($suggestedDec);
+			$entry->setGrade($suggestedInt);
+			$entry->setNote(null);
+			$entry->setUpdatedAt($now);
+			$this->gradeSnapshotEntryMapper->insert($entry);
+		}
+
+		return new JSONResponse(
+			['snapshot' => $this->formatSnapshotWithEntries($snapshot, $roster)],
+			Http::STATUS_CREATED,
+		);
+	}
+
+	#[NoAdminRequired]
+	public function updateSnapshot(int $id): JSONResponse {
+		$resolved = $this->requireOwnSnapshot($id);
+		if ($resolved instanceof JSONResponse) {
+			return $resolved;
+		}
+		[$snapshot] = $resolved;
+
+		$title = $this->request->getParam('title');
+		if ($title !== null) {
+			$cleanTitle = trim((string)$title);
+			if ($cleanTitle === '') {
+				return new JSONResponse(['error' => 'Bezeichnung darf nicht leer sein.'], Http::STATUS_BAD_REQUEST);
+			}
+			if (mb_strlen($cleanTitle) > 128) {
+				$cleanTitle = mb_substr($cleanTitle, 0, 128);
+			}
+			$snapshot->setTitle($cleanTitle);
+		}
+
+		$cutoff = $this->request->getParam('cutoffDate');
+		if ($cutoff !== null) {
+			$parsed = $this->parseDate(trim((string)$cutoff));
+			if ($parsed === null) {
+				return new JSONResponse(['error' => 'Ungültiges Stichtags-Datum (JJJJ-MM-TT).'], Http::STATUS_BAD_REQUEST);
+			}
+			$snapshot->setCutoffDate($parsed);
+		}
+
+		$visible = $this->request->getParam('visibleToStudents');
+		if ($visible !== null) {
+			$snapshot->setVisibleToStudents((bool)$visible ? 1 : 0);
+		}
+
+		$snapshot = $this->gradeSnapshotMapper->update($snapshot);
+		return new JSONResponse(['snapshot' => $snapshot->toArray()]);
+	}
+
+	#[NoAdminRequired]
+	public function deleteSnapshot(int $id): JSONResponse {
+		$resolved = $this->requireOwnSnapshot($id);
+		if ($resolved instanceof JSONResponse) {
+			return $resolved;
+		}
+		[$snapshot] = $resolved;
+
+		$this->gradeSnapshotEntryMapper->deleteBySnapshotId($snapshot->getId());
+		$this->gradeSnapshotMapper->delete($snapshot);
+
+		return new JSONResponse(['ok' => true]);
+	}
+
+	#[NoAdminRequired]
+	public function saveSnapshotEntry(int $id): JSONResponse {
+		$resolved = $this->requireOwnSnapshot($id);
+		if ($resolved instanceof JSONResponse) {
+			return $resolved;
+		}
+		[$snapshot, $course] = $resolved;
+
+		$studentUid = trim((string)$this->request->getParam('studentUid', ''));
+		if ($studentUid === '' || !$this->courseStudentMapper->isEnrolled($course->getId(), $studentUid)) {
+			return new JSONResponse(['error' => 'Schüler ist nicht in diesem Unterricht eingetragen.'], Http::STATUS_BAD_REQUEST);
+		}
+
+		$rawGrade = $this->request->getParam('grade');
+		$grade = null;
+		if ($rawGrade !== null && $rawGrade !== '') {
+			$grade = (int)$rawGrade;
+			if ($grade < 1 || $grade > 5) {
+				return new JSONResponse(['error' => 'Note muss zwischen 1 und 5 liegen.'], Http::STATUS_BAD_REQUEST);
+			}
+		}
+
+		$rawNote = $this->request->getParam('note');
+		$note = $rawNote !== null && trim((string)$rawNote) !== '' ? trim((string)$rawNote) : null;
+		$now = time();
+
+		$entry = $this->gradeSnapshotEntryMapper->findBySnapshotAndStudent($snapshot->getId(), $studentUid);
+		if ($entry === null) {
+			$entry = new GradeSnapshotEntry();
+			$entry->setSnapshotId($snapshot->getId());
+			$entry->setStudentUid($studentUid);
+			$entry->setSuggestedGrade(null);
+			$entry->setSuggestedDecimal(null);
+			$entry->setGrade($grade);
+			$entry->setNote($note);
+			$entry->setUpdatedAt($now);
+			$entry = $this->gradeSnapshotEntryMapper->insert($entry);
+		} else {
+			$entry->setGrade($grade);
+			$entry->setNote($note);
+			$entry->setUpdatedAt($now);
+			$entry = $this->gradeSnapshotEntryMapper->update($entry);
+		}
+
+		return new JSONResponse([
+			'entry' => [
+				'studentUid' => $entry->getStudentUid(),
+				'suggestedGrade' => $entry->getSuggestedGrade(),
+				'suggestedDecimal' => $entry->getSuggestedDecimal(),
+				'grade' => $entry->getGrade(),
+				'note' => $entry->getNote(),
+				'updatedAt' => $entry->getUpdatedAt(),
+			],
+		]);
+	}
+
+	#[NoAdminRequired]
+	public function recalculateSnapshot(int $id): JSONResponse {
+		$resolved = $this->requireOwnSnapshot($id);
+		if ($resolved instanceof JSONResponse) {
+			return $resolved;
+		}
+		[$snapshot, $course] = $resolved;
+
+		$evaluation = $this->gradeEvaluationService->evaluateCourse($course, $snapshot->getCutoffDate());
+		$existingByStudent = [];
+		foreach ($this->gradeSnapshotEntryMapper->findBySnapshotId($snapshot->getId()) as $entry) {
+			$existingByStudent[$entry->getStudentUid()] = $entry;
+		}
+
+		$now = time();
+		$roster = [];
+		foreach ($evaluation['students'] as $stu) {
+			$studentUid = (string)$stu['studentUid'];
+			$roster[] = [
+				'studentUid' => $studentUid,
+				'displayName' => (string)($stu['displayName'] ?? $studentUid),
+				'email' => $stu['email'] ?? null,
+			];
+			$rawSuggested = $stu['breakdown']['suggestedGrade'] ?? null;
+			$suggestedInt = $rawSuggested !== null ? (int)round((float)$rawSuggested) : null;
+			$suggestedDec = $rawSuggested !== null ? number_format((float)$rawSuggested, 2, '.', '') : null;
+
+			$entry = $existingByStudent[$studentUid] ?? null;
+			if ($entry === null) {
+				$entry = new GradeSnapshotEntry();
+				$entry->setSnapshotId($snapshot->getId());
+				$entry->setStudentUid($studentUid);
+				$entry->setSuggestedGrade($suggestedInt);
+				$entry->setSuggestedDecimal($suggestedDec);
+				$entry->setGrade($suggestedInt);
+				$entry->setNote(null);
+				$entry->setUpdatedAt($now);
+				$this->gradeSnapshotEntryMapper->insert($entry);
+			} else {
+				$entry->setSuggestedGrade($suggestedInt);
+				$entry->setSuggestedDecimal($suggestedDec);
+				$entry->setUpdatedAt($now);
+				$this->gradeSnapshotEntryMapper->update($entry);
+			}
+		}
+
+		return new JSONResponse(['snapshot' => $this->formatSnapshotWithEntries($snapshot, $roster)]);
+	}
+
+	#[NoAdminRequired]
+	#[NoCSRFRequired]
+	public function exportSnapshot(int $id): DataDownloadResponse|JSONResponse {
+		$resolved = $this->requireOwnSnapshot($id);
+		if ($resolved instanceof JSONResponse) {
+			return $resolved;
+		}
+		[$snapshot, $course] = $resolved;
+
+		$evaluation = $this->gradeEvaluationService->evaluateCourse($course, $snapshot->getCutoffDate());
+		$exportRows = $this->gradeEvaluationService->buildGradeExportRows($course, $evaluation['students']);
+
+		$entryByStudent = [];
+		foreach ($this->gradeSnapshotEntryMapper->findBySnapshotId($snapshot->getId()) as $entry) {
+			$entryByStudent[$entry->getStudentUid()] = $entry;
+		}
+
+		$header = ['SchKz', 'Familienname', 'Vorname', 'E-Mail', 'Notenvorschlag', 'Zwischennote', 'Bemerkung'];
+		$lines = [implode(';', $header)];
+		foreach ($evaluation['students'] as $idx => $stu) {
+			$base = $exportRows[$idx] ?? [];
+			$entry = $entryByStudent[(string)$stu['studentUid']] ?? null;
+			$row = [
+				'SchKz' => (string)($base['SchKz'] ?? ''),
+				'Familienname' => (string)($base['Familienname'] ?? ''),
+				'Vorname' => (string)($base['Vorname'] ?? ''),
+				'E-Mail' => (string)($base['E-Mail'] ?? ''),
+				'Notenvorschlag' => $entry?->getSuggestedDecimal() ?? (string)($base['Notenvorschlag'] ?? ''),
+				'Zwischennote' => $entry?->getGrade() !== null ? (string)$entry->getGrade() : '',
+				'Bemerkung' => (string)($entry?->getNote() ?? ''),
+			];
+			$cells = [];
+			foreach ($header as $col) {
+				$cells[] = $this->csvEscape($row[$col]);
+			}
+			$lines[] = implode(';', $cells);
+		}
+		$content = "\xEF\xBB\xBF" . implode("\r\n", $lines) . "\r\n";
+
+		$filename = 'zwischennote_' . $this->slug($snapshot->getTitle())
+			. '_' . $this->slug($course->getGroupId())
+			. '_' . $this->slug($course->getSubject())
+			. '_' . $snapshot->getCutoffDate() . '.csv';
+
+		return new DataDownloadResponse($content, $filename, 'text/csv; charset=utf-8');
+	}
+
+	/**
+	 * @param array<int, array{studentUid: string, displayName: string, email: string|null}> $roster
+	 * @return array<string, mixed>
+	 */
+	private function formatSnapshotWithEntries(GradeSnapshot $snapshot, array $roster): array {
+		$entryByStudent = [];
+		foreach ($this->gradeSnapshotEntryMapper->findBySnapshotId($snapshot->getId()) as $entry) {
+			$entryByStudent[$entry->getStudentUid()] = $entry;
+		}
+
+		$entries = [];
+		foreach ($roster as $stu) {
+			$uid = $stu['studentUid'];
+			$entry = $entryByStudent[$uid] ?? null;
+			$entries[] = [
+				'studentUid' => $uid,
+				'displayName' => $stu['displayName'],
+				'email' => $stu['email'],
+				'suggestedGrade' => $entry?->getSuggestedGrade(),
+				'suggestedDecimal' => $entry?->getSuggestedDecimal(),
+				'grade' => $entry?->getGrade(),
+				'note' => $entry?->getNote(),
+				'updatedAt' => $entry?->getUpdatedAt(),
+			];
+		}
+
+		return [
+			...$snapshot->toArray(),
+			'entries' => $entries,
+		];
+	}
+
+	/**
+	 * @return array{0: GradeSnapshot, 1: Course}|JSONResponse
+	 */
+	private function requireOwnSnapshot(int $id): array|JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Zwischennoten verwalten.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$snapshot = $this->gradeSnapshotMapper->findById($id);
+		if ($snapshot === null) {
+			return new JSONResponse(['error' => 'Zwischennote nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		$course = $this->courseMapper->findById($snapshot->getCourseId());
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		return [$snapshot, $course];
 	}
 
 	/**

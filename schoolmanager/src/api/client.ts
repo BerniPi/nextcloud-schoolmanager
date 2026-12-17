@@ -13,6 +13,12 @@ import type {
   CustomGradeTypeTemplate,
   CsvImportResult,
   GradeAuditEntry,
+  GradeSnapshot,
+  GradeSnapshotEntryRow,
+  ImportColumnPlan,
+  ImportExecuteResult,
+  ImportPreviewResponse,
+  ImportTargetType,
   GradeEvaluation,
   GradeOptions,
   GradeScaleThreshold,
@@ -29,6 +35,7 @@ import type {
   SchoolYearSummary,
   StudentCourseGrades,
   StudentSubmission,
+  StudentVisiblePart,
   TeacherOption,
   TeacherSubmissionRow,
 } from '../types';
@@ -117,6 +124,11 @@ export const api = {
     requestJson<{ course: Course }>(`/api/v1/courses/${courseId}/grade-types`, {
       method: 'PUT',
       body: JSON.stringify({ gradeTypes, customGradeTypes }),
+    }),
+  updateCourseStudentVisibility: (courseId: number, studentVisibleParts: StudentVisiblePart[]) =>
+    requestJson<{ course: Course }>(`/api/v1/courses/${courseId}/student-visibility`, {
+      method: 'PUT',
+      body: JSON.stringify({ studentVisibleParts }),
     }),
   updateCourseAiPrompt: (id: number, aiPrompt: string) =>
     requestJson<{ course: Course }>(`/api/v1/courses/${id}/ai-prompt`, {
@@ -553,6 +565,79 @@ export const api = {
   deleteEarlyWarning: (warningId: number) =>
     requestJson<{ ok: boolean }>(`/api/v1/early-warnings/${warningId}`, { method: 'DELETE' }),
   gradeExportUrl: (courseId: number) => appUrl(`/api/v1/courses/${courseId}/grade-export`),
+
+  // Zwischennoten / Schulnachricht (Snapshots mit Stichtag)
+  getGradeSnapshots: (courseId: number) =>
+    requestJson<{ snapshots: GradeSnapshot[] }>(`/api/v1/courses/${courseId}/snapshots`),
+  createGradeSnapshot: (
+    courseId: number,
+    payload: { title: string; cutoffDate: string; visibleToStudents?: boolean },
+  ) =>
+    requestJson<{ snapshot: GradeSnapshot }>(`/api/v1/courses/${courseId}/snapshots`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateGradeSnapshot: (
+    snapshotId: number,
+    payload: { title?: string; cutoffDate?: string; visibleToStudents?: boolean },
+  ) =>
+    requestJson<{ snapshot: Omit<GradeSnapshot, 'entries'> }>(`/api/v1/snapshots/${snapshotId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteGradeSnapshot: (snapshotId: number) =>
+    requestJson<{ ok: boolean }>(`/api/v1/snapshots/${snapshotId}`, { method: 'DELETE' }),
+  saveSnapshotEntry: (
+    snapshotId: number,
+    payload: { studentUid: string; grade: number | null; note?: string | null },
+  ) =>
+    requestJson<{ entry: Omit<GradeSnapshotEntryRow, 'displayName' | 'email'> }>(
+      `/api/v1/snapshots/${snapshotId}/entry`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+    ),
+  recalculateGradeSnapshot: (snapshotId: number) =>
+    requestJson<{ snapshot: GradeSnapshot }>(`/api/v1/snapshots/${snapshotId}/recalculate`, {
+      method: 'POST',
+    }),
+  snapshotExportUrl: (snapshotId: number) => appUrl(`/api/v1/snapshots/${snapshotId}/export`),
+
+  // Excel-Gesamtexport (.xlsx) & Text-/Datei-Import
+  courseExcelExportUrl: (courseId: number) => appUrl(`/api/v1/courses/${courseId}/export-xlsx`),
+  previewCourseImport: (
+    courseId: number,
+    payload: { targetType: ImportTargetType; rawText?: string; file?: File | null; sheetIndex?: number | null },
+  ) => {
+    const fd = new FormData();
+    fd.append('targetType', payload.targetType);
+    if (payload.sheetIndex !== undefined && payload.sheetIndex !== null) {
+      fd.append('sheetIndex', String(payload.sheetIndex));
+    }
+    if (payload.file) {
+      fd.append('file', payload.file);
+    } else if (payload.rawText !== undefined) {
+      fd.append('rawText', payload.rawText);
+    }
+    return requestJson<ImportPreviewResponse>(`/api/v1/courses/${courseId}/import/preview`, {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  executeCourseImport: (
+    courseId: number,
+    payload: {
+      targetType: ImportTargetType;
+      columns: ImportColumnPlan[];
+      rows: Array<{ studentUid: string | null; values: Record<string, string> }>;
+      returnImmediately?: boolean;
+    },
+  ) =>
+    requestJson<ImportExecuteResult>(`/api/v1/courses/${courseId}/import/execute`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   // Schüler: eigene Noten
   getMeineNoten: () =>

@@ -12,6 +12,7 @@ return [
 		['name' => 'course#create', 'url' => '/api/v1/courses', 'verb' => 'POST'],
 		['name' => 'course#updateStudents', 'url' => '/api/v1/courses/{id}/students', 'verb' => 'PUT'],
 		['name' => 'course#updateGradeTypes', 'url' => '/api/v1/courses/{id}/grade-types', 'verb' => 'PUT'],
+		['name' => 'course#updateStudentVisibility', 'url' => '/api/v1/courses/{id}/student-visibility', 'verb' => 'PUT'],
 		['name' => 'course#updateAiPrompt', 'url' => '/api/v1/courses/{id}/ai-prompt', 'verb' => 'PUT'],
 		['name' => 'course#updateTeachers', 'url' => '/api/v1/courses/{id}/teachers', 'verb' => 'PUT'],
 		['name' => 'course#teachers', 'url' => '/api/v1/teachers', 'verb' => 'GET'],
@@ -95,6 +96,20 @@ return [
 		['name' => 'grade#deleteEarlyWarning', 'url' => '/api/v1/early-warnings/{id}', 'verb' => 'DELETE'],
 		['name' => 'grade#export', 'url' => '/api/v1/courses/{id}/grade-export', 'verb' => 'GET'],
 		['name' => 'grade#audit', 'url' => '/api/v1/courses/{id}/grade-audit', 'verb' => 'GET'],
+
+		// Excel-Gesamtexport (.xlsx) & Text-/Datei-Import
+		['name' => 'import_export#exportWorkbook', 'url' => '/api/v1/courses/{id}/export-xlsx', 'verb' => 'GET'],
+		['name' => 'import_export#previewImport', 'url' => '/api/v1/courses/{id}/import/preview', 'verb' => 'POST'],
+		['name' => 'import_export#executeImport', 'url' => '/api/v1/courses/{id}/import/execute', 'verb' => 'POST'],
+
+		// Zwischennoten / Schulnachricht (Snapshots mit Stichtag)
+		['name' => 'grade#snapshots', 'url' => '/api/v1/courses/{id}/snapshots', 'verb' => 'GET'],
+		['name' => 'grade#createSnapshot', 'url' => '/api/v1/courses/{id}/snapshots', 'verb' => 'POST'],
+		['name' => 'grade#updateSnapshot', 'url' => '/api/v1/snapshots/{id}', 'verb' => 'PUT'],
+		['name' => 'grade#deleteSnapshot', 'url' => '/api/v1/snapshots/{id}', 'verb' => 'DELETE'],
+		['name' => 'grade#saveSnapshotEntry', 'url' => '/api/v1/snapshots/{id}/entry', 'verb' => 'PUT'],
+		['name' => 'grade#recalculateSnapshot', 'url' => '/api/v1/snapshots/{id}/recalculate', 'verb' => 'POST'],
+		['name' => 'grade#exportSnapshot', 'url' => '/api/v1/snapshots/{id}/export', 'verb' => 'GET'],
 
 		// Schüler: eigene Noten
 		['name' => 'my_grades#meineNoten', 'url' => '/api/v1/meine-noten', 'verb' => 'GET'],

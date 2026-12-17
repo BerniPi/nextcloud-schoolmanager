@@ -28,6 +28,16 @@ export interface ClassGroup {
 /** Notenarten, die je Kurs angehakt werden (Course::GRADE_TYPES). */
 export type GradeType = 'hausuebungen' | 'mitarbeit' | 'tests' | 'schularbeiten' | 'muendliche_pruefungen' | 'ueberpruefungen';
 
+/** Teilbereiche im Tab „Noten“ der Schüler (je Unterricht freischaltbar). */
+export type StudentVisiblePart =
+  | 'arbeiten'
+  | 'hausuebungen'
+  | 'ueberpruefungen'
+  | 'mitarbeit'
+  | 'teilnoten'
+  | 'notenvorschlag'
+  | 'endnote';
+
 /** Eigene Notenart-Vorlage einer Lehrkraft (Benutzereinstellungen). */
 export interface CustomGradeTypeTemplate {
   id: string;
@@ -56,6 +66,7 @@ export interface Course {
   studentUids?: string[];
   aiPrompt?: string | null;
   gradeTypes: GradeType[];
+  studentVisibleParts?: StudentVisiblePart[];
   /** Zugewiesene eigene Notenarten (Lehrkraft-Vorlagen-Snapshots). */
   customGradeTypes: CustomGradeType[];
   gradeMethod?: GradeMethod;
@@ -484,6 +495,8 @@ export interface EarlyWarningSuggestion {
   shouldWarn: boolean;
   reasons: string[];
   suggestedSemester: number;
+  parentNotice?: string | null;
+  forgottenHomeworkCount?: number;
 }
 
 export interface CourseFinalGradeRow {
@@ -595,12 +608,112 @@ export interface StudentHomeworkGrade {
   comment: string | null;
 }
 
+export interface StudentObservationGrade {
+  observationId: number;
+  title: string;
+  date: string;
+  points: number;
+  maxPoints: number;
+}
+
+export interface StudentParticipationSummary {
+  plus: number;
+  tilde: number;
+  minus: number;
+  score: number | null;
+}
+
+export interface StudentPartAverages {
+  schularbeitenAverage: number | null;
+  testsAverage: number | null;
+  muendlichePruefungenAverage: number | null;
+  customAverages: Array<{ typeKey: string; label: string; average: number }>;
+  participationScore: number | null;
+  observationsScore: number | null;
+  homeworkScore: number | null;
+}
+
+export interface StudentGradeSnapshot {
+  id: number;
+  title: string;
+  cutoffDate: string;
+  grade: number;
+}
+
+export interface GradeSnapshotEntryRow {
+  studentUid: string;
+  displayName: string;
+  email: string | null;
+  suggestedGrade: number | null;
+  suggestedDecimal: string | null;
+  grade: number | null;
+  note: string | null;
+  updatedAt: number | null;
+}
+
+export interface GradeSnapshot {
+  id: number;
+  courseId: number;
+  title: string;
+  cutoffDate: string;
+  visibleToStudents: boolean;
+  createdBy: string;
+  createdAt: number;
+  entries: GradeSnapshotEntryRow[];
+}
+
 export interface StudentCourseGrades {
   courseId: number;
   className: string;
   subject: string;
   schoolYear: string;
+  visibleParts?: StudentVisiblePart[];
   assessments: StudentAssessmentGrade[];
   homework: StudentHomeworkGrade[];
+  observations?: StudentObservationGrade[] | null;
+  participation?: StudentParticipationSummary | null;
+  partAverages?: StudentPartAverages | null;
+  suggestedGrade?: number | null;
   finalGrade: { semester: number; grade: number } | null;
+  snapshots?: StudentGradeSnapshot[];
+}
+
+export type ImportTargetType = 'homework' | 'observations' | 'assessments';
+
+export interface ImportColumnPlan {
+  index: number;
+  header: string;
+  include: boolean;
+  title: string;
+  date: string;
+  maxPoints: number;
+  assessmentType: string;
+  valueMode: 'points' | 'grade';
+  nonEmptyCount: number;
+}
+
+export interface ImportPreviewRow {
+  rowNumber: number;
+  rawLabel: string;
+  studentUid: string | null;
+  studentName: string | null;
+  values: Record<string, string>;
+}
+
+export interface ImportPreviewResponse {
+  sheets: Array<{ index: number; name: string; rowCount: number }>;
+  selectedSheetIndex: number;
+  hasHeaderRow: boolean;
+  roster: Array<{ uid: string; displayName: string }>;
+  columns: ImportColumnPlan[];
+  previewRows: ImportPreviewRow[];
+  matchedCount: number;
+  unmatchedCount: number;
+}
+
+export interface ImportExecuteResult {
+  createdItems: number;
+  updatedItems: number;
+  importedEntries: number;
+  skippedRows: number;
 }

@@ -16,6 +16,8 @@ use OCA\SchoolManager\Db\CourseStudentMapper;
 use OCA\SchoolManager\Db\CourseTeacherMapper;
 use OCA\SchoolManager\Db\EarlyWarningMapper;
 use OCA\SchoolManager\Db\GradeAuditLogMapper;
+use OCA\SchoolManager\Db\GradeSnapshotEntryMapper;
+use OCA\SchoolManager\Db\GradeSnapshotMapper;
 use OCA\SchoolManager\Db\HueEventMapper;
 use OCA\SchoolManager\Db\HueRoundMapper;
 use OCA\SchoolManager\Db\HueSubmissionFileMapper;
@@ -53,6 +55,8 @@ class StudentPrivacyService {
 		private readonly ObservationScoreMapper $observationScoreMapper,
 		private readonly EarlyWarningMapper $earlyWarningMapper,
 		private readonly CourseFinalGradeMapper $courseFinalGradeMapper,
+		private readonly GradeSnapshotMapper $gradeSnapshotMapper,
+		private readonly GradeSnapshotEntryMapper $gradeSnapshotEntryMapper,
 		private readonly GradeAuditLogMapper $gradeAuditLogMapper,
 		private readonly HueFileService $fileService,
 	) {
@@ -114,6 +118,7 @@ class StudentPrivacyService {
 			'observationScores' => $this->fetchRowsByKeys('sm_observation_scores', $keys),
 			'earlyWarnings' => $this->fetchRowsByKeys('sm_early_warnings', $keys),
 			'finalGrades' => $this->fetchRowsByKeys('sm_course_final_grades', $keys),
+			'gradeSnapshots' => $this->fetchRowsByKeys('sm_grade_snapshot_entries', $keys),
 			'gradeAuditLog' => $auditLogs,
 		];
 	}
@@ -162,6 +167,7 @@ class StudentPrivacyService {
 			'sm_observation_scores',
 			'sm_early_warnings',
 			'sm_course_final_grades',
+			'sm_grade_snapshot_entries',
 			'sm_grade_audit_log',
 		];
 		foreach ($tables as $table) {
@@ -258,6 +264,12 @@ class StudentPrivacyService {
 		$this->participationEntryMapper->deleteByCourseId($courseId);
 		$this->earlyWarningMapper->deleteByCourseId($courseId);
 		$this->courseFinalGradeMapper->deleteByCourseId($courseId);
+		$snapshotIds = array_map(
+			static fn($s): int => $s->getId(),
+			$this->gradeSnapshotMapper->findByCourseId($courseId),
+		);
+		$this->gradeSnapshotEntryMapper->deleteBySnapshotIds($snapshotIds);
+		$this->gradeSnapshotMapper->deleteByCourseId($courseId);
 		$this->courseGradeTypeMapper->deleteByCourseId($courseId);
 		$this->gradeAuditLogMapper->deleteByCourseId($courseId);
 		$this->courseTeacherMapper->deleteByCourseId($courseId);

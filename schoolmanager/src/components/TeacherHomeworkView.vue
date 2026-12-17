@@ -681,6 +681,7 @@ function handleAiRulesSaved(course: Course) {
       <NotenModule
         v-else-if="activeModule === 'noten'"
         :course="selectedCourse"
+        @course-updated="emit('courseUpdated', $event)"
       />
 
       <!-- Hausübungen: Round detail view -->

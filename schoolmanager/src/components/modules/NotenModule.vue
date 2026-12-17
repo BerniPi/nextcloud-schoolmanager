@@ -5,7 +5,8 @@ import { parseThreshold } from '../../utils/assessment-grade';
 import { formatDateDe, formatNumber, gradeLabel } from '../../utils/grades';
 import { createSaveQueue, hasBadInput } from '../../utils/save-queue';
 import SaveStatus from './SaveStatus.vue';
-import type { Course, CourseStudentEvaluation, CourseWeights, CustomGradeType, EarlyWarningRow, EvaluationHomework, GradeAuditEntry, GradeEvaluation, GradeMethod, GradeType } from '../../types';
+import CourseImportModal from '../modals/CourseImportModal.vue';
+import type { Course, CourseStudentEvaluation, CourseWeights, CustomGradeType, EarlyWarningRow, EvaluationHomework, GradeAuditEntry, GradeEvaluation, GradeMethod, GradeSnapshot, GradeSnapshotEntryRow, GradeType, ImportExecuteResult, StudentVisiblePart } from '../../types';
 
 interface FinalGradeDraft {
   manualGrade: string;
@@ -15,6 +16,43 @@ interface FinalGradeDraft {
 const props = defineProps<{
   course: Course;
 }>();
+
+const emit = defineEmits<{
+  courseUpdated: [course: Course];
+}>();
+
+const DEFAULT_VISIBLE_PARTS: StudentVisiblePart[] = ['arbeiten', 'hausuebungen', 'endnote'];
+const STUDENT_VISIBILITY_OPTIONS: Array<{ id: StudentVisiblePart; label: string; hint: string }> = [
+  { id: 'arbeiten', label: 'Schularbeiten, Tests & Mündl. Prüfungen', hint: 'Eigene Punkte und Noten (ohne interne Notizen)' },
+  { id: 'hausuebungen', label: 'Zurückgegebene Hausübungen', hint: 'Punkte & Feedback nach der Rückgabe' },
+  { id: 'ueberpruefungen', label: 'Überprüfungen', hint: 'Erreichte Punkte bei Mitarbeitsüberprüfungen' },
+  { id: 'mitarbeit', label: 'Mitarbeit', hint: 'Eigene Bilanz (+ / ~ / −) & Mitarbeit-Score' },
+  { id: 'teilnoten', label: 'Teilnoten / Bereichsschnitte', hint: 'Schnitte je Bereich (z. B. Test Ø, HÜ-Note)' },
+  { id: 'notenvorschlag', label: 'Aktueller Notenvorschlag', hint: 'Gerundete Gesamteinschätzung (1–5)' },
+  { id: 'endnote', label: 'Semester-Endnote', hint: 'Manuell eingetragene Halbjahres- bzw. Jahresnote' },
+];
+const visiblePartsDraft = ref<StudentVisiblePart[]>([...(props.course.studentVisibleParts ?? DEFAULT_VISIBLE_PARTS)]);
+const savingVisibility = ref(false);
+watch(
+  () => props.course.studentVisibleParts,
+  (parts) => {
+    visiblePartsDraft.value = [...(parts ?? DEFAULT_VISIBLE_PARTS)];
+  },
+);
+
+async function saveStudentVisibility() {
+  savingVisibility.value = true;
+  error.value = null;
+  try {
+    const res = await api.updateCourseStudentVisibility(props.course.id, visiblePartsDraft.value);
+    emit('courseUpdated', res.course);
+    successMsg.value = 'Sichtbarkeit für Schüler gespeichert.';
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Sichtbarkeit konnte nicht gespeichert werden.';
+  } finally {
+    savingVisibility.value = false;
+  }
+}
 
 const loading = ref(false);
 const error = ref<string | null>(null);
@@ -146,6 +184,40 @@ const warningModal = reactive({
 });
 const issuingWarning = ref(false);
 
+// Zwischennoten / Schulnachricht (Snapshots mit Stichtag)
+const snapshots = ref<GradeSnapshot[]>([]);
+const activeSnapshotId = ref<number | null>(null);
+const snapshotModalOpen = ref(false);
+const importModalOpen = ref(false);
+const creatingSnapshot = ref(false);
+const snapshotForm = reactive({
+  title: 'Schulnachricht',
+  cutoffDate: new Date().toISOString().slice(0, 10),
+  visibleToStudents: false,
+});
+const snapshotEntryDrafts = reactive<Record<string, { grade: string; note: string }>>({});
+
+const activeSnapshot = computed<GradeSnapshot | null>(
+  () => snapshots.value.find((s) => s.id === activeSnapshotId.value) ?? snapshots.value[0] ?? null,
+);
+
+function syncSnapshotDrafts(snapshot: GradeSnapshot | null) {
+  for (const key of Object.keys(snapshotEntryDrafts)) {
+    delete snapshotEntryDrafts[key];
+  }
+  if (!snapshot) return;
+  for (const entry of snapshot.entries) {
+    snapshotEntryDrafts[entry.studentUid] = {
+      grade: entry.grade !== null ? String(entry.grade) : '',
+      note: entry.note ?? '',
+    };
+  }
+}
+
+watch(activeSnapshot, (snap) => {
+  syncSnapshotDrafts(snap);
+});
+
 watch(
   // Auch neu zugewiesene oder entfernte eigene Notenarten laden die Auswertung neu.
   // Als Text vergleichen, damit ein neu geladenes, gleiches Kursobjekt nicht neu lädt.
@@ -162,11 +234,21 @@ async function load() {
   loading.value = true;
   error.value = null;
   try {
-    const res = await api.getGradeEvaluation(props.course.id);
+    const [res, snapRes] = await Promise.all([
+      api.getGradeEvaluation(props.course.id),
+      api.getGradeSnapshots(props.course.id),
+    ]);
     evaluation.value = res.evaluation;
     gradeLabels.value = res.gradeLabels;
     syncWeightsDraft(res.evaluation);
     initFinalGradeDrafts(res.evaluation);
+    snapshots.value = snapRes.snapshots;
+    if (snapshots.value.length > 0 && !snapshots.value.some((s) => s.id === activeSnapshotId.value)) {
+      activeSnapshotId.value = snapshots.value[0].id;
+    } else if (snapshots.value.length === 0) {
+      activeSnapshotId.value = null;
+    }
+    syncSnapshotDrafts(activeSnapshot.value);
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Noten konnten nicht geladen werden.';
     evaluation.value = null;
@@ -427,6 +509,110 @@ const weightsSum = computed(() => {
   ];
   return values.every((v) => v !== null) ? values.reduce<number>((sum, v) => sum + (v ?? 0), 0) : null;
 });
+
+function openSnapshotModal() {
+  snapshotForm.title = 'Schulnachricht';
+  snapshotForm.cutoffDate = new Date().toISOString().slice(0, 10);
+  snapshotForm.visibleToStudents = false;
+  snapshotModalOpen.value = true;
+}
+
+async function onImported(res: ImportExecuteResult) {
+  importModalOpen.value = false;
+  await load();
+  successMsg.value = `Import abgeschlossen: ${res.importedEntries} Einträge importiert (${res.createdItems} neu angelegt, ${res.updatedItems} aktualisiert).`;
+}
+
+async function createSnapshot() {
+  const title = snapshotForm.title.trim() || 'Schulnachricht';
+  if (!snapshotForm.cutoffDate) {
+    error.value = 'Bitte ein Stichtags-Datum wählen.';
+    return;
+  }
+  creatingSnapshot.value = true;
+  error.value = null;
+  try {
+    const res = await api.createGradeSnapshot(props.course.id, {
+      title,
+      cutoffDate: snapshotForm.cutoffDate,
+      visibleToStudents: snapshotForm.visibleToStudents,
+    });
+    snapshots.value = [res.snapshot, ...snapshots.value];
+    activeSnapshotId.value = res.snapshot.id;
+    syncSnapshotDrafts(res.snapshot);
+    snapshotModalOpen.value = false;
+    successMsg.value = `Zwischennote „${res.snapshot.title}“ angelegt.`;
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Zwischennote konnte nicht angelegt werden.';
+  } finally {
+    creatingSnapshot.value = false;
+  }
+}
+
+async function toggleSnapshotVisibility(snap: GradeSnapshot) {
+  const nextVisible = !snap.visibleToStudents;
+  error.value = null;
+  try {
+    await api.updateGradeSnapshot(snap.id, { visibleToStudents: nextVisible });
+    snap.visibleToStudents = nextVisible;
+    successMsg.value = nextVisible
+      ? `„${snap.title}“ ist nun für Schüler sichtbar.`
+      : `„${snap.title}“ ist für Schüler ausgeblendet.`;
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Sichtbarkeit konnte nicht geändert werden.';
+  }
+}
+
+async function recalculateSnapshot(snap: GradeSnapshot) {
+  error.value = null;
+  try {
+    const res = await api.recalculateGradeSnapshot(snap.id);
+    const idx = snapshots.value.findIndex((s) => s.id === snap.id);
+    if (idx !== -1) {
+      snapshots.value[idx] = res.snapshot;
+    }
+    syncSnapshotDrafts(res.snapshot);
+    successMsg.value = `Vorschläge bis ${formatDateDe(snap.cutoffDate)} aktualisiert.`;
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Neuberechnung fehlgeschlagen.';
+  }
+}
+
+async function deleteSnapshot(snap: GradeSnapshot) {
+  if (!window.confirm(`Zwischennote „${snap.title}“ (${formatDateDe(snap.cutoffDate)}) wirklich löschen?`)) {
+    return;
+  }
+  error.value = null;
+  try {
+    await api.deleteGradeSnapshot(snap.id);
+    snapshots.value = snapshots.value.filter((s) => s.id !== snap.id);
+    activeSnapshotId.value = snapshots.value[0]?.id ?? null;
+    syncSnapshotDrafts(activeSnapshot.value);
+    successMsg.value = `Zwischennote „${snap.title}“ gelöscht.`;
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Zwischennote konnte nicht gelöscht werden.';
+  }
+}
+
+function saveSnapshotEntry(snap: GradeSnapshot, entry: GradeSnapshotEntryRow) {
+  const draft = snapshotEntryDrafts[entry.studentUid];
+  if (!draft) return;
+  const grade = draft.grade === '' ? null : Number(draft.grade);
+  const note = draft.note.trim() || null;
+  if (grade === entry.grade && note === (entry.note ?? null)) {
+    return;
+  }
+  queue.enqueue(entry.displayName, async () => {
+    const res = await api.saveSnapshotEntry(snap.id, {
+      studentUid: entry.studentUid,
+      grade,
+      note,
+    });
+    entry.grade = res.entry.grade;
+    entry.note = res.entry.note;
+    entry.updatedAt = res.entry.updatedAt;
+  });
+}
 </script>
 
 <template>
@@ -445,9 +631,17 @@ const weightsSum = computed(() => {
             Bereiche, für die Daten vorliegen.
           </p>
         </div>
-        <a class="sm-btn sm-btn-sm" :href="api.gradeExportUrl(course.id)">
-          CSV-Export (WebUntis-Format)
-        </a>
+        <div class="sm-flex-gap" style="flex-wrap: wrap">
+          <a class="sm-btn sm-btn-primary sm-btn-sm" :href="api.courseExcelExportUrl(course.id)">
+            Excel-Export (.xlsx)
+          </a>
+          <button type="button" class="sm-btn sm-btn-sm" @click="importModalOpen = true">
+            Import (Text / Excel)
+          </button>
+          <a class="sm-btn sm-btn-sm" :href="api.gradeExportUrl(course.id)">
+            CSV-Export (WebUntis)
+          </a>
+        </div>
       </div>
     </div>
 
@@ -458,7 +652,7 @@ const weightsSum = computed(() => {
 
       <!-- Notentabelle -->
       <div class="sm-card">
-        <h3 style="margin: 0 0 8px; font-size: 16px">Notenvorschlag &amp; Endnoten (Semester {{ evaluation.suggestedSemester }})</h3>
+        <h3 style="margin: 0 0 8px; font-size: 16px">Jahresnote &amp; aktueller Gesamtstand (Semester {{ evaluation.suggestedSemester }})</h3>
         <div v-if="evaluation.students.length === 0" class="sm-muted" style="font-size: 13px">
           Keine Schüler in diesem Unterricht.
         </div>
@@ -557,7 +751,15 @@ const weightsSum = computed(() => {
                   >
                     Vorschlag: ausstellen
                   </button>
-                  <span v-else class="sm-muted">–</span>
+                  <span v-else-if="!student.earlyWarningSuggestion.parentNotice" class="sm-muted">–</span>
+                  <div v-if="student.earlyWarningSuggestion.parentNotice" style="margin-top: 4px">
+                    <span
+                      class="sm-badge sm-badge-late"
+                      :title="student.earlyWarningSuggestion.parentNotice"
+                    >
+                      Eltern informieren ({{ student.earlyWarningSuggestion.forgottenHomeworkCount }} HÜ)
+                    </span>
+                  </div>
                 </td>
                 <td>
                   <select
@@ -590,6 +792,122 @@ const weightsSum = computed(() => {
         </div>
       </div>
 
+      <!-- Zwischennoten / Schulnachricht (mit Stichtag) -->
+      <div class="sm-card">
+        <div class="sm-row-between" style="margin-bottom: 8px">
+          <div>
+            <h3 style="margin: 0 0 2px; font-size: 16px">Zwischennoten / Schulnachricht (mit Stichtag)</h3>
+            <p class="sm-muted" style="margin: 0; font-size: 12px">
+              Friert den Notenstand bis zu einem Stichtag ein (z. B. Semesternote / Schulnachricht), unabhängig von späteren Leistungen.
+            </p>
+          </div>
+          <button type="button" class="sm-btn sm-btn-primary sm-btn-sm" @click="openSnapshotModal">
+            + Neue Zwischennote
+          </button>
+        </div>
+
+        <p v-if="snapshots.length === 0" class="sm-muted" style="margin: 0; font-size: 13px">
+          Noch keine Zwischennoten angelegt.
+        </p>
+
+        <template v-else>
+          <div class="sm-flex-gap" style="flex-wrap: wrap; margin-bottom: 12px">
+            <button
+              v-for="snap in snapshots"
+              :key="snap.id"
+              type="button"
+              :class="['sm-btn', 'sm-btn-sm', activeSnapshot?.id === snap.id ? 'sm-btn-primary' : '']"
+              @click="activeSnapshotId = snap.id"
+            >
+              {{ snap.title }} ({{ formatDateDe(snap.cutoffDate) }})
+              <span v-if="snap.visibleToStudents" style="margin-left: 4px">· sichtbar</span>
+            </button>
+          </div>
+
+          <div v-if="activeSnapshot">
+            <div class="sm-row-between" style="flex-wrap: wrap; gap: 8px; margin-bottom: 10px">
+              <label style="display: flex; align-items: center; gap: 6px; margin: 0; font-weight: normal; cursor: pointer; font-size: 13px">
+                <input
+                  type="checkbox"
+                  :checked="activeSnapshot.visibleToStudents"
+                  @change="toggleSnapshotVisibility(activeSnapshot)"
+                />
+                Für Schüler im Tab „Noten“ sichtbar
+              </label>
+              <div class="sm-flex-gap" style="flex-wrap: wrap">
+                <button
+                  type="button"
+                  class="sm-btn sm-btn-sm"
+                  @click="recalculateSnapshot(activeSnapshot)"
+                >
+                  Vorschlag bis Stichtag neu berechnen
+                </button>
+                <a class="sm-btn sm-btn-sm" :href="api.snapshotExportUrl(activeSnapshot.id)">
+                  CSV-Export
+                </a>
+                <button
+                  type="button"
+                  class="sm-btn sm-btn-danger sm-btn-sm"
+                  @click="deleteSnapshot(activeSnapshot)"
+                >
+                  Löschen
+                </button>
+              </div>
+            </div>
+
+            <div class="sm-table-wrap">
+              <table class="sm-table">
+                <thead>
+                  <tr>
+                    <th>Schüler</th>
+                    <th>Vorschlag bis {{ formatDateDe(activeSnapshot.cutoffDate) }}</th>
+                    <th>Zwischennote</th>
+                    <th>Bemerkung (intern)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="entry in activeSnapshot.entries" :key="entry.studentUid">
+                    <td><strong>{{ entry.displayName }}</strong></td>
+                    <td>
+                      <template v-if="entry.suggestedGrade !== null">
+                        <strong>{{ entry.suggestedGrade }}</strong>
+                        <span class="sm-muted" style="font-size: 12px"> ({{ entry.suggestedDecimal ?? entry.suggestedGrade }})</span>
+                      </template>
+                      <span v-else class="sm-muted">–</span>
+                    </td>
+                    <td>
+                      <select
+                        v-if="snapshotEntryDrafts[entry.studentUid]"
+                        v-model="snapshotEntryDrafts[entry.studentUid].grade"
+                        class="sm-select"
+                        style="min-width: 85px"
+                        @change="saveSnapshotEntry(activeSnapshot, entry)"
+                      >
+                        <option value="">–</option>
+                        <option v-for="n in [1, 2, 3, 4, 5]" :key="n" :value="String(n)">
+                          {{ n }} ({{ gradeLabels[n] ?? '' }})
+                        </option>
+                      </select>
+                    </td>
+                    <td>
+                      <input
+                        v-if="snapshotEntryDrafts[entry.studentUid]"
+                        v-model="snapshotEntryDrafts[entry.studentUid].note"
+                        type="text"
+                        class="sm-input"
+                        placeholder="Interne Notiz"
+                        @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
+                        @blur="saveSnapshotEntry(activeSnapshot, entry)"
+                      />
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </template>
+      </div>
+
       <!-- Frühwarnungen -->
       <details class="sm-card" :open="warningsOpen" @toggle="warningsOpen = ($event.target as HTMLDetailsElement).open">
         <summary style="cursor: pointer">
@@ -601,8 +919,8 @@ const weightsSum = computed(() => {
         <div style="height: 10px"></div>
         <div v-if="activeWarnings.length === 0" class="sm-muted" style="font-size: 13px">
           Keine aktiven Frühwarnungen in diesem Unterricht. Vorschläge erscheinen bei den Schülern, deren Leistung die
-          Frühwarn-Kriterien erfüllt (Schularbeit Note 5, ≥ 2 Tests Note 5, stark negative Mitarbeit, ≥ 3 nicht
-          abgegebene HÜ, Notendurchschnitt ≥ 4,5).
+          Frühwarn-Kriterien erfüllt (Schularbeit Note 5, ≥ 2 Tests Note 5, stark negative Mitarbeit,
+          Notendurchschnitt ≥ 4,5). Bei ≥ 3 nicht gemachten HÜs erscheint direkt in der Tabelle ein Eltern-Info-Hinweis.
         </div>
         <div v-else class="sm-table-wrap">
           <table class="sm-table">
@@ -660,6 +978,33 @@ const weightsSum = computed(() => {
             </tbody>
           </table>
         </div>
+      </details>
+
+      <!-- Sichtbarkeit für Schüler (je Unterricht) -->
+      <details class="sm-card">
+        <summary style="cursor: pointer">
+          <h3 style="display: inline; margin: 0; font-size: 16px">Sichtbarkeit für Schüler (Tab „Noten“)</h3>
+        </summary>
+        <div style="height: 10px"></div>
+        <p class="sm-muted" style="margin: 0 0 10px; font-size: 13px">
+          Lege für diesen Unterricht fest, welche Teilbereiche Schüler in ihrer eigenen Notenübersicht sehen dürfen. Interne Notizen und Frühwarnungen bleiben immer unsichtbar.
+        </p>
+        <div style="display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px">
+          <label
+            v-for="opt in STUDENT_VISIBILITY_OPTIONS"
+            :key="opt.id"
+            style="display: flex; align-items: flex-start; gap: 8px; margin: 0; font-weight: normal; cursor: pointer"
+          >
+            <input v-model="visiblePartsDraft" type="checkbox" :value="opt.id" style="margin-top: 3px" />
+            <span>
+              <strong>{{ opt.label }}</strong>
+              <span class="sm-muted" style="display: block; font-size: 12px">{{ opt.hint }}</span>
+            </span>
+          </label>
+        </div>
+        <button type="button" class="sm-btn sm-btn-primary sm-btn-sm" :disabled="savingVisibility" @click="saveStudentVisibility">
+          {{ savingVisibility ? 'Speichern …' : 'Sichtbarkeit speichern' }}
+        </button>
       </details>
 
       <!-- Gewichtung -->
@@ -779,6 +1124,54 @@ const weightsSum = computed(() => {
             <button type="button" class="sm-btn" @click="warningModal.show = false">Abbrechen</button>
             <button type="submit" class="sm-btn sm-btn-primary" :disabled="issuingWarning">
               {{ issuingWarning ? 'Wird ausgestellt …' : 'Frühwarnung ausstellen' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <CourseImportModal
+      v-if="importModalOpen"
+      :course="course"
+      @close="importModalOpen = false"
+      @imported="onImported"
+    />
+
+    <!-- Modal: Neue Zwischennote anlegen -->
+    <div v-if="snapshotModalOpen" class="sm-modal-backdrop" @click.self="snapshotModalOpen = false">
+      <div class="sm-modal" style="max-width: 440px">
+        <div class="sm-modal-header">
+          <h3 style="margin: 0">Neue Zwischennote / Schulnachricht</h3>
+          <button type="button" class="sm-btn sm-btn-sm" @click="snapshotModalOpen = false">✕</button>
+        </div>
+        <form @submit.prevent="createSnapshot">
+          <div class="sm-field" style="margin-bottom: 10px">
+            <label>Bezeichnung</label>
+            <input
+              v-model="snapshotForm.title"
+              type="text"
+              class="sm-input"
+              placeholder="z. B. Schulnachricht"
+              required
+            />
+          </div>
+          <div class="sm-field" style="margin-bottom: 10px">
+            <label>Stichtag (Leistungen bis einschließlich dieses Datums)</label>
+            <input
+              v-model="snapshotForm.cutoffDate"
+              type="date"
+              class="sm-input"
+              required
+            />
+          </div>
+          <label style="display: flex; align-items: center; gap: 8px; margin-bottom: 14px; font-weight: normal; cursor: pointer">
+            <input v-model="snapshotForm.visibleToStudents" type="checkbox" />
+            Sofort für Schüler im Tab „Noten“ sichtbar machen
+          </label>
+          <div class="sm-flex-gap" style="justify-content: flex-end">
+            <button type="button" class="sm-btn" @click="snapshotModalOpen = false">Abbrechen</button>
+            <button type="submit" class="sm-btn sm-btn-primary" :disabled="creatingSnapshot">
+              {{ creatingSnapshot ? 'Speichere …' : 'Zwischennote anlegen' }}
             </button>
           </div>
         </form>

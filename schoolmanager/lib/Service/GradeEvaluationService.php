@@ -19,6 +19,8 @@ use OCA\SchoolManager\Db\CourseMapper;
 use OCA\SchoolManager\Db\CourseStudentMapper;
 use OCA\SchoolManager\Db\EarlyWarning;
 use OCA\SchoolManager\Db\EarlyWarningMapper;
+use OCA\SchoolManager\Db\GradeSnapshotEntryMapper;
+use OCA\SchoolManager\Db\GradeSnapshotMapper;
 use OCA\SchoolManager\Db\HueSubmissionMapper;
 use OCA\SchoolManager\Db\ObservationMapper;
 use OCA\SchoolManager\Db\ObservationScoreMapper;
@@ -44,6 +46,8 @@ class GradeEvaluationService {
 		private readonly ParticipationEntryMapper $participationEntryMapper,
 		private readonly EarlyWarningMapper $earlyWarningMapper,
 		private readonly CourseFinalGradeMapper $courseFinalGradeMapper,
+		private readonly GradeSnapshotMapper $gradeSnapshotMapper,
+		private readonly GradeSnapshotEntryMapper $gradeSnapshotEntryMapper,
 		private readonly StudentMapper $studentMapper,
 		private readonly StudentService $studentService,
 		private readonly GradingService $gradingService,
@@ -57,7 +61,7 @@ class GradeEvaluationService {
 	 *
 	 * @return array{weights: array{weightSchularbeiten: float, weightTests: float, weightMuendlichePruefungen: float, weightParticipation: float, weightObservations: float, weightHomework: float, customWeights: array<string, float>}, firstSemesterEnd: string, suggestedSemester: int, students: array<int, array<string, mixed>>, earlyWarnings: array<int, array<string, mixed>>}
 	 */
-	public function evaluateCourse(Course $course): array {
+	public function evaluateCourse(Course $course, ?string $cutoffDate = null): array {
 		$courseId = $course->getId();
 		$studentUids = $this->courseStudentMapper->findStudentUidsByCourseId($courseId);
 		$displayNameByUid = [];
@@ -72,6 +76,9 @@ class GradeEvaluationService {
 		$assessmentById = [];
 		$allAssessmentsById = [];
 		foreach ($assessments as $assessment) {
+			if ($cutoffDate !== null && $assessment->getDate() > $cutoffDate) {
+				continue;
+			}
 			$allAssessmentsById[$assessment->getId()] = $assessment;
 			if ($assessment->isCounted()) {
 				$countedAssessmentIds[] = $assessment->getId();
@@ -79,14 +86,20 @@ class GradeEvaluationService {
 			}
 		}
 		$gradeOptions = $course->getGradeOptions();
-		$observationIds = array_map(
-			static fn(object $o): int => (int)$o->getId(),
-			$this->observationMapper->findByCourseId($courseId)
-		);
+		$observationIds = [];
+		foreach ($this->observationMapper->findByCourseId($courseId) as $o) {
+			if ($cutoffDate !== null && $o->getDate() > $cutoffDate) {
+				continue;
+			}
+			$observationIds[] = (int)$o->getId();
+		}
 
 		$hueGradesByStudent = [];
 		$homeworkByStudent = [];
 		foreach ($this->hueSubmissionMapper->findGradedByCourseId($courseId) as $row) {
+			if ($cutoffDate !== null && $row['dueDate'] > $cutoffDate) {
+				continue;
+			}
 			$hueGradesByStudent[$row['studentUid']][] = $row['grade'] / $row['maxPoints'];
 			$homeworkByStudent[$row['studentUid']][] = [
 				'roundId' => $row['roundId'],
@@ -122,7 +135,7 @@ class GradeEvaluationService {
 
 		$students = [];
 		foreach ($studentUids as $studentUid) {
-			$performance = $this->buildPerformance($courseId, $studentUid, $countedAssessmentIds, $observationIds, $hueGradesByStudent, $customWeightByType, $assessmentById, $allAssessmentsById, $gradeOptions);
+			$performance = $this->buildPerformance($courseId, $studentUid, $countedAssessmentIds, $observationIds, $hueGradesByStudent, $customWeightByType, $assessmentById, $allAssessmentsById, $gradeOptions, $cutoffDate);
 			$performance = $this->onlyGradeTypes($performance, $course->getGradeTypeList(), array_keys($customWeightByType));
 			$breakdown = $this->gradingService->calculateGradeSuggestion($performance, $weights, $gradeOptions);
 			$earlyWarning = $this->gradingService->checkEarlyWarningSuggestion($breakdown, $performance, [
@@ -408,50 +421,191 @@ class GradeEvaluationService {
 
 		$result = [];
 		foreach ($courses as $course) {
-			$customLabels = $this->courseGradeTypeMapper->findKeyLabelMap($course->getId());
-			$courseAssessments = $this->assessmentMapper->findByCourseId($course->getId());
+			$courseId = $course->getId();
+			$visible = $course->getStudentVisiblePartList();
+			$show = static fn (string $part): bool => in_array($part, $visible, true);
+
+			$customLabels = $this->courseGradeTypeMapper->findKeyLabelMap($courseId);
+			$courseAssessments = $this->assessmentMapper->findByCourseId($courseId);
 			$titleById = [];
 			foreach ($courseAssessments as $a) {
 				$titleById[$a->getId()] = $a->getTitle();
 			}
+
 			$graded = [];
-			foreach ($courseAssessments as $assessment) {
-				$repeatOfId = $assessment->getRepeatOfId();
-				foreach ($this->assessmentResultMapper->findByAssessmentId($assessment->getId()) as $res) {
-					if ($res->getStudentUid() !== $studentKey) {
+			if ($show('arbeiten')) {
+				foreach ($courseAssessments as $assessment) {
+					$repeatOfId = $assessment->getRepeatOfId();
+					foreach ($this->assessmentResultMapper->findByAssessmentId($assessment->getId()) as $res) {
+						if ($res->getStudentUid() !== $studentKey) {
+							continue;
+						}
+						if ($res->getPoints() === null && $res->getGrade() === null) {
+							continue;
+						}
+						$graded[] = [
+							'assessmentId' => $assessment->getId(),
+							'title' => $assessment->getTitle(),
+							'type' => $assessment->getType(),
+							'typeLabel' => $customLabels[$assessment->getType()] ?? null,
+							'repeatOfTitle' => $repeatOfId !== null ? ($titleById[$repeatOfId] ?? null) : null,
+							'date' => $assessment->getDate(),
+							'maxPoints' => $assessment->getMaxPoints(),
+							'points' => $res->getPoints(),
+							'grade' => $res->getGrade(),
+							'isAbsent' => $res->isAbsent(),
+						];
+					}
+				}
+			}
+
+			$observations = null;
+			if ($show('ueberpruefungen')) {
+				$observations = [];
+				foreach ($this->observationMapper->findByCourseId($courseId) as $obs) {
+					$score = $this->observationScoreMapper->findByObservationStudent($obs->getId(), $studentKey);
+					if ($score === null) {
 						continue;
 					}
-					if ($res->getPoints() === null && $res->getGrade() === null) {
-						continue;
-					}
-					$graded[] = [
-						'assessmentId' => $assessment->getId(),
-						'title' => $assessment->getTitle(),
-						'type' => $assessment->getType(),
-						'typeLabel' => $customLabels[$assessment->getType()] ?? null,
-						'repeatOfTitle' => $repeatOfId !== null ? ($titleById[$repeatOfId] ?? null) : null,
-						'date' => $assessment->getDate(),
-						'maxPoints' => $assessment->getMaxPoints(),
-						'points' => $res->getPoints(),
-						'grade' => $res->getGrade(),
-						'isAbsent' => $res->isAbsent(),
+					$observations[] = [
+						'observationId' => $obs->getId(),
+						'title' => $obs->getTitle(),
+						'date' => $obs->getDate(),
+						'points' => $score->getPoints(),
+						'maxPoints' => $obs->getMaxPoints(),
 					];
 				}
 			}
 
-			$finalRow = $finalByCourse[$course->getId()] ?? null;
+			$participation = null;
+			if ($show('mitarbeit')) {
+				$partTotals = $this->participationEntryMapper->countByCourseStudent($courseId, $studentKey);
+				$participation = [
+					...$partTotals,
+					'score' => $this->gradingService->calculateParticipationScore($partTotals),
+				];
+			}
+
+			$partAverages = null;
+			$suggestedGrade = null;
+			if ($show('teilnoten') || $show('notenvorschlag')) {
+				$countedIds = [];
+				$countedById = [];
+				$allById = [];
+				foreach ($courseAssessments as $a) {
+					$allById[$a->getId()] = $a;
+					if ($a->isCounted()) {
+						$countedIds[] = $a->getId();
+						$countedById[$a->getId()] = $a;
+					}
+				}
+				$obsIds = array_map(
+					static fn (object $o): int => (int)$o->getId(),
+					$this->observationMapper->findByCourseId($courseId),
+				);
+				$hueRatios = [];
+				foreach ($this->hueSubmissionMapper->findGradedByCourseId($courseId) as $hwRow) {
+					if ($hwRow['studentUid'] === $studentKey) {
+						$hueRatios[$studentKey][] = $hwRow['grade'] / $hwRow['maxPoints'];
+					}
+				}
+				$customWeightByType = [];
+				foreach ($this->courseGradeTypeMapper->findByCourseId($courseId) as $customRow) {
+					$customWeightByType[$customRow->getTypeKey()] = (float)$customRow->getWeight();
+				}
+				$weights = [
+					'weightSchularbeiten' => $course->getWeightSchularbeiten(),
+					'weightTests' => $course->getWeightTests(),
+					'weightMuendlichePruefungen' => $course->getWeightMuendlichePruefungen(),
+					'weightParticipation' => $course->getWeightParticipation(),
+					'weightObservations' => $course->getWeightObservations(),
+					'weightHomework' => $course->getWeightHomework(),
+					'customWeights' => $customWeightByType,
+				];
+				$gradeOptions = $course->getGradeOptions();
+				$perf = $this->buildPerformance(
+					$courseId,
+					$studentKey,
+					$countedIds,
+					$obsIds,
+					$hueRatios,
+					$customWeightByType,
+					$countedById,
+					$allById,
+					$gradeOptions,
+				);
+				$perf = $this->onlyGradeTypes($perf, $course->getGradeTypeList(), array_keys($customWeightByType));
+				$breakdown = $this->gradingService->calculateGradeSuggestion($perf, $weights, $gradeOptions);
+
+				if ($show('teilnoten')) {
+					$customAvgList = [];
+					foreach ($breakdown['customAverages'] as $cKey => $cAvg) {
+						if ($cAvg !== null) {
+							$customAvgList[] = [
+								'typeKey' => $cKey,
+								'label' => $customLabels[$cKey] ?? $cKey,
+								'average' => $cAvg,
+							];
+						}
+					}
+					$partAverages = [
+						'schularbeitenAverage' => $breakdown['schularbeitenAverage'],
+						'testsAverage' => $breakdown['testsAverage'],
+						'muendlichePruefungenAverage' => $breakdown['muendlichePruefungenAverage'],
+						'customAverages' => $customAvgList,
+						'participationScore' => $breakdown['participationScore'],
+						'observationsScore' => $breakdown['observationsScore'],
+						'homeworkScore' => $breakdown['homeworkScore'],
+					];
+				}
+				if ($show('notenvorschlag')) {
+					$suggestedGrade = $breakdown['suggestedGrade'];
+				}
+			}
+
+			$finalRow = $finalByCourse[$courseId] ?? null;
+
+			$snapshotsOut = [];
+			$visibleSnapshots = $this->gradeSnapshotMapper->findVisibleByCourseIds([$courseId]);
+			if ($visibleSnapshots !== []) {
+				$snapIds = array_map(static fn($s): int => $s->getId(), $visibleSnapshots);
+				$entryBySnap = [];
+				foreach ($this->gradeSnapshotEntryMapper->findByStudentAndSnapshots($studentKey, $snapIds) as $entry) {
+					$entryBySnap[$entry->getSnapshotId()] = $entry;
+				}
+				foreach ($visibleSnapshots as $snap) {
+					$entry = $entryBySnap[$snap->getId()] ?? null;
+					if ($entry === null || $entry->getGrade() === null) {
+						continue;
+					}
+					$snapshotsOut[] = [
+						'id' => $snap->getId(),
+						'title' => $snap->getTitle(),
+						'cutoffDate' => $snap->getCutoffDate(),
+						'grade' => $entry->getGrade(),
+					];
+				}
+			}
 
 			$result[] = [
-				'courseId' => $course->getId(),
+				'courseId' => $courseId,
 				'className' => $course->getGroupId(),
 				'subject' => $course->getSubject(),
 				'schoolYear' => $course->getSchoolYear(),
+				'visibleParts' => $visible,
 				'assessments' => $graded,
-				'homework' => $this->hueSubmissionMapper->findReturnedByCourseAndStudent($course->getId(), $studentKey),
-				'finalGrade' => $finalRow !== null && $finalRow->getManualGrade() !== null ? [
+				'homework' => $show('hausuebungen')
+					? $this->hueSubmissionMapper->findReturnedByCourseAndStudent($courseId, $studentKey)
+					: [],
+				'observations' => $observations,
+				'participation' => $participation,
+				'partAverages' => $partAverages,
+				'suggestedGrade' => $suggestedGrade,
+				'finalGrade' => ($show('endnote') && $finalRow !== null && $finalRow->getManualGrade() !== null) ? [
 					'semester' => $finalRow->getSemester(),
 					'grade' => $finalRow->getManualGrade(),
 				] : null,
+				'snapshots' => $snapshotsOut,
 			];
 		}
 
@@ -500,7 +654,7 @@ class GradeEvaluationService {
 	 * @param array{gradeMethod: string, fiveBest: float, fiveFloorPercent: float, sixBelowPercent: float} $gradeOptions
 	 * @return array{schularbeitGrades: int[], testGrades: int[], oralGrades: int[], customGrades: array<string, int[]>, participation: array{plus: int, tilde: int, minus: int}, observations: array<int, array{points: float, maxPoints: float}>, homeworkRatios: float[], assessmentItems: array<int, array{area: string, grade: int, decimal: float, percent: float|null}>}
 	 */
-	private function buildPerformance(int $courseId, string $studentUid, array $countedAssessmentIds, array $observationIds, array $hueGradesByStudent, array $customWeightByType, array $assessmentById, array $allAssessmentsById, array $gradeOptions): array {
+	private function buildPerformance(int $courseId, string $studentUid, array $countedAssessmentIds, array $observationIds, array $hueGradesByStudent, array $customWeightByType, array $assessmentById, array $allAssessmentsById, array $gradeOptions, ?string $cutoffDate = null): array {
 		$schularbeitGrades = [];
 		$testGrades = [];
 		$oralGrades = [];
@@ -587,7 +741,9 @@ class GradeEvaluationService {
 			'testGrades' => $testGrades,
 			'oralGrades' => $oralGrades,
 			'customGrades' => $customGrades,
-			'participation' => $this->participationEntryMapper->countByCourseStudent($courseId, $studentUid),
+			'participation' => $cutoffDate !== null
+				? $this->participationEntryMapper->countByCourseStudentUntil($courseId, $studentUid, $cutoffDate)
+				: $this->participationEntryMapper->countByCourseStudent($courseId, $studentUid),
 			'observations' => $this->observationScoreMapper->findScoresByCourseStudent($studentUid, $observationIds),
 			'homeworkRatios' => $hueGradesByStudent[$studentUid] ?? [],
 		];

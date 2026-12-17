@@ -639,12 +639,14 @@ class GradingService {
 	/**
 	 * Frühwarnung gem. § 19 Abs 4 SchUG suggestion. Warn if any applies:
 	 * unrounded average >= threshold, a Schularbeit with 5, >= 2 tests with 5,
-	 * Mitarbeit >= 3 minus and more minus than plus, >= 3 missing HÜ (ratios 0).
+	 * Mitarbeit >= 3 minus and more minus than plus.
+	 * ≥ 3 vergessene HÜs (0 Punkte / nicht gemacht) lösen keine Frühwarnung aus,
+	 * sondern einen Eltern-Info-Hinweis (`parentNotice`).
 	 *
 	 * @param array<string, mixed> $breakdown result of calculateGradeSuggestion()
 	 * @param array{schularbeitGrades: int[], testGrades: int[], participation: array{plus: int, tilde: int, minus: int}, observations: array<int, array{points: float, maxPoints: float}>, homeworkRatios: float[]} $performance
 	 * @param array{currentDate: string, firstSemesterEnd: string, threshold?: float} $context
-	 * @return array{shouldWarn: bool, reasons: string[], suggestedSemester: int}
+	 * @return array{shouldWarn: bool, reasons: string[], suggestedSemester: int, parentNotice: ?string, forgottenHomeworkCount: int}
 	 */
 	public function checkEarlyWarningSuggestion(array $breakdown, array $performance, array $context): array {
 		$threshold = (float)($context['threshold'] ?? 4.5);
@@ -676,16 +678,18 @@ class GradingService {
 			$reasons[] = "Mitarbeit stark negativ ({$p['minus']}x Minus vs. {$p['plus']}x Plus)";
 		}
 
-		// SchoolManager adaptation: HÜ "forgotten" = graded with 0 points in a round.
+		// ≥ 3 HÜs mit 0 Punkten / „nicht gemacht“: Hinweis, dass Eltern informiert werden sollten (keine Frühwarnung).
 		$forgottenHomework = count(array_filter($performance['homeworkRatios'], static fn(float $r): bool => $r <= 0.0));
-		if ($forgottenHomework >= 3) {
-			$reasons[] = $forgottenHomework . ' Hausübungen nicht abgegeben';
-		}
+		$parentNotice = $forgottenHomework >= 3
+			? "{$forgottenHomework} Hausübungen nicht gemacht (0 Punkte) – Eltern sollten informiert werden"
+			: null;
 
 		return [
 			'shouldWarn' => $reasons !== [],
 			'reasons' => $reasons,
 			'suggestedSemester' => $semester,
+			'parentNotice' => $parentNotice,
+			'forgottenHomeworkCount' => $forgottenHomework,
 		];
 	}
 
