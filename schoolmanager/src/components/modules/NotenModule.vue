@@ -643,9 +643,6 @@ function saveSnapshotEntry(snap: GradeSnapshot, entry: GradeSnapshotEntryRow) {
           <button type="button" class="sm-btn sm-btn-sm" @click="importModalOpen = true">
             Import (Text / Excel)
           </button>
-          <a class="sm-btn sm-btn-sm" :href="api.gradeExportUrl(course.id)">
-            CSV-Export (WebUntis)
-          </a>
         </div>
       </div>
     </div>
@@ -794,6 +791,14 @@ function saveSnapshotEntry(snap: GradeSnapshot, entry: GradeSnapshotEntryRow) {
               </tr>
             </tbody>
           </table>
+        </div>
+        <div v-if="evaluation.students.length > 0" class="sm-row-between" style="margin-top: 10px; gap: 8px; flex-wrap: wrap">
+          <span class="sm-muted" style="font-size: 12px">
+            Notenvorschlag und Endnote je Schüler als CSV zur Übernahme in WebUntis.
+          </span>
+          <a class="sm-btn sm-btn-sm" :href="api.gradeExportUrl(course.id)">
+            CSV-Export (WebUntis)
+          </a>
         </div>
       </div>
 
