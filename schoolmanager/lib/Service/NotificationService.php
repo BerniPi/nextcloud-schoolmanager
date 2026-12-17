@@ -58,7 +58,15 @@ class NotificationService {
 		$this->notificationManager->notify($notification);
 	}
 
-	public function notifySubmissionGraded(Course $course, HueRound $round, string $studentKey, ?int $grade): void {
+	/**
+	 * Punkte ohne überflüssige Nachkommastellen (2 → „2“, 1.5 → „1.5“).
+	 */
+	private static function formatPoints(float $points): string {
+		$text = number_format(round($points, 2), 2, '.', '');
+		return rtrim(rtrim($text, '0'), '.');
+	}
+
+	public function notifySubmissionGraded(Course $course, HueRound $round, string $studentKey, ?float $grade): void {
 		$ncUid = $this->studentService->resolveNotificationUid($studentKey);
 		if ($ncUid === null) {
 			return;
@@ -72,8 +80,8 @@ class NotificationService {
 			->setSubject('hue_graded', [
 				'subject' => $course->getSubject(),
 				'title' => $round->getTitle(),
-				'grade' => $grade !== null ? (string)$grade : '',
-				'maxPoints' => (string)$round->getMaxPoints(),
+				'grade' => $grade !== null ? self::formatPoints($grade) : '',
+				'maxPoints' => self::formatPoints($round->getMaxPoints()),
 			]);
 		$this->notificationManager->notify($notification);
 	}

@@ -25,6 +25,10 @@
 #   - assessment files     -> Upload/Download/Löschen (Migration 0020), Schüler 403
 #   - Wiederholungen       -> repeat_of_id (Migration 0018), keine Wiederholung einer
 #                             Wiederholung, bessere Note zählt
+#   - HÜ-Kommapunkte       -> Migration 0023, Zurückgeben inkl. Benachrichtigung
+#   - Änderungsprotokoll   -> Migration 0021 (assessment#audit, grade#audit)
+#   - Teamteaching         -> Migration 0024, Co-Lehrkraft-Rechte + 403-Negativtests
+#   - Löschen              -> Unterricht mit Abgabe, DSGVO-Export + endgültiges Löschen
 #   - Hue API auth         -> x-hue-api-key handling (valid + invalid)
 #   - student linking      -> no account takeover via changed e-mail address
 #   - role checks          -> teacher/student/admin permissions (403 negatives)
@@ -779,6 +783,119 @@ expect_json "[.. | objects | select(.title? == \"CI Punktetest\" and .grade? == 
 code=$(req GET "$APP_URL/api/v1/rounds/$ROUND_ID" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Schüler: Hausübung nach dem Import"
 expect_json '.round.mySubmission.grade == 2' "Schüler sieht seine Hausübungsbewertung weiterhin"
+
+# ------------------------------- HÜ-Dezimalpunkte (Migration 0023)
+# Kommapunkte müssen bis in die Benachrichtigung durchgehen: notifySubmissionGraded()
+# erwartete eine ganze Zahl -> Zurückgeben lieferte 500.
+JAR="$TEACHER_JAR"
+TOKEN="$TEACHER_TOKEN"
+code=$(req POST "$APP_URL/api/v1/rounds" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "courseId=$COURSE_ID" \
+	--data-urlencode "title=CI HÜ Kommapunkte" \
+	--data-urlencode "dueDate=$DUE_FUTURE" \
+	--data-urlencode "maxPoints=1,5")
+expect 201 "$code" "Lehrkraft: HÜ mit 1,5 Maximalpunkten anlegen"
+DEC_ROUND_ID="$(jq -r '.round.id // empty' "$BODY")"
+[ -n "$DEC_ROUND_ID" ] || fail "ID der HÜ mit Kommapunkten nicht in der Antwort gefunden"
+code=$(post_json "$APP_URL/api/v1/rounds/$DEC_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_USER\",\"grade\":2}")
+expect 400 "$code" "Lehrkraft: mehr als 1,5 Punkte abgelehnt"
+code=$(post_json "$APP_URL/api/v1/rounds/$DEC_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_USER\",\"grade\":\"1,5\"}")
+expect 200 "$code" "Lehrkraft: 1,5 Punkte eintragen"
+expect_json '.submission.grade == 1.5' "Lehrkraft: Kommapunkte gespeichert"
+DEC_SUB_ID="$(jq -r '.submission.submissionId // empty' "$BODY")"
+code=$(post_json "$APP_URL/api/v1/submissions/$DEC_SUB_ID/return" "{}")
+expect 200 "$code" "Lehrkraft: HÜ mit Kommapunkten zurückgeben"
+code=$(post_json "$APP_URL/api/v1/rounds/$DEC_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_USER\",\"grade\":1}")
+expect 200 "$code" "Lehrkraft: zurückgegebene Kommapunkte-HÜ neu bewerten (Benachrichtigung)"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/rounds/matrix" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: HÜ-Tabelle mit Kommapunkten"
+expect_json "[.rounds[] | select(.id == $DEC_ROUND_ID) | .maxPoints] == [1.5]" "Lehrkraft: Maximalpunkte 1,5 in der Tabelle"
+
+# ------------------------------------ Noten-Änderungsprotokoll (Migration 0021)
+code=$(req GET "$APP_URL/api/v1/assessments/$POINT_ID/audit" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Protokoll einer Arbeit"
+expect_json '.entries | length >= 1' "Lehrkraft: Bewertung wurde protokolliert"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-audit" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Protokoll des Unterrichts"
+expect_json '.entries | length >= 1' "Lehrkraft: Unterrichtsprotokoll enthält Einträge"
+
+# -------------------------------------------- Teamteaching (Migration 0024)
+code=$(req POST "$OCS_USERS?format=json" -u "$ADMIN_USER:$ADMIN_PASS" -H "OCS-APIRequest: true" \
+	--data-urlencode "userid=ci-colehrer" --data-urlencode "password=$LINK_PASS" --data-urlencode "groups[]=lehrer")
+expect 200 "$code" "Admin: Co-Lehrkraft anlegen"
+code=$(req GET "$APP_URL/api/v1/teachers" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Lehrkräfteliste"
+expect_json '[.teachers[] | select(.uid == "ci-colehrer")] | length == 1' "Lehrkraft: Co-Lehrkraft in der Liste"
+code=$(req PUT "$APP_URL/api/v1/courses/$COURSE_ID/teachers" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "coTeacherUids[]=ci-colehrer")
+expect 200 "$code" "Lehrkraft: Co-Lehrkraft zuweisen"
+expect_json '.course.coTeacherUids == ["ci-colehrer"]' "Lehrkraft: Co-Lehrkraft gespeichert"
+
+login_as ci-colehrer "$LINK_PASS" "$WORKDIR/colehrer.cookies"
+code=$(req GET "$APP_URL/api/v1/courses" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Co-Lehrkraft: Kursliste"
+expect_json "[.courses[] | select(.id == $COURSE_ID)] | length == 1" "Co-Lehrkraft sieht den Unterricht"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-evaluation" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Co-Lehrkraft: Noten des Unterrichts"
+code=$(req PUT "$APP_URL/api/v1/courses/$COURSE_ID/teachers" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "coTeacherUids[]=ci-colehrer")
+expect 403 "$code" "Co-Lehrkraft: Lehrkräfte zuweisen verweigert (403)"
+code=$(req DELETE "$APP_URL/api/v1/courses/$COURSE_ID" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 403 "$code" "Co-Lehrkraft: Unterricht löschen verweigert (403)"
+
+# ------------------------------- Unterricht mit Abgabe löschen (purgeCourse)
+# Rief eine nicht existierende Mapper-Methode auf -> Fatal Error nach den ersten
+# gelöschten Dateien, sobald eine Runde eine Abgabe hatte.
+JAR="$TEACHER_JAR"
+TOKEN="$TEACHER_TOKEN"
+code=$(req POST "$APP_URL/api/v1/courses" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "className=$CLASS_NAME" \
+	--data-urlencode "subject=Löschtest" \
+	--data-urlencode "schoolYear=2026/27" \
+	--data-urlencode "studentUids[]=ci-opfer")
+expect 201 "$code" "Lehrkraft: Unterricht zum Löschen anlegen"
+DEL_COURSE_ID="$(jq -r '.course.id // empty' "$BODY")"
+code=$(req POST "$APP_URL/api/v1/rounds" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "courseId=$DEL_COURSE_ID" \
+	--data-urlencode "title=CI HÜ Löschtest" \
+	--data-urlencode "dueDate=$DUE_FUTURE")
+expect 201 "$code" "Lehrkraft: HÜ im Löschtest-Unterricht anlegen"
+DEL_ROUND_ID="$(jq -r '.round.id // empty' "$BODY")"
+
+login_as ci-opfer "$LINK_PASS" "$WORKDIR/opfer.cookies"
+code=$(req POST "$APP_URL/api/v1/rounds/$DEL_ROUND_ID/upload" -b "$JAR" -H "requesttoken: $TOKEN" \
+	-F "files[]=@$WORKDIR/abgabe.txt;type=text/plain")
+expect 200 "$code" "Schüler: Abgabe im Löschtest-Unterricht"
+
+JAR="$TEACHER_JAR"
+TOKEN="$TEACHER_TOKEN"
+code=$(req DELETE "$APP_URL/api/v1/courses/$DEL_COURSE_ID" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Unterricht mit Abgabe löschen"
+code=$(req GET "$APP_URL/api/v1/courses" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Kursliste nach dem Löschen"
+expect_json "[.courses[] | select(.id == $DEL_COURSE_ID)] | length == 0" "Gelöschter Unterricht ist weg"
+
+# ----------------------------- DSGVO: Auskunft + endgültiges Löschen (Admin)
+code=$(req GET "$APP_URL/api/v1/students" -b "$ADMIN_JAR" -H "requesttoken: $ADMIN_TOKEN")
+expect 200 "$code" "Admin: Schülerliste für DSGVO-Tests"
+MAIN_STUDENT_ID="$(jq -r ".students[] | select(.email == \"$STUDENT_MAIL\") | .id" "$BODY")"
+[ -n "$MAIN_STUDENT_ID" ] || fail "Schüler-ID für $STUDENT_MAIL nicht gefunden"
+
+code=$(req GET "$APP_URL/api/v1/students/$MAIN_STUDENT_ID/export" -b "$TEACHER_JAR" -H "requesttoken: $TEACHER_TOKEN")
+expect 403 "$code" "Lehrkraft: DSGVO-Export verweigert (403)"
+code=$(req GET "$APP_URL/api/v1/students/$MAIN_STUDENT_ID/export" -b "$ADMIN_JAR" -H "requesttoken: $ADMIN_TOKEN")
+expect 200 "$code" "Admin: DSGVO-Auskunft exportieren"
+expect_json '(.homeworkSubmissions | length >= 1) and (.assessmentResults | length >= 1)' "Admin: Auskunft enthält Abgaben und Noten"
+
+# Endgültig löschen: Schüler mit Abgabe-Dateien (gleicher Absturzpfad wie oben).
+code=$(req DELETE "$APP_URL/api/v1/students/$MAIN_STUDENT_ID/purge" -b "$TEACHER_JAR" -H "requesttoken: $TEACHER_TOKEN")
+expect 403 "$code" "Lehrkraft: Schüler endgültig löschen verweigert (403)"
+code=$(req DELETE "$APP_URL/api/v1/students/$MAIN_STUDENT_ID/purge" -b "$ADMIN_JAR" -H "requesttoken: $ADMIN_TOKEN")
+expect 200 "$code" "Admin: Schüler mit Abgaben endgültig löschen"
+expect_json '.deletedFiles >= 1' "Admin: Abgabe-Dateien wurden mitgelöscht"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/rounds/matrix" -b "$TEACHER_JAR" -H "requesttoken: $TEACHER_TOKEN")
+expect 200 "$code" "Lehrkraft: HÜ-Tabelle nach dem Löschen des Schülers"
+expect_json '.students | length == 0' "Gelöschter Schüler ist nicht mehr im Unterricht"
 
 echo "======================================================"
 echo " Alle $PASSED Prüfungen bestanden."

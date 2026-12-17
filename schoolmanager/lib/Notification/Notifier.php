@@ -65,9 +65,11 @@ class Notifier implements INotifier {
 				$subject = (string)($params['subject'] ?? '');
 				$title = (string)($params['title'] ?? '');
 				$grade = (string)($params['grade'] ?? '');
-				$maxPoints = (int)($params['maxPoints'] ?? 2);
+				// Punkte können Dezimalwerte sein (z. B. „1,5“); ältere Benachrichtigungen tragen ganze Zahlen.
+				$maxPointsRaw = str_replace(',', '.', (string)($params['maxPoints'] ?? '2'));
+				$maxPoints = is_numeric($maxPointsRaw) ? (float)$maxPointsRaw : 2.0;
 				$header = ($maxPoints > 0 && $grade !== '')
-					? sprintf('Hausübung bewertet (%s): %s/%d Punkte', $subject, $grade, $maxPoints)
+					? sprintf('Hausübung bewertet (%s): %s/%s Punkte', $subject, str_replace('.', ',', $grade), str_replace('.', ',', (string)($params['maxPoints'] ?? '2')))
 					: sprintf('Hausübung zurückgegeben (%s)', $subject);
 				$notification
 					->setParsedSubject($header)

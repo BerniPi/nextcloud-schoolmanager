@@ -144,7 +144,7 @@ class StudentPrivacyService {
 				$deletedFiles++;
 			}
 			$this->submissionFileMapper->deleteBySubmissionId($subId);
-			$this->eventMapper->deleteBySubmissionId($subId);
+			// HÜ-Ereignisse hängen an Runde + Schüler und werden unten über student_uid gelöscht.
 			if (!empty($subRow['file_path'])) {
 				$this->fileService->deleteFile((string)$subRow['file_path'], isset($subRow['file_id']) ? (int)$subRow['file_id'] : null);
 				$deletedFiles++;
@@ -230,12 +230,12 @@ class StudentPrivacyService {
 					$this->fileService->deleteFile($f->getFilePath(), $f->getFileId());
 				}
 				$this->submissionFileMapper->deleteBySubmissionId($sub->getId());
-				$this->eventMapper->deleteBySubmissionId($sub->getId());
 				$this->fileService->deleteFile($sub->getFilePath(), $sub->getFileId());
 			}
 			$this->fileService->deleteFile($round->getAngabeFilePath(), $round->getAngabeFileId());
 			$this->fileService->deleteFile($round->getSolutionFilePath(), $round->getSolutionFileId());
 			$this->submissionMapper->deleteByRoundId($round->getId());
+			$this->eventMapper->deleteByRoundId($round->getId());
 			$this->fileService->deleteRoundFiles($round->getId());
 			$this->roundMapper->delete($round);
 		}
