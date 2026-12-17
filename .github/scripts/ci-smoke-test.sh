@@ -797,15 +797,21 @@ code=$(req POST "$APP_URL/api/v1/rounds" -b "$JAR" -H "requesttoken: $TOKEN" \
 expect 201 "$code" "Lehrkraft: HÜ mit 1,5 Maximalpunkten anlegen"
 DEC_ROUND_ID="$(jq -r '.round.id // empty' "$BODY")"
 [ -n "$DEC_ROUND_ID" ] || fail "ID der HÜ mit Kommapunkten nicht in der Antwort gefunden"
-code=$(post_json "$APP_URL/api/v1/rounds/$DEC_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_USER\",\"grade\":2}")
+# Nach dem CSV-Import gilt der Schülerschlüssel s:<id>, nicht mehr die Nextcloud-UID.
+code=$(req GET "$APP_URL/api/v1/courses" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Schülerschlüssel nach dem Import ermitteln"
+STUDENT_KEY="$(jq -r ".courses[] | select(.id == $COURSE_ID) | .studentUids[0] // empty" "$BODY")"
+[ -n "$STUDENT_KEY" ] || fail "Schülerschlüssel im Unterricht nicht gefunden"
+code=$(post_json "$APP_URL/api/v1/rounds/$DEC_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_KEY\",\"grade\":2}")
 expect 400 "$code" "Lehrkraft: mehr als 1,5 Punkte abgelehnt"
-code=$(post_json "$APP_URL/api/v1/rounds/$DEC_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_USER\",\"grade\":\"1,5\"}")
+expect_json '.error | test("Punkte")' "Lehrkraft: Ablehnung wegen der Punkte"
+code=$(post_json "$APP_URL/api/v1/rounds/$DEC_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_KEY\",\"grade\":\"1,5\"}")
 expect 200 "$code" "Lehrkraft: 1,5 Punkte eintragen"
 expect_json '.submission.grade == 1.5' "Lehrkraft: Kommapunkte gespeichert"
 DEC_SUB_ID="$(jq -r '.submission.submissionId // empty' "$BODY")"
 code=$(post_json "$APP_URL/api/v1/submissions/$DEC_SUB_ID/return" "{}")
 expect 200 "$code" "Lehrkraft: HÜ mit Kommapunkten zurückgeben"
-code=$(post_json "$APP_URL/api/v1/rounds/$DEC_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_USER\",\"grade\":1}")
+code=$(post_json "$APP_URL/api/v1/rounds/$DEC_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_KEY\",\"grade\":1}")
 expect 200 "$code" "Lehrkraft: zurückgegebene Kommapunkte-HÜ neu bewerten (Benachrichtigung)"
 code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/rounds/matrix" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: HÜ-Tabelle mit Kommapunkten"
