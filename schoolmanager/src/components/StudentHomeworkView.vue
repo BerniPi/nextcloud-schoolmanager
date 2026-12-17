@@ -139,6 +139,13 @@ const loadingGrades = ref(false);
 const gradesError = ref<string | null>(null);
 const gradeCourses = ref<StudentCourseGrades[]>([]);
 let gradesLoaded = false;
+/** Noten-Ansicht: ausgewählter Unterricht in der Seitenleiste ('all' = alle). */
+const gradeCourseFilter = ref<number | 'all'>('all');
+const visibleGradeCourses = computed(() => {
+  if (gradeCourseFilter.value === 'all') return gradeCourses.value;
+  const selected = gradeCourses.value.filter((c) => c.courseId === gradeCourseFilter.value);
+  return selected.length > 0 ? selected : gradeCourses.value;
+});
 
 function switchStudentView(view: 'hausuebungen' | 'noten') {
   studentView.value = view;
@@ -171,14 +178,24 @@ const counts = computed(() => {
   let open = 0;
   let submitted = 0;
   let graded = 0;
+  let all = 0;
   for (const r of rounds.value) {
+    if (subjectFilter.value !== 'all' && r.courseSubject !== subjectFilter.value) continue;
+    all++;
     const st = getStudentRoundStatus(r);
     if (st === 'graded') graded++;
     else if (st === 'submitted' || st === 'late') submitted++;
     else open++;
   }
-  return { open, submitted, graded, all: rounds.value.length };
+  return { open, submitted, graded, all };
 });
+
+const statusTabs = computed(() => [
+  { id: 'open' as const, label: 'Offen', count: counts.value.open },
+  { id: 'submitted' as const, label: 'Abgegeben', count: counts.value.submitted },
+  { id: 'graded' as const, label: 'Bewertet', count: counts.value.graded },
+  { id: 'all' as const, label: 'Alle', count: counts.value.all },
+]);
 
 const filteredRounds = computed(() => {
   return rounds.value.filter((r) => {
@@ -579,46 +596,32 @@ function onDrop(round: HueRound, event: DragEvent) {
         </button>
       </div>
 
-      <div v-if="studentView === 'hausuebungen'" class="sm-nav-section">
+      <div v-if="studentView === 'noten'" class="sm-nav-section">
         <div class="sm-nav-section-header">
-          <span class="sm-nav-section-title">Hausübungen</span>
+          <span class="sm-nav-section-title">Unterrichte</span>
         </div>
         <button
           type="button"
           class="sm-nav-item"
-          :class="{ active: filter === 'open' }"
-          @click="filter = 'open'; sidebarOpen = false"
+          :class="{ active: gradeCourseFilter === 'all' }"
+          @click="gradeCourseFilter = 'all'; sidebarOpen = false"
         >
-          <span class="sm-nav-item-label">Offen</span>
-          <span class="sm-nav-count">{{ counts.open }}</span>
+          <span class="sm-nav-item-label">Alle Unterrichte</span>
+          <span class="sm-nav-count">{{ gradeCourses.length }}</span>
         </button>
         <button
+          v-for="gc in gradeCourses"
+          :key="gc.courseId"
           type="button"
           class="sm-nav-item"
-          :class="{ active: filter === 'submitted' }"
-          @click="filter = 'submitted'; sidebarOpen = false"
+          :class="{ active: gradeCourseFilter === gc.courseId }"
+          @click="gradeCourseFilter = gc.courseId; sidebarOpen = false"
         >
-          <span class="sm-nav-item-label">Abgegeben</span>
-          <span class="sm-nav-count">{{ counts.submitted }}</span>
+          <span class="sm-nav-item-label">{{ gc.className }} · {{ gc.subject }}</span>
         </button>
-        <button
-          type="button"
-          class="sm-nav-item"
-          :class="{ active: filter === 'graded' }"
-          @click="filter = 'graded'; sidebarOpen = false"
-        >
-          <span class="sm-nav-item-label">Bewertet</span>
-          <span class="sm-nav-count">{{ counts.graded }}</span>
-        </button>
-        <button
-          type="button"
-          class="sm-nav-item"
-          :class="{ active: filter === 'all' }"
-          @click="filter = 'all'; sidebarOpen = false"
-        >
-          <span class="sm-nav-item-label">Alle</span>
-          <span class="sm-nav-count">{{ counts.all }}</span>
-        </button>
+        <div v-if="!loadingGrades && gradeCourses.length === 0" class="sm-muted" style="font-size: 12px; padding: 4px 10px">
+          Noch keine Unterrichte.
+        </div>
       </div>
 
       <div v-if="studentView === 'hausuebungen' && subjects.length > 0" class="sm-nav-section">
@@ -649,12 +652,12 @@ function onDrop(round: HueRound, event: DragEvent) {
     <main class="sm-main">
       <div class="sm-mobile-bar">
         <button
-          v-if="studentView === 'hausuebungen'"
+          v-if="studentView === 'noten' || subjects.length > 0"
           type="button"
           class="sm-btn sm-btn-sm"
           @click="sidebarOpen = !sidebarOpen"
         >
-          ☰ Filter
+          ☰ {{ studentView === 'noten' ? 'Unterrichte' : 'Fächer' }}
         </button>
         <strong>{{ studentView === 'noten' ? 'Noten' : 'Hausübungen' }}</strong>
       </div>
@@ -679,6 +682,22 @@ function onDrop(round: HueRound, event: DragEvent) {
       </div>
 
       <template v-if="studentView === 'hausuebungen'">
+        <div class="sm-course-tabs sm-sub-tabs" role="tablist" aria-label="Status der Hausübungen">
+          <button
+            v-for="tab in statusTabs"
+            :key="tab.id"
+            type="button"
+            role="tab"
+            class="sm-course-tab"
+            :class="{ active: filter === tab.id }"
+            :aria-selected="filter === tab.id"
+            @click="filter = tab.id"
+          >
+            {{ tab.label }}
+            <span class="sm-tab-count">{{ tab.count }}</span>
+          </button>
+        </div>
+
         <div v-if="error" class="sm-alert sm-alert-error">{{ error }}</div>
         <div v-if="successMsg" class="sm-alert sm-alert-success">{{ successMsg }}</div>
 
@@ -1051,7 +1070,7 @@ function onDrop(round: HueRound, event: DragEvent) {
       <!-- Noten-Ansicht: eigene bewertete Arbeiten + Endnote je Kurs -->
       <StudentGradesModule
         v-else
-        :courses="gradeCourses"
+        :courses="visibleGradeCourses"
         :loading="loadingGrades"
         :error="gradesError"
       />

@@ -238,6 +238,37 @@
   border-bottom-color: var(--sm-primary);
 }
 
+/* Zweite Reiterzeile (z. B. Status der Hausübungen in der Schüleransicht) */
+.sm-course-tabs.sm-sub-tabs {
+  margin-top: -8px;
+  margin-bottom: 14px;
+}
+
+#schoolmanager-app .sm-sub-tabs .sm-course-tab {
+  padding: 6px 12px;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sm-tab-count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--sm-bg-hover);
+  color: var(--sm-text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+#schoolmanager-app .sm-course-tab.active .sm-tab-count {
+  background: var(--sm-primary);
+  color: #fff;
+}
+
 #schoolmanager-app .sm-btn {
   display: inline-flex;
   align-items: center;
