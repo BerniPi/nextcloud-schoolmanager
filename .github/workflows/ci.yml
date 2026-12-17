@@ -133,10 +133,9 @@ jobs:
           docker logs --tail 100 "$NC_CONTAINER" >&2
           exit 1
 
-      # app:enable führt alle Migrationen 0001-0013 aus - damit ist dies die
-      # erste reale Ausführung von Version0012 + Version0013 (bisher nie auf
-      # einer echten Instanz getestet, siehe AGENTS.md).
-      - name: App aktivieren (Migrationen 0001-0013 laufen)
+      # app:enable führt die zusammengefasste Migration Version0025 aus
+      # (vollständiges Schema, siehe AGENTS.md) - frische Installation.
+      - name: App aktivieren (Migration Version0025 legt das Schema an)
         run: |
           docker exec -u www-data "$NC_CONTAINER" php occ app:enable schoolmanager
           docker exec -u www-data "$NC_CONTAINER" php occ app:list | grep -i schoolmanager
