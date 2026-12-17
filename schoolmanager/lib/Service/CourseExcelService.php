@@ -15,6 +15,7 @@ use OCA\SchoolManager\Db\CourseGradeTypeMapper;
 use OCA\SchoolManager\Db\CourseStudentMapper;
 use OCA\SchoolManager\Db\GradeSnapshotEntryMapper;
 use OCA\SchoolManager\Db\GradeSnapshotMapper;
+use OCA\SchoolManager\Db\HueEventMapper;
 use OCA\SchoolManager\Db\HueRound;
 use OCA\SchoolManager\Db\HueRoundMapper;
 use OCA\SchoolManager\Db\HueSubmission;
@@ -26,6 +27,7 @@ use OCA\SchoolManager\Db\ObservationScoreMapper;
 use OCA\SchoolManager\Db\ParticipationEntry;
 use OCA\SchoolManager\Db\ParticipationEntryMapper;
 use OCA\SchoolManager\Db\StudentMapper;
+use OCP\IUserManager;
 use RuntimeException;
 
 /**
@@ -56,6 +58,9 @@ class CourseExcelService {
 		private readonly StudentMapper $studentMapper,
 		private readonly GradingService $gradingService,
 		private readonly GradeAuditService $gradeAuditService,
+		private readonly HueEventMapper $hueEventMapper,
+		private readonly NotificationService $notificationService,
+		private readonly IUserManager $userManager,
 	) {
 	}
 
@@ -251,15 +256,18 @@ class CourseExcelService {
 			$notDoneCount = 0;
 			foreach ($rounds as $r) {
 				$sub = $subByRoundStudent[$r->getId()][$uid] ?? null;
-				if ($sub === null || $sub->getGrade() === null) {
+				if ($sub === null) {
 					$row[] = null;
 					continue;
 				}
-				if ($sub->isNotDone()) {
+				if ((float)$r->getMaxPoints() <= 0) {
+					// HÜ ohne Punkte: abgehakt = bewertet ohne Punkte (grade bleibt NULL).
+					$row[] = $sub->getGradedAt() !== null ? '✓' : null;
+				} elseif ($sub->getGrade() === null) {
+					$row[] = null;
+				} elseif ((int)$sub->getNotDone() === 1) {
 					$row[] = 'x';
 					$notDoneCount++;
-				} elseif ((float)$r->getMaxPoints() <= 0) {
-					$row[] = '✓';
 				} else {
 					$pts = (float)$sub->getGrade();
 					$row[] = $pts;
@@ -502,7 +510,9 @@ class CourseExcelService {
 		$courseId = $course->getId();
 		$enrolledMap = array_flip($this->courseStudentMapper->findStudentUidsByCourseId($courseId));
 		$validAssessmentTypes = $this->allowedAssessmentTypes($courseId);
-		$now = time();
+		// Zeitstempel der App sind Millisekunden (wie microtime(true) * 1000 in den Controllern).
+		$now = (int)(microtime(true) * 1000);
+		$actorName = $this->userManager->get($actorUid)?->getDisplayName() ?: $actorUid;
 
 		$createdItems = 0;
 		$updatedItems = 0;
@@ -541,7 +551,7 @@ class CourseExcelService {
 					if ($rawVal === '') {
 						continue;
 					}
-					if ($this->upsertHomeworkEntry($round, $uid, $rawVal, $now, $returnImmediately)) {
+					if ($this->upsertHomeworkEntry($course, $round, $uid, $actorUid, $actorName, $rawVal, $now, $returnImmediately)) {
 						$importedEntries++;
 					}
 				}
@@ -549,7 +559,7 @@ class CourseExcelService {
 				if ($maxPoints <= 0) {
 					$maxPoints = 10.0;
 				}
-				[$obs, $isNew] = $this->findOrCreateObservation($courseId, $actorUid, $title, $date, $maxPoints, $now);
+				[$obs, $isNew] = $this->findOrCreateObservation($courseId, $title, $date, $maxPoints, $now);
 				$isNew ? $createdItems++ : $updatedItems++;
 
 				foreach ($rows as $row) {
@@ -562,18 +572,19 @@ class CourseExcelService {
 					if ($pts === null) {
 						continue;
 					}
-					$pts = round(max(0.0, $pts), 2);
+					$pts = round($pts, 2);
+					if ($pts < 0 || $pts > (float)$obs->getMaxPoints()) {
+						continue;
+					}
 					$existing = $this->observationScoreMapper->findByObservationStudent($obs->getId(), $uid);
 					if ($existing === null) {
 						$score = new ObservationScore();
 						$score->setObservationId($obs->getId());
 						$score->setStudentUid($uid);
 						$score->setPoints($pts);
-						$score->setUpdatedAt($now);
 						$this->observationScoreMapper->insert($score);
 					} else {
 						$existing->setPoints($pts);
-						$existing->setUpdatedAt($now);
 						$this->observationScoreMapper->update($existing);
 					}
 					$importedEntries++;
@@ -587,7 +598,7 @@ class CourseExcelService {
 				if ($maxPoints <= 0) {
 					$maxPoints = 100.0;
 				}
-				[$assessment, $isNew] = $this->findOrCreateAssessment($courseId, $actorUid, $type, $title, $date, $maxPoints, $now);
+				[$assessment, $isNew] = $this->findOrCreateAssessment($courseId, $type, $title, $date, $maxPoints, $now);
 				$isNew ? $createdItems++ : $updatedItems++;
 
 				foreach ($rows as $row) {
@@ -599,7 +610,7 @@ class CourseExcelService {
 					if ($rawVal === '') {
 						continue;
 					}
-					if ($this->upsertAssessmentEntry($assessment, $uid, $actorUid, $rawVal, $valueMode, $now)) {
+					if ($this->upsertAssessmentEntry($course, $assessment, $uid, $actorUid, $rawVal, $valueMode)) {
 						$importedEntries++;
 					}
 				}
@@ -635,44 +646,68 @@ class CourseExcelService {
 		return [$this->hueRoundMapper->insert($round), true];
 	}
 
-	private function upsertHomeworkEntry(HueRound $round, string $uid, string $rawVal, int $now, bool $returnImmediately): bool {
+	/**
+	 * Trägt einen HÜ-Wert ein – mit denselben Regeln wie die HÜ-Tabelle (`HueRoundController::applyGrade`):
+	 * Punkte nur von 0 bis Maximum, „nicht gemacht“ nur bei HÜ mit Punkten und ohne Abgabe,
+	 * HÜ ohne Punkte werden nur abgehakt (geprüft). Ungültige Werte werden übersprungen.
+	 */
+	private function upsertHomeworkEntry(Course $course, HueRound $round, string $uid, string $actorUid, string $actorName, string $rawVal, int $now, bool $returnImmediately): bool {
 		$low = mb_strtolower($rawVal);
+		$maxPoints = (float)$round->getMaxPoints();
+		$sub = $this->hueSubmissionMapper->findByRoundAndStudent($round->getId(), $uid);
 		$notDone = false;
-		$grade = null;
 
-		if (in_array($low, ['x', '-', '–', 'n', 'f', 'fehlt', 'nicht gemacht'], true)) {
+		if ($maxPoints <= 0) {
+			if (!in_array($low, ['✓', '✔', 'ok', 'ja', 'erledigt', 'geprüft', '1'], true)) {
+				return false;
+			}
+			$grade = null;
+		} elseif (in_array($low, ['x', '-', '–', 'n', 'f', 'fehlt', 'nicht gemacht'], true)) {
+			if ($sub !== null && $sub->getUploadedAt() !== null) {
+				// Es liegt eine Abgabe vor: „nicht gemacht“ passt nicht (wie in der HÜ-Tabelle).
+				return false;
+			}
 			$notDone = true;
-			$grade = 0.0;
-		} elseif ((float)$round->getMaxPoints() <= 0 && in_array($low, ['✓', 'ok', 'ja', 'erledigt', '1'], true)) {
 			$grade = 0.0;
 		} else {
 			$pts = $this->parseFloatOrNull($rawVal);
 			if ($pts === null) {
 				return false;
 			}
-			$grade = round(max(0.0, $pts), 2);
+			$grade = round($pts, 2);
+			if ($grade < 0 || $grade > $maxPoints) {
+				return false;
+			}
 		}
 
-		$sub = $this->hueSubmissionMapper->findByRoundAndStudent($round->getId(), $uid);
+		$isNew = $sub === null;
 		if ($sub === null) {
 			$sub = new HueSubmission();
 			$sub->setRoundId($round->getId());
 			$sub->setStudentUid($uid);
-			$sub->setGrade($grade);
-			$sub->setNotDone($notDone ? 1 : 0);
-			$sub->setGradedAt($now);
-			if ($returnImmediately) {
-				$sub->setReturnedAt($now);
-			}
-			$this->hueSubmissionMapper->insert($sub);
-		} else {
-			$sub->setGrade($grade);
-			$sub->setNotDone($notDone ? 1 : 0);
-			$sub->setGradedAt($now);
-			if ($returnImmediately && $sub->getReturnedAt() === null) {
-				$sub->setReturnedAt($now);
-			}
-			$this->hueSubmissionMapper->update($sub);
+		}
+		$sub->setGrade($grade);
+		$sub->setNotDone($notDone ? 1 : 0);
+		$sub->setGradedAt($now);
+		$sub->setGradedBy($actorUid);
+		$newlyReturned = false;
+		if ($returnImmediately && $sub->getReturnedAt() === null) {
+			$sub->setReturnedAt($now);
+			$newlyReturned = true;
+		}
+		$sub = $isNew ? $this->hueSubmissionMapper->insert($sub) : $this->hueSubmissionMapper->update($sub);
+
+		$maxStr = rtrim(rtrim(number_format($maxPoints, 2, '.', ''), '0'), '.');
+		$gradeStr = $grade !== null ? rtrim(rtrim(number_format($grade, 2, '.', ''), '0'), '.') : '';
+		$detail = $maxPoints > 0
+			? ($notDone ? "Nicht gemacht (0/{$maxStr} Punkte)" : "{$gradeStr}/{$maxStr} Punkte")
+			: 'Geprüft (ohne Punkte)';
+		$this->hueEventMapper->logEvent($round->getId(), $uid, 'graded', $actorName, 'Import: ' . $detail);
+		if ($newlyReturned) {
+			$this->hueEventMapper->logEvent($round->getId(), $uid, 'returned', $actorName, 'Import: zurückgegeben');
+		}
+		if ($sub->getReturnedAt() !== null) {
+			$this->notificationService->notifySubmissionGraded($course, $round, $uid, $grade);
 		}
 		return true;
 	}
@@ -680,7 +715,7 @@ class CourseExcelService {
 	/**
 	 * @return array{0: Observation, 1: bool}
 	 */
-	private function findOrCreateObservation(int $courseId, string $actorUid, string $title, string $date, float $maxPoints, int $now): array {
+	private function findOrCreateObservation(int $courseId, string $title, string $date, float $maxPoints, int $now): array {
 		foreach ($this->observationMapper->findByCourseId($courseId) as $existing) {
 			if (mb_strtolower(trim($existing->getTitle())) === mb_strtolower($title) && $existing->getDate() === $date) {
 				return [$existing, false];
@@ -691,7 +726,6 @@ class CourseExcelService {
 		$obs->setTitle($title);
 		$obs->setDate($date);
 		$obs->setMaxPoints(round($maxPoints, 2));
-		$obs->setCreatedBy($actorUid);
 		$obs->setCreatedAt($now);
 		return [$this->observationMapper->insert($obs), true];
 	}
@@ -699,7 +733,7 @@ class CourseExcelService {
 	/**
 	 * @return array{0: Assessment, 1: bool}
 	 */
-	private function findOrCreateAssessment(int $courseId, string $actorUid, string $type, string $title, string $date, float $maxPoints, int $now): array {
+	private function findOrCreateAssessment(int $courseId, string $type, string $title, string $date, float $maxPoints, int $now): array {
 		foreach ($this->assessmentMapper->findByCourseId($courseId) as $existing) {
 			if (mb_strtolower(trim($existing->getTitle())) === mb_strtolower($title) && $existing->getDate() === $date) {
 				return [$existing, false];
@@ -713,12 +747,16 @@ class CourseExcelService {
 		$a->setMaxPoints(round($maxPoints, 2));
 		$a->setGradingScale(json_encode(GradingService::DEFAULT_AUSTRIAN_SCALE, JSON_THROW_ON_ERROR));
 		$a->setIsCounted(1);
-		$a->setCreatedBy($actorUid);
 		$a->setCreatedAt($now);
 		return [$this->assessmentMapper->insert($a), true];
 	}
 
-	private function upsertAssessmentEntry(Assessment $assessment, string $uid, string $actorUid, string $rawVal, string $valueMode, int $now): bool {
+	/**
+	 * Trägt Punkte, eine direkte Note oder „abwesend“ ein – wie `AssessmentController::grade`
+	 * (Protokoll, Benachrichtigung bei geänderter Note). „Nacharbeit / Ersatz“ und der
+	 * interne Kommentar bleiben unverändert.
+	 */
+	private function upsertAssessmentEntry(Course $course, Assessment $assessment, string $uid, string $actorUid, string $rawVal, string $valueMode): bool {
 		$low = mb_strtolower($rawVal);
 		$isAbsent = false;
 		$points = null;
@@ -728,10 +766,10 @@ class CourseExcelService {
 			$isAbsent = true;
 		} elseif ($valueMode === 'grade') {
 			$num = $this->parseFloatOrNull($rawVal);
-			if ($num === null) {
+			if ($num === null || floor($num) !== $num) {
 				return false;
 			}
-			$intGrade = (int)round($num);
+			$intGrade = (int)$num;
 			if ($intGrade < 1 || $intGrade > 5) {
 				return false;
 			}
@@ -741,7 +779,10 @@ class CourseExcelService {
 			if ($pts === null) {
 				return false;
 			}
-			$points = round(max(0.0, $pts), 2);
+			$points = round($pts, 2);
+			if ($points < 0 || $points > (float)$assessment->getMaxPoints()) {
+				return false;
+			}
 			$scale = $assessment->getScaleThresholds();
 			if ($scale === []) {
 				$scale = GradingService::DEFAULT_AUSTRIAN_SCALE;
@@ -754,33 +795,31 @@ class CourseExcelService {
 			'points' => $existing->getPoints(),
 			'grade' => $existing->getGrade(),
 			'isAbsent' => $existing->isAbsent(),
-			'makeupCompleted' => $existing->isMakeupCompleted(),
+			'isMadeUp' => $existing->isMadeUp(),
+			'note' => $existing->getNote(),
 		] : null;
-
+		$isNew = $existing === null;
 		if ($existing === null) {
-			$res = new AssessmentResult();
-			$res->setAssessmentId($assessment->getId());
-			$res->setStudentUid($uid);
-			$res->setPoints($points);
-			$res->setGrade($grade);
-			$res->setIsAbsent($isAbsent ? 1 : 0);
-			$res->setUpdatedAt($now);
-			$this->assessmentResultMapper->insert($res);
-			$action = 'create';
+			$existing = new AssessmentResult();
+			$existing->setAssessmentId($assessment->getId());
+			$existing->setStudentUid($uid);
+		}
+		$previousGrade = $existing->getGrade();
+		$existing->setPoints($points);
+		$existing->setGrade($grade);
+		$existing->setIsAbsent($isAbsent ? 1 : 0);
+		if ($isNew) {
+			$this->assessmentResultMapper->insert($existing);
 		} else {
-			$existing->setPoints($points);
-			$existing->setGrade($grade);
-			$existing->setIsAbsent($isAbsent ? 1 : 0);
-			$existing->setUpdatedAt($now);
 			$this->assessmentResultMapper->update($existing);
-			$action = 'update';
 		}
 
 		$newSnap = [
-			'points' => $points,
-			'grade' => $grade,
-			'isAbsent' => $isAbsent,
-			'makeupCompleted' => $existing !== null ? $existing->isMakeupCompleted() : false,
+			'points' => $existing->getPoints(),
+			'grade' => $existing->getGrade(),
+			'isAbsent' => $existing->isAbsent(),
+			'isMadeUp' => $existing->isMadeUp(),
+			'note' => $existing->getNote(),
 		];
 		if ($oldSnap !== $newSnap) {
 			$this->gradeAuditService->recordAssessmentChange(
@@ -788,15 +827,22 @@ class CourseExcelService {
 				$assessment->getId(),
 				$uid,
 				$actorUid,
-				$action,
+				$isNew ? 'created' : 'updated',
 				$oldSnap,
 				$newSnap,
 			);
+		}
+
+		if ($grade !== null && $grade !== $previousGrade) {
+			$this->notificationService->notifyAssessmentGraded($course, $assessment, $uid, $grade);
 		}
 		return true;
 	}
 
 	/**
+	 * Erlaubte Arten beim Import. Wiederholungen nicht: Sie brauchen eine Verknüpfung
+	 * mit dem Original (`repeat_of_id`), die der Import nicht herstellen kann.
+	 *
 	 * @return array<string, bool>
 	 */
 	private function allowedAssessmentTypes(int $courseId): array {
@@ -804,7 +850,6 @@ class CourseExcelService {
 			Assessment::TYPE_SCHULARBEIT => true,
 			Assessment::TYPE_TEST => true,
 			Assessment::TYPE_MUENDLICH => true,
-			Assessment::TYPE_WIEDERHOLUNG => true,
 		];
 		foreach ($this->courseGradeTypeMapper->findByCourseId($courseId) as $ct) {
 			$allowed[$ct->getTypeKey()] = true;

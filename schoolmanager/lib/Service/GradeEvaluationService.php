@@ -399,8 +399,9 @@ class GradeEvaluationService {
 	}
 
 	/**
-	 * Student view: per-course graded assessments, returned homework + final grade (no internal notes,
-	 * observations or Frühwarnungen – mirroring Notenmanager's /meine-noten privacy).
+	 * Student view: per-course graded assessments, returned homework + final grade. Further parts
+	 * (Überprüfungen, Mitarbeit, Teilnoten, Notenvorschlag) only if the course releases them
+	 * (`Course::getStudentVisiblePartList`). Never internal notes or Frühwarnungen.
 	 *
 	 * @return array<int, array<string, mixed>>
 	 */
@@ -505,7 +506,8 @@ class GradeEvaluationService {
 				);
 				$hueRatios = [];
 				foreach ($this->hueSubmissionMapper->findGradedByCourseId($courseId) as $hwRow) {
-					if ($hwRow['studentUid'] === $studentKey) {
+					// Schüler sehen HÜ-Bewertungen erst nach der Rückgabe – auch nicht indirekt über Teilnoten.
+					if ($hwRow['studentUid'] === $studentKey && $hwRow['isReturned']) {
 						$hueRatios[$studentKey][] = $hwRow['grade'] / $hwRow['maxPoints'];
 					}
 				}

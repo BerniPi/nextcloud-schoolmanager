@@ -22,7 +22,7 @@ class GradeSnapshotEntryMapper extends QBMapper {
 	 */
 	public function findBySnapshotId(int $snapshotId): array {
 		$qb = $this->db->getQueryBuilder();
-		$qb->selectAlias('*', 'e')
+		$qb->select('*')
 			->from($this->getTableName(), 'e')
 			->where($qb->expr()->eq('e.snapshot_id', $qb->createNamedParameter($snapshotId, IQueryBuilder::PARAM_INT)));
 		return $this->findEntities($qb);
@@ -30,7 +30,7 @@ class GradeSnapshotEntryMapper extends QBMapper {
 
 	public function findBySnapshotAndStudent(int $snapshotId, string $studentUid): ?GradeSnapshotEntry {
 		$qb = $this->db->getQueryBuilder();
-		$qb->selectAlias('*', 'e')
+		$qb->select('*')
 			->from($this->getTableName(), 'e')
 			->where($qb->expr()->eq('e.snapshot_id', $qb->createNamedParameter($snapshotId, IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('e.student_uid', $qb->createNamedParameter($studentUid)));
@@ -50,7 +50,7 @@ class GradeSnapshotEntryMapper extends QBMapper {
 			return [];
 		}
 		$qb = $this->db->getQueryBuilder();
-		$qb->selectAlias('*', 'e')
+		$qb->select('*')
 			->from($this->getTableName(), 'e')
 			->where($qb->expr()->eq('e.student_uid', $qb->createNamedParameter($studentUid)))
 			->andWhere($qb->expr()->in('e.snapshot_id', $qb->createNamedParameter($snapshotIds, IQueryBuilder::PARAM_INT_ARRAY)));

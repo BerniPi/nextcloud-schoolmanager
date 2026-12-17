@@ -192,7 +192,7 @@ const importModalOpen = ref(false);
 const creatingSnapshot = ref(false);
 const snapshotForm = reactive({
   title: 'Schulnachricht',
-  cutoffDate: new Date().toISOString().slice(0, 10),
+  cutoffDate: localIsoDate(new Date()),
   visibleToStudents: false,
 });
 const snapshotEntryDrafts = reactive<Record<string, { grade: string; note: string }>>({});
@@ -413,13 +413,18 @@ function openWarningModal(student: CourseStudentEvaluation) {
   warningModal.semester = evaluation.value?.suggestedSemester ?? 1;
 }
 
+/** Datum in Ortszeit (toISOString() liefert UTC – zwischen 0 und 1 Uhr wäre das der Vortag). */
+function localIsoDate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 function defaultDueDate(): string {
   const base = new Date();
   base.setDate(base.getDate() + 14);
-  const y = base.getFullYear();
-  const m = String(base.getMonth() + 1).padStart(2, '0');
-  const d = String(base.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return localIsoDate(base);
 }
 
 async function submitWarning() {
@@ -512,7 +517,7 @@ const weightsSum = computed(() => {
 
 function openSnapshotModal() {
   snapshotForm.title = 'Schulnachricht';
-  snapshotForm.cutoffDate = new Date().toISOString().slice(0, 10);
+  snapshotForm.cutoffDate = localIsoDate(new Date());
   snapshotForm.visibleToStudents = false;
   snapshotModalOpen.value = true;
 }

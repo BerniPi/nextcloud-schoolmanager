@@ -19,7 +19,7 @@ class GradeSnapshotMapper extends QBMapper {
 
 	public function findById(int $id): ?GradeSnapshot {
 		$qb = $this->db->getQueryBuilder();
-		$qb->selectAlias('*', 's')
+		$qb->select('*')
 			->from($this->getTableName(), 's')
 			->where($qb->expr()->eq('s.id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
 		try {
@@ -34,7 +34,7 @@ class GradeSnapshotMapper extends QBMapper {
 	 */
 	public function findByCourseId(int $courseId): array {
 		$qb = $this->db->getQueryBuilder();
-		$qb->selectAlias('*', 's')
+		$qb->select('*')
 			->from($this->getTableName(), 's')
 			->where($qb->expr()->eq('s.course_id', $qb->createNamedParameter($courseId, IQueryBuilder::PARAM_INT)))
 			->orderBy('s.cutoff_date', 'DESC')
@@ -51,7 +51,7 @@ class GradeSnapshotMapper extends QBMapper {
 			return [];
 		}
 		$qb = $this->db->getQueryBuilder();
-		$qb->selectAlias('*', 's')
+		$qb->select('*')
 			->from($this->getTableName(), 's')
 			->where($qb->expr()->in('s.course_id', $qb->createNamedParameter($courseIds, IQueryBuilder::PARAM_INT_ARRAY)))
 			->andWhere($qb->expr()->eq('s.visible_to_students', $qb->createNamedParameter(1, IQueryBuilder::PARAM_INT)))

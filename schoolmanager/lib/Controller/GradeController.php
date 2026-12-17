@@ -446,7 +446,7 @@ class GradeController extends Controller {
 
 		$visible = (bool)$this->request->getParam('visibleToStudents', false);
 		$uid = $this->userSession->getUser()?->getUID() ?? '';
-		$now = time();
+		$now = (int)(microtime(true) * 1000);
 
 		$snapshot = new GradeSnapshot();
 		$snapshot->setCourseId($course->getId());
@@ -548,7 +548,7 @@ class GradeController extends Controller {
 		[$snapshot, $course] = $resolved;
 
 		$studentUid = trim((string)$this->request->getParam('studentUid', ''));
-		if ($studentUid === '' || !$this->courseStudentMapper->isEnrolled($course->getId(), $studentUid)) {
+		if ($studentUid === '' || !$this->courseStudentMapper->isStudentInCourse($course->getId(), $studentUid)) {
 			return new JSONResponse(['error' => 'Schüler ist nicht in diesem Unterricht eingetragen.'], Http::STATUS_BAD_REQUEST);
 		}
 
@@ -563,7 +563,7 @@ class GradeController extends Controller {
 
 		$rawNote = $this->request->getParam('note');
 		$note = $rawNote !== null && trim((string)$rawNote) !== '' ? trim((string)$rawNote) : null;
-		$now = time();
+		$now = (int)(microtime(true) * 1000);
 
 		$entry = $this->gradeSnapshotEntryMapper->findBySnapshotAndStudent($snapshot->getId(), $studentUid);
 		if ($entry === null) {
@@ -609,7 +609,7 @@ class GradeController extends Controller {
 			$existingByStudent[$entry->getStudentUid()] = $entry;
 		}
 
-		$now = time();
+		$now = (int)(microtime(true) * 1000);
 		$roster = [];
 		foreach ($evaluation['students'] as $stu) {
 			$studentUid = (string)$stu['studentUid'];

@@ -28,6 +28,8 @@
 #   - HÜ-Kommapunkte       -> Migration 0023, Zurückgeben inkl. Benachrichtigung
 #   - Änderungsprotokoll   -> Migration 0021 (assessment#audit, grade#audit)
 #   - Teamteaching         -> Migration 0024, Co-Lehrkraft-Rechte + 403-Negativtests
+#   - Excel/Import/Zwischennoten -> Migrationen 0026/0027: .xlsx-Export, Import (HÜ, Überprüfung,
+#                             Arbeit, Punkte-Grenzen), Zwischennoten, Schüler-Sichtbarkeit
 #   - Löschen              -> Unterricht mit Abgabe, DSGVO-Export + endgültiges Löschen
 #   - Hue API auth         -> x-hue-api-key handling (valid + invalid)
 #   - student linking      -> no account takeover via changed e-mail address
@@ -841,6 +843,103 @@ expect_json '.entries | length >= 1' "Lehrkraft: Bewertung wurde protokolliert"
 code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-audit" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: Protokoll des Unterrichts"
 expect_json '.entries | length >= 1' "Lehrkraft: Unterrichtsprotokoll enthält Einträge"
+
+# ------------------------- Excel-Export, Import, Zwischennoten, Schüler-Sichtbarkeit
+# cf05294 kam mit ungültigem SQL (selectAlias('*', …)), nicht existierenden Entitätsfeldern
+# im Import und isEnrolled() – nichts davon war hier abgedeckt.
+put_json() {
+	req PUT "$1" -b "$JAR" -H "requesttoken: $TOKEN" -H "Content-Type: application/json" --data "$2"
+}
+
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/export-xlsx" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Excel-Gesamtexport"
+[ "$(head -c 2 "$BODY")" = "PK" ] || fail "Excel-Export ist keine .xlsx-Datei (ZIP)"
+ok "Lehrkraft: Excel-Export ist eine .xlsx-Datei" 200
+
+code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/import/preview" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "targetType=homework" \
+	--data-urlencode "rawText=Name;CI Import HÜ
+Niemand Unbekannt;1")
+expect 200 "$code" "Lehrkraft: Import-Vorschau aus Text"
+expect_json "[.roster[] | select(.uid == \"$STUDENT_KEY\" or .studentUid == \"$STUDENT_KEY\")] | length == 1" "Lehrkraft: Import-Vorschau kennt den Schüler"
+
+import_json() {
+	# import_json <targetType> <spalten-json> <wert> [returnImmediately]
+	printf '{"targetType":"%s","returnImmediately":%s,"columns":[%s],"rows":[{"studentUid":"%s","values":{"1":"%s"}}]}' \
+		"$1" "${4:-false}" "$2" "$STUDENT_KEY" "$3"
+}
+HUE_COL="{\"index\":1,\"include\":true,\"title\":\"CI Import HÜ\",\"date\":\"$TODAY\",\"maxPoints\":2}"
+code=$(post_json "$APP_URL/api/v1/courses/$COURSE_ID/import/execute" "$(import_json homework "$HUE_COL" "1,5")")
+expect 200 "$code" "Lehrkraft: HÜ-Punkte importieren"
+expect_json '.createdItems == 1 and .importedEntries == 1' "Lehrkraft: HÜ angelegt und Punkte eingetragen"
+code=$(post_json "$APP_URL/api/v1/courses/$COURSE_ID/import/execute" "$(import_json homework "$HUE_COL" "3")")
+expect 200 "$code" "Lehrkraft: Import mit zu vielen Punkten"
+expect_json '.updatedItems == 1 and .importedEntries == 0' "Lehrkraft: Punkte über dem Maximum werden übersprungen"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/rounds/matrix" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: HÜ-Tabelle nach dem Import"
+IMPORT_ROUND_ID="$(jq -r '[.rounds[] | select(.title == "CI Import HÜ") | .id][0] // empty' "$BODY")"
+[ -n "$IMPORT_ROUND_ID" ] || fail "Importierte HÜ nicht in der Tabelle"
+expect_json "[.students[].cells[\"$IMPORT_ROUND_ID\"].grade] == [1.5]" "Lehrkraft: importierte Punkte in der Tabelle"
+
+OBS_COL="{\"index\":1,\"include\":true,\"title\":\"CI Import Überprüfung\",\"date\":\"$TODAY\",\"maxPoints\":10}"
+code=$(post_json "$APP_URL/api/v1/courses/$COURSE_ID/import/execute" "$(import_json observations "$OBS_COL" "7")")
+expect 200 "$code" "Lehrkraft: Überprüfung importieren"
+expect_json '.createdItems == 1 and .importedEntries == 1' "Lehrkraft: Überprüfung angelegt und Punkte eingetragen"
+
+ASSESS_COL="{\"index\":1,\"include\":true,\"title\":\"CI Import Test\",\"date\":\"$TODAY\",\"maxPoints\":20,\"assessmentType\":\"test\",\"valueMode\":\"points\"}"
+code=$(post_json "$APP_URL/api/v1/courses/$COURSE_ID/import/execute" "$(import_json assessments "$ASSESS_COL" "18")")
+expect 200 "$code" "Lehrkraft: Test-Punkte importieren"
+expect_json '.createdItems == 1 and .importedEntries == 1' "Lehrkraft: Test angelegt und Punkte eingetragen"
+code=$(post_json "$APP_URL/api/v1/courses/$COURSE_ID/import/execute" "$(import_json assessments "$ASSESS_COL" "a")")
+expect 200 "$code" "Lehrkraft: „abwesend“ importieren"
+expect_json '.updatedItems == 1 and .importedEntries == 1' "Lehrkraft: „abwesend“ eingetragen"
+
+code=$(post_json "$APP_URL/api/v1/courses/$COURSE_ID/snapshots" "{\"title\":\"CI Zwischennote\",\"cutoffDate\":\"$TODAY\",\"visibleToStudents\":true}")
+expect 201 "$code" "Lehrkraft: Zwischennote anlegen"
+SNAPSHOT_ID="$(jq -r '.snapshot.id // empty' "$BODY")"
+[ -n "$SNAPSHOT_ID" ] || fail "ID der Zwischennote nicht in der Antwort gefunden"
+expect_json "[.snapshot.entries[] | select(.studentUid == \"$STUDENT_KEY\")] | length == 1" "Lehrkraft: Zwischennote enthält den Schüler"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/snapshots" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Zwischennoten laden"
+expect_json "[.snapshots[] | select(.id == $SNAPSHOT_ID)] | length == 1" "Lehrkraft: Zwischennote in der Liste"
+code=$(put_json "$APP_URL/api/v1/snapshots/$SNAPSHOT_ID/entry" "{\"studentUid\":\"$STUDENT_KEY\",\"grade\":2,\"note\":\"CI\"}")
+expect 200 "$code" "Lehrkraft: Zwischennote eintragen"
+expect_json '.entry.grade == 2 and .entry.note == "CI"' "Lehrkraft: Zwischennote gespeichert"
+code=$(put_json "$APP_URL/api/v1/snapshots/$SNAPSHOT_ID/entry" "{\"studentUid\":\"$STUDENT_KEY\",\"grade\":7}")
+expect 400 "$code" "Lehrkraft: Zwischennote 7 abgelehnt"
+code=$(put_json "$APP_URL/api/v1/snapshots/$SNAPSHOT_ID/entry" '{"studentUid":"s:999999","grade":2}')
+expect 400 "$code" "Lehrkraft: Zwischennote für kursfremden Schüler abgelehnt"
+code=$(post_json "$APP_URL/api/v1/snapshots/$SNAPSHOT_ID/recalculate" "{}")
+expect 200 "$code" "Lehrkraft: Zwischennote neu berechnen"
+expect_json "[.snapshot.entries[] | select(.studentUid == \"$STUDENT_KEY\") | .grade] == [2]" "Lehrkraft: Neuberechnung behält die eingetragene Note"
+code=$(put_json "$APP_URL/api/v1/snapshots/$SNAPSHOT_ID" '{"title":"CI Schulnachricht"}')
+expect 200 "$code" "Lehrkraft: Zwischennote umbenennen"
+code=$(req GET "$APP_URL/api/v1/snapshots/$SNAPSHOT_ID/export" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Zwischennote als CSV"
+grep -q "Zwischennote" "$BODY" || fail "CSV der Zwischennote ohne Spalte „Zwischennote“"
+ok "Lehrkraft: CSV enthält die Zwischennote" 200
+
+code=$(put_json "$APP_URL/api/v1/courses/$COURSE_ID/student-visibility" '{"studentVisibleParts":["arbeiten","teilnoten","notenvorschlag"]}')
+expect 200 "$code" "Lehrkraft: Schüler-Sichtbarkeit ändern"
+expect_json '.course.studentVisibleParts == ["arbeiten","teilnoten","notenvorschlag"]' "Lehrkraft: Sichtbarkeit gespeichert"
+code=$(put_json "$APP_URL/api/v1/courses/$COURSE_ID/student-visibility" '{"studentVisibleParts":"alles"}')
+expect 400 "$code" "Lehrkraft: ungültige Sichtbarkeit abgelehnt"
+
+login_as "$STUDENT_USER" "$STUDENT_PASS" "$WORKDIR/student-snapshot.cookies"
+code=$(req GET "$APP_URL/api/v1/meine-noten" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Schüler: eigene Noten mit Zwischennote"
+expect_json "[.courses[] | select(.courseId == $COURSE_ID) | .snapshots[] | .grade] == [2]" "Schüler: sieht die freigegebene Zwischennote"
+expect_json "[.courses[] | select(.courseId == $COURSE_ID) | .homework] == [[]]" "Schüler: Hausübungen ausgeblendet, wenn nicht freigegeben"
+expect_json "[.courses[] | select(.courseId == $COURSE_ID) | .partAverages | type] == [\"object\"]" "Schüler: freigegebene Teilnoten"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/snapshots" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 403 "$code" "Schüler: Zwischennoten der Lehrkraft verweigert (403)"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/export-xlsx" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 403 "$code" "Schüler: Excel-Export verweigert (403)"
+
+JAR="$TEACHER_JAR"
+TOKEN="$TEACHER_TOKEN"
+code=$(req DELETE "$APP_URL/api/v1/snapshots/$SNAPSHOT_ID" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Zwischennote löschen"
 
 # -------------------------------------------- Teamteaching (Migration 0024)
 code=$(req POST "$OCS_USERS?format=json" -u "$ADMIN_USER:$ADMIN_PASS" -H "OCS-APIRequest: true" \
