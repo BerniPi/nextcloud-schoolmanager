@@ -12,6 +12,7 @@ use OCA\SchoolManager\Db\CourseMapper;
 use OCA\SchoolManager\Db\CourseStudentMapper;
 use OCA\SchoolManager\Db\ParticipationEntry;
 use OCA\SchoolManager\Db\ParticipationEntryMapper;
+use OCA\SchoolManager\Service\CourseAccessService;
 use OCA\SchoolManager\Service\RoleService;
 use OCA\SchoolManager\Service\StudentService;
 use OCA\SchoolManager\Service\GradingService;
@@ -43,6 +44,7 @@ class ParticipationController extends Controller {
 		private readonly ParticipationEntryMapper $participationMapper,
 		private readonly StudentService $studentService,
 		private readonly GradingService $gradingService,
+		private readonly CourseAccessService $courseAccessService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -305,7 +307,7 @@ class ParticipationController extends Controller {
 		}
 
 		$course = $this->courseMapper->findById($id);
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		return $course;

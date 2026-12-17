@@ -76,7 +76,7 @@ class HueSubmissionMapper extends QBMapper {
 	/**
 	 * Graded submissions of all rounds of a course (for the grade suggestion).
 	 *
-	 * @return array<int, array{studentUid: string, roundId: int, title: string, dueDate: string, grade: int, maxPoints: int, isReturned: bool}>
+	 * @return array<int, array{studentUid: string, roundId: int, title: string, dueDate: string, grade: float, maxPoints: float, isReturned: bool}>
 	 */
 	public function findGradedByCourseId(int $courseId): array {
 		$qb = $this->db->getQueryBuilder();
@@ -91,7 +91,7 @@ class HueSubmissionMapper extends QBMapper {
 		$result = $qb->executeQuery();
 		$rows = [];
 		while ($row = $result->fetch()) {
-			$maxPoints = (int)$row['max_points'];
+			$maxPoints = (float)$row['max_points'];
 			if ($maxPoints <= 0) {
 				continue;
 			}
@@ -100,7 +100,7 @@ class HueSubmissionMapper extends QBMapper {
 				'roundId' => (int)$row['round_id'],
 				'title' => (string)$row['title'],
 				'dueDate' => (string)$row['due_date'],
-				'grade' => (int)$row['grade'],
+				'grade' => (float)$row['grade'],
 				'maxPoints' => $maxPoints,
 				'isReturned' => $row['returned_at'] !== null,
 			];
@@ -113,7 +113,7 @@ class HueSubmissionMapper extends QBMapper {
 	 * Homework of one student that was returned (only returned reviews are
 	 * visible to students). Rounds without points have maxPoints 0.
 	 *
-	 * @return array<int, array{roundId: int, title: string, dueDate: string, points: int|null, maxPoints: int, comment: string|null}>
+	 * @return array<int, array{roundId: int, title: string, dueDate: string, points: float|null, maxPoints: float, comment: string|null}>
 	 */
 	public function findReturnedByCourseAndStudent(int $courseId, string $studentUid): array {
 		$qb = $this->db->getQueryBuilder();
@@ -133,8 +133,8 @@ class HueSubmissionMapper extends QBMapper {
 				'roundId' => (int)$row['round_id'],
 				'title' => (string)$row['title'],
 				'dueDate' => (string)$row['due_date'],
-				'points' => $row['grade'] !== null ? (int)$row['grade'] : null,
-				'maxPoints' => (int)$row['max_points'],
+				'points' => $row['grade'] !== null ? (float)$row['grade'] : null,
+				'maxPoints' => (float)$row['max_points'],
 				'comment' => $row['comment'] !== null ? (string)$row['comment'] : null,
 			];
 		}

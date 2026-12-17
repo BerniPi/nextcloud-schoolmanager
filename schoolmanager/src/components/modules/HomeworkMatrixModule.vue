@@ -204,19 +204,21 @@ function savePoints(student: HomeworkMatrixStudent, round: HomeworkMatrixRound, 
     queue.clear(key);
     if (previous === null) return;
   } else {
-    const value = Number(raw);
-    if (!Number.isInteger(value) || value < 0 || value > round.maxPoints) {
+    const normalized = raw.replace(',', '.');
+    const value = Number(normalized);
+    if (!Number.isFinite(value) || value < 0 || value > round.maxPoints) {
       queue.fail(
         key,
-        `${label}: Punkte 0–${round.maxPoints} eingeben oder x / - / n / f für „nicht gemacht“.`,
+        `${label}: Punkte 0–${round.maxPoints} (auch z. B. 1,5) eingeben oder x / - / n / f für „nicht gemacht“.`,
       );
       return;
     }
+    const rounded = Math.round(value * 100) / 100;
     queue.clear(key);
-    if (value === previous && !previousNotDone) return;
+    if (rounded === previous && !previousNotDone) return;
   }
 
-  const grade = notDone ? 0 : raw === '' ? null : Number(raw);
+  const grade = notDone ? 0 : raw === '' ? null : Math.round(Number(raw.replace(',', '.')) * 100) / 100;
   const comment = cell?.comment ?? '';
   void queue.enqueue(key, async () => {
     try {

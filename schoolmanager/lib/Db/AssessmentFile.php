@@ -19,6 +19,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setFileName(string $fileName)
  * @method int getFileSize()
  * @method void setFileSize(int $fileSize)
+ * @method int|null getFileId()
+ * @method void setFileId(?int $fileId)
  * @method int getUploadedAt()
  * @method void setUploadedAt(int $uploadedAt)
  */
@@ -28,12 +30,14 @@ class AssessmentFile extends Entity {
 	protected string $filePath = '';
 	protected string $fileName = '';
 	protected int $fileSize = 0;
+	protected ?int $fileId = null;
 	protected int $uploadedAt = 0;
 
 	public function __construct() {
 		$this->addType('id', 'integer');
 		$this->addType('assessmentId', 'integer');
 		$this->addType('fileSize', 'integer');
+		$this->addType('fileId', 'integer');
 		$this->addType('uploadedAt', 'integer');
 	}
 

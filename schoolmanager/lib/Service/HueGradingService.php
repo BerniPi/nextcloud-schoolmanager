@@ -15,7 +15,7 @@ class HueGradingService {
 	public const LATE_GRACE_MS = 24 * 60 * 60 * 1000;
 	public const COMMENT_MAX_LENGTH = 1000;
 
-	public function getGradingPolicy(int $maxPoints = self::MAX_POINTS): array {
+	public function getGradingPolicy(float $maxPoints = self::MAX_POINTS): array {
 		return [
 			'maxPoints' => $maxPoints,
 			'completenessOnly' => true,
@@ -47,7 +47,7 @@ class HueGradingService {
 		return $uploadedAtMs > ($this->deadlineMs($dueDate, $dueTime) + self::LATE_GRACE_MS);
 	}
 
-	public function clampGrade(int $grade): int {
-		return min(self::MAX_POINTS, max(0, $grade));
+	public function clampGrade(float $grade): float {
+		return min((float)self::MAX_POINTS, max(0.0, $grade));
 	}
 }

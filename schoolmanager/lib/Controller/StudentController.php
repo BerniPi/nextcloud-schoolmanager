@@ -7,13 +7,17 @@ namespace OCA\SchoolManager\Controller;
 use OCA\SchoolManager\AppInfo\Application;
 use OCA\SchoolManager\Db\StudentMapper;
 use OCA\SchoolManager\Service\RoleService;
+use OCA\SchoolManager\Service\StudentPrivacyService;
 use OCA\SchoolManager\Service\StudentService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
+use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
+use OCP\AppFramework\Http\DataDownloadResponse;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
 use OCP\IUserSession;
+use RuntimeException;
 
 class StudentController extends Controller {
 	public function __construct(
@@ -22,6 +26,7 @@ class StudentController extends Controller {
 		private readonly RoleService $roleService,
 		private readonly StudentMapper $studentMapper,
 		private readonly StudentService $studentService,
+		private readonly StudentPrivacyService $studentPrivacyService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -106,5 +111,65 @@ class StudentController extends Controller {
 		$this->studentMapper->update($student);
 
 		return new JSONResponse(['ok' => true]);
+	}
+
+	#[NoAdminRequired]
+	#[NoCSRFRequired]
+	public function exportData(int $id): DataDownloadResponse|JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isAdmin($uid)) {
+			return new JSONResponse(['error' => 'Nur Admins dürfen Auskunftsexporte erstellen.'], Http::STATUS_FORBIDDEN);
+		}
+
+		try {
+			$data = $this->studentPrivacyService->exportStudentData($id);
+		} catch (RuntimeException $e) {
+			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_NOT_FOUND);
+		}
+
+		$json = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+		return new DataDownloadResponse($json, "schueler-auskunft-{$id}.json", 'application/json; charset=utf-8');
+	}
+
+	#[NoAdminRequired]
+	public function purge(int $id): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isAdmin($uid)) {
+			return new JSONResponse(['error' => 'Nur Admins dürfen Schülerdaten endgültig löschen.'], Http::STATUS_FORBIDDEN);
+		}
+
+		try {
+			$result = $this->studentPrivacyService->purgeStudent($id);
+		} catch (RuntimeException $e) {
+			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_NOT_FOUND);
+		}
+
+		return new JSONResponse(['ok' => true, ...$result]);
+	}
+
+	#[NoAdminRequired]
+	public function schoolYears(): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isAdmin($uid)) {
+			return new JSONResponse(['error' => 'Nur Admins dürfen Schuljahre verwalten.'], Http::STATUS_FORBIDDEN);
+		}
+
+		return new JSONResponse(['schoolYears' => $this->studentPrivacyService->listSchoolYears()]);
+	}
+
+	#[NoAdminRequired]
+	public function purgeSchoolYear(): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isAdmin($uid)) {
+			return new JSONResponse(['error' => 'Nur Admins dürfen Schuljahre bereinigen.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$schoolYear = trim((string)$this->request->getParam('schoolYear', ''));
+		if ($schoolYear === '') {
+			return new JSONResponse(['error' => 'Schuljahr erforderlich.'], Http::STATUS_BAD_REQUEST);
+		}
+
+		$result = $this->studentPrivacyService->purgeSchoolYear($schoolYear);
+		return new JSONResponse(['ok' => true, ...$result]);
 	}
 }

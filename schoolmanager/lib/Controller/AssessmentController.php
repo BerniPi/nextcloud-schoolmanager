@@ -19,6 +19,9 @@ use OCA\SchoolManager\Db\Course;
 use OCA\SchoolManager\Db\CourseGradeTypeMapper;
 use OCA\SchoolManager\Db\CourseMapper;
 use OCA\SchoolManager\Db\CourseStudentMapper;
+use OCA\SchoolManager\Db\GradeAuditLogMapper;
+use OCA\SchoolManager\Service\CourseAccessService;
+use OCA\SchoolManager\Service\GradeAuditService;
 use OCA\SchoolManager\Service\GradeEvaluationService;
 use OCA\SchoolManager\Service\GradingScaleService;
 use OCA\SchoolManager\Service\GradingService;
@@ -65,6 +68,9 @@ class AssessmentController extends Controller {
 		private readonly GradeEvaluationService $gradeEvaluationService,
 		private readonly AssessmentFileMapper $assessmentFileMapper,
 		private readonly HueFileService $fileService,
+		private readonly CourseAccessService $courseAccessService,
+		private readonly GradeAuditService $gradeAuditService,
+		private readonly GradeAuditLogMapper $gradeAuditLogMapper,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -313,6 +319,14 @@ class AssessmentController extends Controller {
 		}
 
 		$existing = $this->assessmentResultMapper->findByAssessmentStudent($assessment->getId(), $studentUid);
+		$oldSnapshot = $existing !== null ? [
+			'points' => $existing->getPoints(),
+			'grade' => $existing->getGrade(),
+			'isAbsent' => $existing->isAbsent(),
+			'isMadeUp' => $existing->isMadeUp(),
+			'note' => $existing->getNote(),
+		] : null;
+		$isNew = $existing === null;
 		if ($existing === null) {
 			$existing = new AssessmentResult();
 			$existing->setAssessmentId($assessment->getId());
@@ -330,6 +344,24 @@ class AssessmentController extends Controller {
 		} else {
 			$this->assessmentResultMapper->insert($existing);
 		}
+
+		$newSnapshot = [
+			'points' => $existing->getPoints(),
+			'grade' => $existing->getGrade(),
+			'isAbsent' => $existing->isAbsent(),
+			'isMadeUp' => $existing->isMadeUp(),
+			'note' => $existing->getNote(),
+		];
+		$actorUid = $this->userSession->getUser()?->getUID() ?? '';
+		$this->gradeAuditService->recordAssessmentChange(
+			$assessment->getCourseId(),
+			$assessment->getId(),
+			$studentUid,
+			$actorUid,
+			$isNew ? 'created' : 'updated',
+			$oldSnapshot,
+			$newSnapshot,
+		);
 
 		// Benachrichtigt den Schüler nur, wenn sich die Note wirklich geändert
 		// hat – wiederholtes Speichern mit gleichem Wert soll nicht spammen.
@@ -474,8 +506,30 @@ class AssessmentController extends Controller {
 			if ($grade === null || $grade === $result->getGrade()) {
 				continue;
 			}
+			$oldSnapshot = [
+				'points' => $result->getPoints(),
+				'grade' => $result->getGrade(),
+				'isAbsent' => $result->isAbsent(),
+				'isMadeUp' => $result->isMadeUp(),
+				'note' => $result->getNote(),
+			];
 			$result->setGrade($grade);
 			$this->assessmentResultMapper->update($result);
+			$this->gradeAuditService->recordAssessmentChange(
+				$assessment->getCourseId(),
+				$assessment->getId(),
+				$result->getStudentUid(),
+				$this->userSession->getUser()?->getUID() ?? 'system',
+				'recalculated',
+				$oldSnapshot,
+				[
+					'points' => $result->getPoints(),
+					'grade' => $result->getGrade(),
+					'isAbsent' => $result->isAbsent(),
+					'isMadeUp' => $result->isMadeUp(),
+					'note' => $result->getNote(),
+				],
+			);
 			if ($course !== null) {
 				$this->notificationService->notifyAssessmentGraded($course, $assessment, $result->getStudentUid(), $grade);
 			}
@@ -522,10 +576,22 @@ class AssessmentController extends Controller {
 		}
 
 		$course = $this->courseMapper->findById($id);
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		return $course;
+	}
+
+	#[NoAdminRequired]
+	public function audit(int $id): JSONResponse {
+		$assessment = $this->requireOwnAssessment($id);
+		if ($assessment instanceof JSONResponse) {
+			return $assessment;
+		}
+		$logs = $this->gradeAuditLogMapper->findByAssessment($assessment->getId());
+		return new JSONResponse([
+			'entries' => $this->gradeAuditService->formatEntries($logs, [$assessment->getId() => $assessment->getTitle()]),
+		]);
 	}
 
 	/**
@@ -571,6 +637,7 @@ class AssessmentController extends Controller {
 			$file->setFilePath($stored['path']);
 			$file->setFileName($stored['name']);
 			$file->setFileSize($stored['size']);
+			$file->setFileId($stored['fileId']);
 			$file->setUploadedAt($nowMs);
 			$this->assessmentFileMapper->insert($file);
 		}
@@ -590,7 +657,7 @@ class AssessmentController extends Controller {
 			return $assessment;
 		}
 		try {
-			$content = $this->fileService->readFile($file->getFilePath());
+			$content = $this->fileService->readFile($file->getFilePath(), $file->getFileId());
 		} catch (RuntimeException $e) {
 			return new JSONResponse(['error' => 'Datei nicht mehr vorhanden (im Nextcloud-Ordner gelöscht oder verschoben?).'], Http::STATUS_NOT_FOUND);
 		}
@@ -611,7 +678,7 @@ class AssessmentController extends Controller {
 		if ($assessment instanceof JSONResponse) {
 			return $assessment;
 		}
-		$this->fileService->deleteFile($file->getFilePath());
+		$this->fileService->deleteFile($file->getFilePath(), $file->getFileId());
 		$this->assessmentFileMapper->delete($file);
 
 		return new JSONResponse(['ok' => true, 'files' => $this->serializeFiles($assessment->getId())]);
@@ -629,7 +696,7 @@ class AssessmentController extends Controller {
 
 	private function deleteAllFiles(int $assessmentId): void {
 		foreach ($this->assessmentFileMapper->findByAssessmentId($assessmentId) as $file) {
-			$this->fileService->deleteFile($file->getFilePath());
+			$this->fileService->deleteFile($file->getFilePath(), $file->getFileId());
 		}
 		$this->assessmentFileMapper->deleteByAssessmentId($assessmentId);
 	}
@@ -678,7 +745,7 @@ class AssessmentController extends Controller {
 		}
 
 		$course = $this->courseMapper->findById($assessment->getCourseId());
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		return $assessment;

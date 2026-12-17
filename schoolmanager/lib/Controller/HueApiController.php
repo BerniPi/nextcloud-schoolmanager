@@ -156,7 +156,7 @@ class HueApiController extends Controller {
 		}
 
 		try {
-			$content = $this->fileService->readFile($round->getAngabeFilePath());
+			$content = $this->fileService->readFile($round->getAngabeFilePath(), $round->getAngabeFileId());
 			$fileName = $round->getAngabeFileName() ?: 'angabe';
 			return new DataDownloadResponse($content, $fileName, $this->fileService->contentTypeForFileName($fileName));
 		} catch (RuntimeException) {
@@ -178,7 +178,7 @@ class HueApiController extends Controller {
 		}
 
 		try {
-			$content = $this->fileService->readFile($submission->getFilePath());
+			$content = $this->fileService->readFile($submission->getFilePath(), $submission->getFileId());
 			$fileName = $submission->getFileName() ?: 'abgabe';
 			return new DataDownloadResponse($content, $fileName, $this->fileService->contentTypeForFileName($fileName));
 		} catch (RuntimeException) {
@@ -200,7 +200,7 @@ class HueApiController extends Controller {
 		}
 
 		try {
-			$content = $this->fileService->readFile($file->getFilePath());
+			$content = $this->fileService->readFile($file->getFilePath(), $file->getFileId());
 			$fileName = $file->getFileName() ?: 'abgabe';
 			return new DataDownloadResponse($content, $fileName, $this->fileService->contentTypeForFileName($fileName));
 		} catch (RuntimeException) {
@@ -232,12 +232,13 @@ class HueApiController extends Controller {
 
 		$grade = null;
 		if ($maxPoints > 0) {
-			if (!is_int($gradeRaw) && !(is_string($gradeRaw) && ctype_digit($gradeRaw))) {
-				return new JSONResponse(['error' => "grade muss eine ganze Zahl zwischen 0 und {$maxPoints} sein."], Http::STATUS_BAD_REQUEST);
+			$normalizedGrade = is_string($gradeRaw) ? str_replace(',', '.', trim($gradeRaw)) : $gradeRaw;
+			if (!is_numeric($normalizedGrade)) {
+				return new JSONResponse(['error' => "grade muss eine Zahl zwischen 0 und {$maxPoints} sein."], Http::STATUS_BAD_REQUEST);
 			}
-			$grade = (int)$gradeRaw;
+			$grade = round((float)$normalizedGrade, 2);
 			if ($grade < 0 || $grade > $maxPoints) {
-				return new JSONResponse(['error' => "grade muss eine ganze Zahl zwischen 0 und {$maxPoints} sein."], Http::STATUS_BAD_REQUEST);
+				return new JSONResponse(['error' => "grade muss zwischen 0 und {$maxPoints} liegen."], Http::STATUS_BAD_REQUEST);
 			}
 		}
 

@@ -97,7 +97,7 @@ class HueFileService {
 	 * SchoolManager/<SchoolYear>/<Class - Subject>/<RoundTitle>/_Angabe/<FileName>
 	 *
 	 * @param array{tmp_name: string, name: string, size: int, error: int} $uploadedFile
-	 * @return array{path: string, name: string, size: int}
+	 * @return array{path: string, name: string, size: int, fileId: int}
 	 */
 	public function storeAngabeForCourse(Course $course, HueRound $round, array $uploadedFile): array {
 		$this->validateUpload($uploadedFile);
@@ -107,13 +107,14 @@ class HueFileService {
 
 		$teacherUid = $course->getTeacherUid();
 		$folder = $this->ensureUserFolder($teacherUid, $segments);
-		$finalName = $this->writeUniqueToUserFolder($folder, $safeName, $uploadedFile['tmp_name']);
-		$relPath = implode('/', $segments) . '/' . $finalName;
+		$written = $this->writeUniqueToUserFolder($folder, $safeName, $uploadedFile['tmp_name']);
+		$relPath = implode('/', $segments) . '/' . $written['name'];
 
 		return [
 			'path' => 'user:' . $teacherUid . ':/' . $relPath,
-			'name' => $finalName,
+			'name' => $written['name'],
 			'size' => (int)$uploadedFile['size'],
+			'fileId' => $written['fileId'],
 		];
 	}
 
@@ -122,7 +123,7 @@ class HueFileService {
 	 * SchoolManager/<SchoolYear>/<Class - Subject>/<RoundTitle>/_Musterloesung/<FileName>
 	 *
 	 * @param array{tmp_name: string, name: string, size: int, error: int} $uploadedFile
-	 * @return array{path: string, name: string, size: int}
+	 * @return array{path: string, name: string, size: int, fileId: int}
 	 */
 	public function storeSolutionForCourse(Course $course, HueRound $round, array $uploadedFile): array {
 		$this->validateUpload($uploadedFile);
@@ -132,13 +133,14 @@ class HueFileService {
 
 		$teacherUid = $course->getTeacherUid();
 		$folder = $this->ensureUserFolder($teacherUid, $segments);
-		$finalName = $this->writeUniqueToUserFolder($folder, $safeName, $uploadedFile['tmp_name']);
-		$relPath = implode('/', $segments) . '/' . $finalName;
+		$written = $this->writeUniqueToUserFolder($folder, $safeName, $uploadedFile['tmp_name']);
+		$relPath = implode('/', $segments) . '/' . $written['name'];
 
 		return [
 			'path' => 'user:' . $teacherUid . ':/' . $relPath,
-			'name' => $finalName,
+			'name' => $written['name'],
 			'size' => (int)$uploadedFile['size'],
+			'fileId' => $written['fileId'],
 		];
 	}
 
@@ -147,7 +149,7 @@ class HueFileService {
 	 * SchoolManager/<SchoolYear>/<Class - Subject>/Arbeiten/<Date Title>/<FileName>
 	 *
 	 * @param array{tmp_name: string, name: string, size: int, error: int} $uploadedFile
-	 * @return array{path: string, name: string, size: int}
+	 * @return array{path: string, name: string, size: int, fileId: int}
 	 */
 	public function storeAssessmentFile(Course $course, Assessment $assessment, array $uploadedFile): array {
 		$this->validateUpload($uploadedFile);
@@ -162,13 +164,14 @@ class HueFileService {
 
 		$teacherUid = $course->getTeacherUid();
 		$folder = $this->ensureUserFolder($teacherUid, $segments);
-		$finalName = $this->writeUniqueToUserFolder($folder, $safeName, $uploadedFile['tmp_name']);
-		$relPath = implode('/', $segments) . '/' . $finalName;
+		$written = $this->writeUniqueToUserFolder($folder, $safeName, $uploadedFile['tmp_name']);
+		$relPath = implode('/', $segments) . '/' . $written['name'];
 
 		return [
 			'path' => 'user:' . $teacherUid . ':/' . $relPath,
-			'name' => $finalName,
+			'name' => $written['name'],
 			'size' => (int)$uploadedFile['size'],
+			'fileId' => $written['fileId'],
 		];
 	}
 
@@ -177,7 +180,7 @@ class HueFileService {
 	 * SchoolManager/<SchoolYear>/<Class - Subject>/<RoundTitle>/<StudentName>/<FileName>
 	 *
 	 * @param array{tmp_name: string, name: string, size: int, error: int} $uploadedFile
-	 * @return array{path: string, name: string, size: int}
+	 * @return array{path: string, name: string, size: int, fileId: int}
 	 */
 	public function storeSubmissionForCourse(
 		Course $course,
@@ -192,13 +195,14 @@ class HueFileService {
 
 		$teacherUid = $course->getTeacherUid();
 		$folder = $this->ensureUserFolder($teacherUid, $segments);
-		$finalName = $this->writeUniqueToUserFolder($folder, $safeName, $uploadedFile['tmp_name']);
-		$relPath = implode('/', $segments) . '/' . $finalName;
+		$written = $this->writeUniqueToUserFolder($folder, $safeName, $uploadedFile['tmp_name']);
+		$relPath = implode('/', $segments) . '/' . $written['name'];
 
 		return [
 			'path' => 'user:' . $teacherUid . ':/' . $relPath,
-			'name' => $finalName,
+			'name' => $written['name'],
 			'size' => (int)$uploadedFile['size'],
+			'fileId' => $written['fileId'],
 		];
 	}
 
@@ -264,11 +268,18 @@ class HueFileService {
 		];
 	}
 
-	public function readFile(string $storedPath): string {
+	public function readFile(string $storedPath, ?int $fileId = null): string {
 		$userRef = $this->parseUserPath($storedPath);
 		if ($userRef !== null) {
 			try {
 				$userFolder = $this->rootFolder->getUserFolder($userRef['uid']);
+				if ($fileId !== null && $fileId > 0) {
+					foreach ($userFolder->getById($fileId) as $nodeById) {
+						if ($nodeById instanceof File) {
+							return $nodeById->getContent();
+						}
+					}
+				}
 				$node = $userFolder->get($userRef['relPath']);
 				if (!$node instanceof File) {
 					throw new RuntimeException('Datei nicht gefunden.');
@@ -290,7 +301,7 @@ class HueFileService {
 		return $file->getContent();
 	}
 
-	public function deleteFile(?string $storedPath): void {
+	public function deleteFile(?string $storedPath, ?int $fileId = null): void {
 		if ($storedPath === null || $storedPath === '') {
 			return;
 		}
@@ -299,6 +310,14 @@ class HueFileService {
 		if ($userRef !== null) {
 			try {
 				$userFolder = $this->rootFolder->getUserFolder($userRef['uid']);
+				if ($fileId !== null && $fileId > 0) {
+					foreach ($userFolder->getById($fileId) as $nodeById) {
+						if ($nodeById instanceof File) {
+							$nodeById->delete();
+							return;
+						}
+					}
+				}
 				$node = $userFolder->get($userRef['relPath']);
 				$node->delete();
 			} catch (NotFoundException | NotPermittedException) {
@@ -468,7 +487,10 @@ class HueFileService {
 		return $folder;
 	}
 
-	private function writeUniqueToUserFolder(Folder $folder, string $safeName, string $tmpPath): string {
+	/**
+	 * @return array{name: string, fileId: int}
+	 */
+	private function writeUniqueToUserFolder(Folder $folder, string $safeName, string $tmpPath): array {
 		$content = file_get_contents($tmpPath);
 		if ($content === false) {
 			throw new RuntimeException('Hochgeladene Datei konnte nicht gelesen werden.');
@@ -487,7 +509,7 @@ class HueFileService {
 
 		$file = $folder->newFile($candidate);
 		$file->putContent($content);
-		return $candidate;
+		return ['name' => $candidate, 'fileId' => (int)$file->getId()];
 	}
 
 	/**

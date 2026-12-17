@@ -15,7 +15,9 @@ use OCA\SchoolManager\Db\CourseFinalGradeMapper;
 use OCA\SchoolManager\Db\CourseGradeTypeMapper;
 use OCA\SchoolManager\Db\CourseMapper;
 use OCA\SchoolManager\Db\CourseStudentMapper;
+use OCA\SchoolManager\Db\CourseTeacherMapper;
 use OCA\SchoolManager\Db\EarlyWarningMapper;
+use OCA\SchoolManager\Db\GradeAuditLogMapper;
 use OCA\SchoolManager\Db\HueEventMapper;
 use OCA\SchoolManager\Db\HueRoundMapper;
 use OCA\SchoolManager\Db\HueSubmissionFileMapper;
@@ -24,9 +26,11 @@ use OCA\SchoolManager\Db\Observation;
 use OCA\SchoolManager\Db\ObservationMapper;
 use OCA\SchoolManager\Db\ObservationScoreMapper;
 use OCA\SchoolManager\Db\ParticipationEntryMapper;
+use OCA\SchoolManager\Service\CourseAccessService;
 use OCA\SchoolManager\Service\CustomGradeTypeService;
 use OCA\SchoolManager\Service\HueFileService;
 use OCA\SchoolManager\Service\RoleService;
+use OCA\SchoolManager\Service\StudentPrivacyService;
 use OCA\SchoolManager\Service\StudentService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
@@ -62,6 +66,10 @@ class CourseController extends Controller {
 		private readonly AssessmentFileMapper $assessmentFileMapper,
 		private readonly StudentService $studentService,
 		private readonly CustomGradeTypeService $customGradeTypeService,
+		private readonly CourseTeacherMapper $courseTeacherMapper,
+		private readonly GradeAuditLogMapper $gradeAuditLogMapper,
+		private readonly CourseAccessService $courseAccessService,
+		private readonly StudentPrivacyService $studentPrivacyService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -76,7 +84,7 @@ class CourseController extends Controller {
 
 		$isTeacher = $this->roleService->isTeacher($uid);
 		if ($isTeacher) {
-			$courses = $this->courseMapper->findByTeacher($uid);
+			$courses = $this->courseAccessService->findCoursesForTeacher($uid);
 		} else {
 			$studentKey = $this->studentService->resolveStudentKeyForUser($user);
 			$courseIds = $this->courseStudentMapper->findCourseIdsByStudentUid($studentKey);
@@ -167,7 +175,7 @@ class CourseController extends Controller {
 		}
 
 		$course = $this->courseMapper->findById($id);
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
@@ -197,61 +205,80 @@ class CourseController extends Controller {
 		}
 
 		$course = $this->courseMapper->findById($id);
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
-
-		$rounds = $this->roundMapper->findByCourseIds([$course->getId()]);
-		foreach ($rounds as $round) {
-			foreach ($this->submissionMapper->findByRoundId($round->getId()) as $sub) {
-				foreach ($this->submissionFileMapper->findBySubmissionId($sub->getId()) as $f) {
-					$this->fileService->deleteFile($f->getFilePath());
-				}
-				$this->fileService->deleteFile($sub->getFilePath());
-				$this->submissionFileMapper->deleteBySubmissionId($sub->getId());
-			}
-			$this->fileService->deleteFile($round->getAngabeFilePath());
-			$this->fileService->deleteFile($round->getSolutionFilePath());
-			$this->fileService->deleteRoundFiles($round->getId());
-			$this->eventMapper->deleteByRoundId($round->getId());
-			$this->submissionMapper->deleteByRoundId($round->getId());
+		if (!$this->courseAccessService->isOwner($course, $uid) && !$this->roleService->isAdmin($uid)) {
+			return new JSONResponse(['error' => 'Nur die leitende Lehrkraft oder ein Admin darf diesen Unterricht löschen.'], Http::STATUS_FORBIDDEN);
 		}
-		$this->roundMapper->deleteByCourseId($course->getId());
 
-		// Milestone 2 data: clean up all related rows so deleting a course
-		// does not leave orphaned entries behind.
-		$assessmentIds = array_map(
-			static fn (Assessment $assessment): int => $assessment->getId(),
-			$this->assessmentMapper->findByCourseId($course->getId())
-		);
-		foreach ($assessmentIds as $assessmentId) {
-			foreach ($this->assessmentFileMapper->findByAssessmentId($assessmentId) as $assessmentFile) {
-				$this->fileService->deleteFile($assessmentFile->getFilePath());
-			}
-			$this->assessmentFileMapper->deleteByAssessmentId($assessmentId);
-			$this->assessmentResultMapper->deleteByAssessmentId($assessmentId);
-			$this->assessmentReturnMapper->deleteByAssessmentId($assessmentId);
-		}
-		$this->assessmentMapper->deleteByCourseId($course->getId());
-
-		$observationIds = array_map(
-			static fn (Observation $observation): int => $observation->getId(),
-			$this->observationMapper->findByCourseId($course->getId())
-		);
-		foreach ($observationIds as $observationId) {
-			$this->observationScoreMapper->deleteByObservationId($observationId);
-		}
-		$this->observationMapper->deleteByCourseId($course->getId());
-
-		$this->participationEntryMapper->deleteByCourseId($course->getId());
-		$this->earlyWarningMapper->deleteByCourseId($course->getId());
-		$this->courseFinalGradeMapper->deleteByCourseId($course->getId());
-		$this->courseGradeTypeMapper->deleteByCourseId($course->getId());
-
-		$this->courseStudentMapper->deleteByCourseId($course->getId());
-		$this->courseMapper->delete($course);
+		$this->studentPrivacyService->purgeCourse($course);
 
 		return new JSONResponse(['ok' => true]);
+	}
+
+	#[NoAdminRequired]
+	public function teachers(): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen die Lehrkräfteliste abrufen.'], Http::STATUS_FORBIDDEN);
+		}
+
+		return new JSONResponse(['teachers' => $this->courseAccessService->listAllTeachers()]);
+	}
+
+	#[NoAdminRequired]
+	public function updateTeachers(int $id): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Zugriffsrechte ändern.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$course = $this->courseMapper->findById($id);
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+		if (!$this->courseAccessService->isOwner($course, $uid) && !$this->roleService->isAdmin($uid)) {
+			return new JSONResponse(['error' => 'Nur die leitende Lehrkraft oder ein Admin darf Lehrkräfte zuweisen oder übergeben.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$allTeachers = $this->courseAccessService->listAllTeachers();
+		$validTeachers = [];
+		foreach ($allTeachers as $t) {
+			$validTeachers[$t['uid']] = true;
+		}
+
+		$ownerRaw = $this->request->getParam('ownerUid', null);
+		if (is_string($ownerRaw) && trim($ownerRaw) !== '' && trim($ownerRaw) !== $course->getTeacherUid()) {
+			$newOwner = trim($ownerRaw);
+			if (!isset($validTeachers[$newOwner])) {
+				return new JSONResponse(['error' => 'Die gewählte Lehrkraft existiert nicht oder hat keine Lehrerrolle.'], Http::STATUS_BAD_REQUEST);
+			}
+			$course->setTeacherUid($newOwner);
+			$this->courseMapper->update($course);
+		}
+
+		$coRaw = $this->request->getParam('coTeacherUids', []);
+		if (!is_array($coRaw)) {
+			return new JSONResponse(['error' => 'Ungültige Auswahl von Co-Lehrkräften.'], Http::STATUS_BAD_REQUEST);
+		}
+		$coUids = [];
+		foreach ($coRaw as $rawUid) {
+			if (!is_string($rawUid)) {
+				continue;
+			}
+			$clean = trim($rawUid);
+			if ($clean !== '' && $clean !== $course->getTeacherUid() && isset($validTeachers[$clean])) {
+				$coUids[] = $clean;
+			}
+		}
+		$this->courseTeacherMapper->replaceCoTeachers($course->getId(), $coUids);
+
+		$studentUids = $this->courseStudentMapper->findStudentUidsByCourseId($course->getId());
+		$data = $this->coursePayload($course, $studentUids);
+		$data['studentUids'] = $studentUids;
+
+		return new JSONResponse(['course' => $data]);
 	}
 
 	#[NoAdminRequired]
@@ -272,7 +299,7 @@ class CourseController extends Controller {
 		}
 
 		$course = $this->courseMapper->findById($id);
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
@@ -295,7 +322,7 @@ class CourseController extends Controller {
 		}
 
 		$course = $this->courseMapper->findById($id);
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
@@ -317,7 +344,7 @@ class CourseController extends Controller {
 		}
 
 		$course = $this->courseMapper->findById($id);
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
@@ -365,7 +392,7 @@ class CourseController extends Controller {
 		}
 
 		$course = $this->courseMapper->findById($id);
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
@@ -389,10 +416,14 @@ class CourseController extends Controller {
 	 * @return array<string, mixed>
 	 */
 	private function coursePayload(Course $course, array $studentUids): array {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
 		$data = $course->toArray();
 		$data['groupDisplayName'] = $course->getGroupId();
 		$data['studentCount'] = count($studentUids);
 		$data['customGradeTypes'] = $this->courseGradeTypeMapper->toArrayRows($course->getId());
+		$data['teacherUid'] = $course->getTeacherUid();
+		$data['coTeacherUids'] = $this->courseAccessService->getCoTeacherUids($course->getId());
+		$data['isOwner'] = $uid !== '' && ($this->courseAccessService->isOwner($course, $uid) || $this->roleService->isAdmin($uid));
 		return $data;
 	}
 

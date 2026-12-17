@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { api } from '../api/client';
-import type { CsvImportResult, ImportedStudent } from '../types';
+import type { CsvImportResult, ImportedStudent, SchoolYearSummary } from '../types';
 
 const loading = ref(true);
 const importing = ref(false);
@@ -14,19 +14,62 @@ const classes = ref<string[]>([]);
 const linkedCount = ref(0);
 const classFilter = ref('all');
 const search = ref('');
+const schoolYears = ref<SchoolYearSummary[]>([]);
+const privacyMsg = ref<string | null>(null);
+const busyPurge = ref(false);
 
 async function loadStudents() {
   loading.value = true;
   error.value = null;
   try {
-    const res = await api.getStudents();
+    const [res, syRes] = await Promise.all([
+      api.getStudents(),
+      api.getAdminSchoolYears().catch(() => ({ schoolYears: [] as SchoolYearSummary[] })),
+    ]);
     students.value = res.students;
     classes.value = res.classes;
     linkedCount.value = res.linkedCount;
+    schoolYears.value = syRes.schoolYears;
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Schülerliste konnte nicht geladen werden.';
   } finally {
     loading.value = false;
+  }
+}
+
+async function purgeStudent(st: ImportedStudent) {
+  if (!confirm(`Alle Daten und Abgabe-Dateien von „${st.displayName}“ (${st.className}) endgültig und unwiderruflich löschen?`)) {
+    return;
+  }
+  busyPurge.value = true;
+  error.value = null;
+  privacyMsg.value = null;
+  try {
+    const res = await api.purgeStudent(st.id);
+    privacyMsg.value = `Daten von „${st.displayName}“ gelöscht (${res.deletedRows} Datensätze, ${res.deletedFiles} Dateien).`;
+    await loadStudents();
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Schülerdaten konnten nicht gelöscht werden.';
+  } finally {
+    busyPurge.value = false;
+  }
+}
+
+async function purgeSchoolYear(sy: SchoolYearSummary) {
+  if (!confirm(`Alle ${sy.courseCount} Unterrichte des Schuljahres „${sy.schoolYear}“ inkl. aller Noten, HÜs und Dateien endgültig löschen?`)) {
+    return;
+  }
+  busyPurge.value = true;
+  error.value = null;
+  privacyMsg.value = null;
+  try {
+    const res = await api.purgeSchoolYear(sy.schoolYear);
+    privacyMsg.value = `Schuljahr „${sy.schoolYear}“ bereinigt (${res.deletedCourses} Unterrichte gelöscht).`;
+    await loadStudents();
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Schuljahr konnte nicht bereinigt werden.';
+  } finally {
+    busyPurge.value = false;
   }
 }
 
@@ -172,6 +215,8 @@ loadStudents();
         </div>
       </div>
 
+      <div v-if="privacyMsg" class="sm-alert sm-alert-success" style="margin-bottom: 12px">{{ privacyMsg }}</div>
+
       <div v-if="loading" class="sm-muted">Lade Schülerliste …</div>
       <div v-else-if="filteredStudents.length === 0" class="sm-muted">
         Noch keine Schüler importiert.
@@ -185,6 +230,7 @@ loadStudents();
               <th>E-Mail (M365)</th>
               <th>SchKz</th>
               <th>Status</th>
+              <th style="width: 220px">Datenschutz</th>
             </tr>
           </thead>
           <tbody>
@@ -196,6 +242,63 @@ loadStudents();
               <td>
                 <span v-if="st.linked" class="sm-badge sm-badge-submitted">M365 verknüpft</span>
                 <span v-else class="sm-badge sm-badge-open">Wartet auf 1. Login</span>
+              </td>
+              <td>
+                <div class="sm-flex-gap" style="flex-wrap: nowrap">
+                  <a
+                    class="sm-btn sm-btn-sm"
+                    :href="api.studentExportUrl(st.id)"
+                    target="_blank"
+                    rel="noopener"
+                  >
+                    DSGVO-Export
+                  </a>
+                  <button
+                    type="button"
+                    class="sm-btn sm-btn-danger sm-btn-sm"
+                    :disabled="busyPurge"
+                    @click="purgeStudent(st)"
+                  >
+                    Löschen
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="sm-card">
+      <h3 style="margin: 0 0 6px; font-size: 16px">Datenschutz &amp; Aufbewahrung (Schuljahre)</h3>
+      <p class="sm-muted" style="margin: 0 0 12px; font-size: 13px">
+        Abgeschlossene Schuljahre können hier vollständig (inkl. aller Unterrichte, Noten, Abgaben und Dateien) bereinigt werden.
+      </p>
+      <div v-if="schoolYears.length === 0" class="sm-muted" style="font-size: 13px">
+        Noch keine Unterrichte nach Schuljahren vorhanden.
+      </div>
+      <div v-else class="sm-table-wrap">
+        <table class="sm-table">
+          <thead>
+            <tr>
+              <th>Schuljahr</th>
+              <th>Unterrichte</th>
+              <th style="width: 180px"></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="sy in schoolYears" :key="sy.schoolYear">
+              <td><strong>{{ sy.schoolYear }}</strong></td>
+              <td>{{ sy.courseCount }}</td>
+              <td>
+                <button
+                  type="button"
+                  class="sm-btn sm-btn-danger sm-btn-sm"
+                  :disabled="busyPurge"
+                  @click="purgeSchoolYear(sy)"
+                >
+                  Schuljahr bereinigen
+                </button>
               </td>
             </tr>
           </tbody>

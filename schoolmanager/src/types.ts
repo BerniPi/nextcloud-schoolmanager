@@ -44,6 +44,8 @@ export interface CustomGradeType {
 export interface Course {
   id: number;
   teacherUid: string;
+  coTeacherUids?: string[];
+  isOwner?: boolean;
   groupId: string;
   groupDisplayName: string;
   subject: string;
@@ -547,6 +549,32 @@ export interface StudentAssessmentGrade {
   points: number | null;
   grade: number | null;
   isAbsent: boolean;
+}
+
+export interface TeacherOption {
+  uid: string;
+  displayName: string;
+}
+
+export interface SchoolYearSummary {
+  schoolYear: string;
+  courseCount: number;
+}
+
+export interface GradeAuditEntry {
+  id: number;
+  courseId: number;
+  entityType: 'assessment_result' | 'final_grade' | string;
+  entityId: number;
+  entityTitle: string;
+  studentUid: string;
+  studentName: string;
+  actorUid: string;
+  actorName: string;
+  action: string;
+  oldValue: Record<string, unknown> | null;
+  newValue: Record<string, unknown> | null;
+  createdAt: number;
 }
 
 export interface StudentHomeworkGrade {

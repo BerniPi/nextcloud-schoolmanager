@@ -14,7 +14,7 @@ import { assessmentBadgeClass, assessmentTypeLabel, formatDateDe, formatNumber, 
 import { focusNeighbourPoints, pointsNavigationStep } from '../../utils/points-navigation';
 import { createSaveQueue, hasBadInput } from '../../utils/save-queue';
 import SaveStatus from './SaveStatus.vue';
-import type { AssessmentRosterRow, AssessmentSummary } from '../../types';
+import type { AssessmentRosterRow, AssessmentSummary, GradeAuditEntry } from '../../types';
 
 interface GradeDraft {
   /** type="number" liefert nach dem Leeren '' statt null. */
@@ -48,6 +48,35 @@ const gradingDrafts = reactive<Record<string, GradeDraft>>({});
 const dueDrafts = reactive<Record<string, string>>({});
 const bulkDueDate = ref('');
 const queue = createSaveQueue();
+const auditEntries = ref<GradeAuditEntry[]>([]);
+const loadingAudit = ref(false);
+const auditLoaded = ref(false);
+
+async function toggleAudit(event: Event) {
+  const open = (event.target as HTMLDetailsElement).open;
+  if (!open || auditLoaded.value) return;
+  loadingAudit.value = true;
+  try {
+    const res = await api.getAssessmentAudit(props.assessment.id);
+    auditEntries.value = res.entries;
+    auditLoaded.value = true;
+  } catch {
+    auditEntries.value = [];
+  } finally {
+    loadingAudit.value = false;
+  }
+}
+
+function formatAuditSnap(snap: Record<string, unknown> | null): string {
+  if (!snap) return '–';
+  const parts: string[] = [];
+  if (snap.isAbsent) parts.push('Abwesend');
+  if (snap.points !== null && snap.points !== undefined) parts.push(`${snap.points} Pkt.`);
+  if (snap.grade !== null && snap.grade !== undefined) parts.push(`Note ${snap.grade}`);
+  if (snap.isMadeUp) parts.push('Nacharbeit/Ersatz');
+  if (snap.note) parts.push(`„${snap.note}“`);
+  return parts.length > 0 ? parts.join(' · ') : '–';
+}
 
 watch(
   () => props.assessment.id,
@@ -577,6 +606,38 @@ defineExpose({ reload: loadRoster });
           </tbody>
         </table>
       </div>
+
+      <details style="margin-top: 14px" @toggle="toggleAudit">
+        <summary class="sm-muted" style="cursor: pointer; font-size: 13px">
+          Änderungsverlauf anzeigen (Bewertungsprotokoll)
+        </summary>
+        <div v-if="loadingAudit" class="sm-muted" style="margin-top: 8px; font-size: 13px">Lade Verlauf …</div>
+        <div v-else-if="auditEntries.length === 0" class="sm-muted" style="margin-top: 8px; font-size: 13px">
+          Noch keine Änderungen protokolliert.
+        </div>
+        <div v-else class="sm-table-wrap" style="margin-top: 8px">
+          <table class="sm-table">
+            <thead>
+              <tr>
+                <th>Zeitpunkt</th>
+                <th>Schüler</th>
+                <th>Lehrkraft</th>
+                <th>Vorher</th>
+                <th>Nachher</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="entry in auditEntries" :key="entry.id">
+                <td class="sm-muted" style="white-space: nowrap">{{ new Date(entry.createdAt).toLocaleString('de-AT') }}</td>
+                <td>{{ entry.studentName }}</td>
+                <td class="sm-muted">{{ entry.actorName }}</td>
+                <td class="sm-muted">{{ formatAuditSnap(entry.oldValue) }}</td>
+                <td>{{ formatAuditSnap(entry.newValue) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
     </div>
   </div>
 </template>

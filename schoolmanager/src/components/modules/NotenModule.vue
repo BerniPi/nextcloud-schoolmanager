@@ -5,7 +5,7 @@ import { parseThreshold } from '../../utils/assessment-grade';
 import { formatDateDe, formatNumber, gradeLabel } from '../../utils/grades';
 import { createSaveQueue, hasBadInput } from '../../utils/save-queue';
 import SaveStatus from './SaveStatus.vue';
-import type { Course, CourseStudentEvaluation, CourseWeights, CustomGradeType, EarlyWarningRow, EvaluationHomework, GradeEvaluation, GradeMethod, GradeType } from '../../types';
+import type { Course, CourseStudentEvaluation, CourseWeights, CustomGradeType, EarlyWarningRow, EvaluationHomework, GradeAuditEntry, GradeEvaluation, GradeMethod, GradeType } from '../../types';
 
 interface FinalGradeDraft {
   manualGrade: string;
@@ -21,6 +21,36 @@ const error = ref<string | null>(null);
 const successMsg = ref<string | null>(null);
 const evaluation = ref<GradeEvaluation | null>(null);
 const gradeLabels = ref<Record<number, string>>({});
+const auditEntries = ref<GradeAuditEntry[]>([]);
+const loadingAudit = ref(false);
+const auditLoaded = ref(false);
+
+async function toggleAudit(event: Event) {
+  const open = (event.target as HTMLDetailsElement).open;
+  if (!open || auditLoaded.value) return;
+  loadingAudit.value = true;
+  try {
+    const res = await api.getCourseGradeAudit(props.course.id);
+    auditEntries.value = res.entries;
+    auditLoaded.value = true;
+  } catch {
+    auditEntries.value = [];
+  } finally {
+    loadingAudit.value = false;
+  }
+}
+
+function formatAuditSnap(snap: Record<string, unknown> | null): string {
+  if (!snap) return '–';
+  const parts: string[] = [];
+  if (snap.isAbsent) parts.push('Abwesend');
+  if (snap.points !== null && snap.points !== undefined) parts.push(`${snap.points} Pkt.`);
+  if (snap.grade !== null && snap.grade !== undefined) parts.push(`Note ${snap.grade}`);
+  if (snap.manualGrade !== null && snap.manualGrade !== undefined) parts.push(`Endnote ${snap.manualGrade}`);
+  if (snap.semester !== null && snap.semester !== undefined) parts.push(`${snap.semester}. Sem.`);
+  if (snap.note) parts.push(`„${snap.note}“`);
+  return parts.length > 0 ? parts.join(' · ') : '–';
+}
 
 // type="number" liefert nach einer Eingabe Zahlen, leer ''.
 const weightsDraft = reactive<Record<SystemWeightKey, string | number>>({
@@ -753,6 +783,42 @@ const weightsSum = computed(() => {
           </div>
         </form>
       </div>
+    </div>
+
+    <div class="sm-card">
+      <details @toggle="toggleAudit">
+        <summary style="cursor: pointer; font-weight: 600">
+          Änderungsverlauf der Noten anzeigen (Arbeiten &amp; Endnoten)
+        </summary>
+        <div v-if="loadingAudit" class="sm-muted" style="margin-top: 8px; font-size: 13px">Lade Verlauf …</div>
+        <div v-else-if="auditEntries.length === 0" class="sm-muted" style="margin-top: 8px; font-size: 13px">
+          Noch keine Notenänderungen in diesem Unterricht protokolliert.
+        </div>
+        <div v-else class="sm-table-wrap" style="margin-top: 8px">
+          <table class="sm-table">
+            <thead>
+              <tr>
+                <th>Zeitpunkt</th>
+                <th>Bereich</th>
+                <th>Schüler</th>
+                <th>Lehrkraft</th>
+                <th>Vorher</th>
+                <th>Nachher</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="entry in auditEntries" :key="entry.id">
+                <td class="sm-muted" style="white-space: nowrap">{{ new Date(entry.createdAt).toLocaleString('de-AT') }}</td>
+                <td>{{ entry.entityTitle }}</td>
+                <td>{{ entry.studentName }}</td>
+                <td class="sm-muted">{{ entry.actorName }}</td>
+                <td class="sm-muted">{{ formatAuditSnap(entry.oldValue) }}</td>
+                <td>{{ formatAuditSnap(entry.newValue) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
     </div>
   </div>
 </template>

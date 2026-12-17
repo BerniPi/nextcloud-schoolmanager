@@ -259,6 +259,7 @@ defineExpose({ openCreate, openEdit });
               type="number"
               min="0"
               max="1000"
+              step="any"
               class="sm-input"
               style="width: 90px"
               aria-label="Maximalpunkte"

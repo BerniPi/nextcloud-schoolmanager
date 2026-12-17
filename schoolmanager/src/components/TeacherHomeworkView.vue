@@ -16,6 +16,7 @@ import SaveStatus from './modules/SaveStatus.vue';
 import GradeTypesModal from './modals/GradeTypesModal.vue';
 import AiRulesModal from './modals/AiRulesModal.vue';
 import CourseModal from './modals/CourseModal.vue';
+import CourseTeachersModal from './modals/CourseTeachersModal.vue';
 import EditStudentsModal from './modals/EditStudentsModal.vue';
 import RoundModal from './modals/RoundModal.vue';
 import type {
@@ -85,6 +86,7 @@ const editStudentsModalRef = ref<InstanceType<typeof EditStudentsModal> | null>(
 
 // Round-Modal (Create & Edit) – Inhalt in modals/RoundModal.vue
 const gradeTypesModalRef = ref<InstanceType<typeof GradeTypesModal> | null>(null);
+const courseTeachersModalRef = ref<InstanceType<typeof CourseTeachersModal> | null>(null);
 const roundModalRef = ref<InstanceType<typeof RoundModal> | null>(null);
 
 // Teacher & Course AI Rules modal (Inhalt in modals/AiRulesModal.vue)
@@ -619,10 +621,22 @@ function handleAiRulesSaved(course: Course) {
           <button type="button" class="sm-btn sm-btn-sm" @click="gradeTypesModalRef?.open(selectedCourse)">
             Notenarten
           </button>
+          <button
+            v-if="selectedCourse.isOwner !== false"
+            type="button"
+            class="sm-btn sm-btn-sm"
+            @click="courseTeachersModalRef?.open(selectedCourse)"
+          >
+            Lehrkräfte
+          </button>
           <button class="sm-btn sm-btn-sm" @click="openEditStudentsModal">
             Schüler ({{ selectedCourse.studentCount }})
           </button>
-          <button class="sm-btn sm-btn-danger sm-btn-sm" @click="deleteSelectedCourse">
+          <button
+            v-if="selectedCourse.isOwner !== false"
+            class="sm-btn sm-btn-danger sm-btn-sm"
+            @click="deleteSelectedCourse"
+          >
             Unterricht löschen
           </button>
           <button
@@ -866,7 +880,7 @@ function handleAiRulesSaved(course: Course) {
                   </td>
                   <td>
                     <span v-if="activeRound.maxPoints === 0" class="sm-muted">Ohne Punkte</span>
-                    <div v-else-if="activeRound.maxPoints <= 5" class="sm-grade-pills">
+                    <div v-else-if="activeRound.maxPoints <= 5 && Number.isInteger(activeRound.maxPoints)" class="sm-grade-pills">
                       <button
                         v-for="pts in Array.from({ length: activeRound.maxPoints + 1 }, (_, i) => i)"
                         :key="pts"
@@ -884,6 +898,7 @@ function handleAiRulesSaved(course: Course) {
                         type="number"
                         min="0"
                         :max="activeRound.maxPoints"
+                        step="any"
                         class="sm-input"
                         style="width: 72px"
                         :aria-label="`Punkte für ${row.displayName}`"
@@ -1031,6 +1046,7 @@ function handleAiRulesSaved(course: Course) {
     <!-- Course-/Schüler-Modals -->
     <CourseModal ref="courseModalRef" :groups="groups" @created="handleCourseCreated" />
     <GradeTypesModal ref="gradeTypesModalRef" @saved="handleGradeTypesSaved" />
+    <CourseTeachersModal ref="courseTeachersModalRef" @saved="emit('courseUpdated', $event)" />
     <EditStudentsModal ref="editStudentsModalRef" :groups="groups" @saved="handleCourseStudentsSaved" />
 
     <!-- Create / Edit Round Modal -->

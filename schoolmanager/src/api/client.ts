@@ -12,6 +12,7 @@ import type {
   CourseWeights,
   CustomGradeTypeTemplate,
   CsvImportResult,
+  GradeAuditEntry,
   GradeEvaluation,
   GradeOptions,
   GradeScaleThreshold,
@@ -25,8 +26,10 @@ import type {
   ParticipationMatrix,
   ParticipationValue,
   ParticipationWeek,
+  SchoolYearSummary,
   StudentCourseGrades,
   StudentSubmission,
+  TeacherOption,
   TeacherSubmissionRow,
 } from '../types';
 
@@ -125,6 +128,15 @@ export const api = {
     requestJson<{ teacherPrompt: string; defaultPrompt: string }>('/api/v1/teacher/ai-prompt', {
       method: 'POST',
       body: JSON.stringify({ teacherPrompt }),
+    }),
+  getTeachers: () => requestJson<{ teachers: TeacherOption[] }>('/api/v1/teachers'),
+  updateCourseTeachers: (
+    courseId: number,
+    payload: { ownerUid?: string; coTeacherUids: string[] },
+  ) =>
+    requestJson<{ course: Course }>(`/api/v1/courses/${courseId}/teachers`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
     }),
   deleteCourse: (id: number) =>
     requestJson<{ ok: boolean }>(`/api/v1/courses/${id}`, { method: 'DELETE' }),
@@ -282,6 +294,18 @@ export const api = {
   },
   deleteStudent: (id: number) =>
     requestJson<{ ok: boolean }>(`/api/v1/students/${id}`, { method: 'DELETE' }),
+  studentExportUrl: (id: number) => appUrl(`/api/v1/students/${id}/export`),
+  purgeStudent: (id: number) =>
+    requestJson<{ ok: boolean; deletedFiles: number; deletedRows: number }>(`/api/v1/students/${id}/purge`, {
+      method: 'DELETE',
+    }),
+  getAdminSchoolYears: () =>
+    requestJson<{ schoolYears: SchoolYearSummary[] }>('/api/v1/admin/school-years'),
+  purgeSchoolYear: (schoolYear: string) =>
+    requestJson<{ ok: boolean; deletedCourses: number }>('/api/v1/admin/school-years/purge', {
+      method: 'POST',
+      body: JSON.stringify({ schoolYear }),
+    }),
 
   // Mitarbeit (wöchentlich + / ~ / − je ISO-Kalenderwoche)
   getParticipation: (courseId: number, date?: string) =>
@@ -477,6 +501,11 @@ export const api = {
         body: JSON.stringify(payload),
       },
     ),
+
+  getAssessmentAudit: (assessmentId: number) =>
+    requestJson<{ entries: GradeAuditEntry[] }>(`/api/v1/assessments/${assessmentId}/audit`),
+  getCourseGradeAudit: (courseId: number) =>
+    requestJson<{ entries: GradeAuditEntry[] }>(`/api/v1/courses/${courseId}/grade-audit`),
 
   // Noten & Frühwarnung
   getGradeEvaluation: (courseId: number) =>

@@ -7,6 +7,7 @@ namespace OCA\SchoolManager\Controller;
 use DateTimeImmutable;
 use DateTimeZone;
 use OCA\SchoolManager\AppInfo\Application;
+use OCA\SchoolManager\Db\AssessmentMapper;
 use OCA\SchoolManager\Db\Course;
 use OCA\SchoolManager\Db\CourseFinalGrade;
 use OCA\SchoolManager\Db\CourseFinalGradeMapper;
@@ -15,6 +16,9 @@ use OCA\SchoolManager\Db\CourseMapper;
 use OCA\SchoolManager\Db\CourseStudentMapper;
 use OCA\SchoolManager\Db\EarlyWarning;
 use OCA\SchoolManager\Db\EarlyWarningMapper;
+use OCA\SchoolManager\Db\GradeAuditLogMapper;
+use OCA\SchoolManager\Service\CourseAccessService;
+use OCA\SchoolManager\Service\GradeAuditService;
 use OCA\SchoolManager\Service\GradeEvaluationService;
 use OCA\SchoolManager\Service\GradingService;
 use OCA\SchoolManager\Service\RoleService;
@@ -52,6 +56,10 @@ class GradeController extends Controller {
 		private readonly EarlyWarningMapper $earlyWarningMapper,
 		private readonly GradingService $gradingService,
 		private readonly GradeEvaluationService $gradeEvaluationService,
+		private readonly CourseAccessService $courseAccessService,
+		private readonly GradeAuditService $gradeAuditService,
+		private readonly GradeAuditLogMapper $gradeAuditLogMapper,
+		private readonly AssessmentMapper $assessmentMapper,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -208,6 +216,13 @@ class GradeController extends Controller {
 		$note = $note !== '' ? mb_substr($note, 0, 2000) : null;
 
 		$existing = $this->courseFinalGradeMapper->findByCourseStudentSemester($course->getId(), $studentUid, $semester);
+		$oldSnapshot = $existing !== null ? [
+			'semester' => $existing->getSemester(),
+			'manualGrade' => $existing->getManualGrade(),
+			'suggestedGrade' => $existing->getSuggestedGrade(),
+			'note' => $existing->getNote(),
+		] : null;
+		$isNew = $existing === null;
 		if ($existing === null) {
 			$existing = new CourseFinalGrade();
 			$existing->setCourseId($course->getId());
@@ -223,6 +238,21 @@ class GradeController extends Controller {
 		} else {
 			$this->courseFinalGradeMapper->insert($existing);
 		}
+
+		$this->gradeAuditService->recordFinalGradeChange(
+			$course->getId(),
+			$existing->getId(),
+			$studentUid,
+			$this->userSession->getUser()?->getUID() ?? '',
+			$isNew ? 'created' : 'updated',
+			$oldSnapshot,
+			[
+				'semester' => $existing->getSemester(),
+				'manualGrade' => $existing->getManualGrade(),
+				'suggestedGrade' => $existing->getSuggestedGrade(),
+				'note' => $existing->getNote(),
+			],
+		);
 
 		// Fresh evaluation so the UI shows the saved state immediately.
 		$evaluation = $this->gradeEvaluationService->evaluateCourse($course);
@@ -348,6 +378,20 @@ class GradeController extends Controller {
 		return new DataDownloadResponse($content, $filename, 'text/csv; charset=utf-8');
 	}
 
+	#[NoAdminRequired]
+	public function audit(int $id): JSONResponse {
+		$course = $this->requireOwnCourse($id);
+		if ($course instanceof JSONResponse) {
+			return $course;
+		}
+		$titles = [];
+		foreach ($this->assessmentMapper->findByCourseId($course->getId()) as $a) {
+			$titles[$a->getId()] = $a->getTitle();
+		}
+		$logs = $this->gradeAuditLogMapper->findByCourse($course->getId());
+		return new JSONResponse(['entries' => $this->gradeAuditService->formatEntries($logs, $titles)]);
+	}
+
 	/**
 	 * @return Course|JSONResponse
 	 */
@@ -358,7 +402,7 @@ class GradeController extends Controller {
 		}
 
 		$course = $this->courseMapper->findById($id);
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		return $course;
@@ -379,7 +423,7 @@ class GradeController extends Controller {
 		}
 
 		$course = $this->courseMapper->findById($warning->getCourseId());
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		return $warning;

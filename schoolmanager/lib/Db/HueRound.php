@@ -21,10 +21,14 @@ use OCP\AppFramework\Db\Entity;
  * @method void setAngabeFilePath(?string $angabeFilePath)
  * @method string|null getAngabeFileName()
  * @method void setAngabeFileName(?string $angabeFileName)
+ * @method int|null getAngabeFileId()
+ * @method void setAngabeFileId(?int $angabeFileId)
  * @method string|null getSolutionFilePath()
  * @method void setSolutionFilePath(?string $solutionFilePath)
  * @method string|null getSolutionFileName()
  * @method void setSolutionFileName(?string $solutionFileName)
+ * @method int|null getSolutionFileId()
+ * @method void setSolutionFileId(?int $solutionFileId)
  * @method string|null getSolutionNotes()
  * @method void setSolutionNotes(?string $solutionNotes)
  * @method string|null getBookFileName()
@@ -35,8 +39,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setSolutionBookFileName(?string $solutionBookFileName)
  * @method string|null getSolutionBookPages()
  * @method void setSolutionBookPages(?string $solutionBookPages)
- * @method int getMaxPoints()
- * @method void setMaxPoints(int $maxPoints)
+ * @method float getMaxPoints()
+ * @method void setMaxPoints(float $maxPoints)
  * @method int getAllowLate()
  * @method void setAllowLate(int $allowLate)
  * @method string getCreatedBy()
@@ -52,14 +56,16 @@ class HueRound extends Entity {
 	protected ?string $description = null;
 	protected ?string $angabeFilePath = null;
 	protected ?string $angabeFileName = null;
+	protected ?int $angabeFileId = null;
 	protected ?string $solutionFilePath = null;
 	protected ?string $solutionFileName = null;
+	protected ?int $solutionFileId = null;
 	protected ?string $solutionNotes = null;
 	protected ?string $bookFileName = null;
 	protected ?string $bookPages = null;
 	protected ?string $solutionBookFileName = null;
 	protected ?string $solutionBookPages = null;
-	protected int $maxPoints = 2;
+	protected float $maxPoints = 2.0;
 	protected int $allowLate = 1;
 	protected string $createdBy = '';
 	protected int $createdAt = 0;
@@ -67,7 +73,9 @@ class HueRound extends Entity {
 	public function __construct() {
 		$this->addType('id', 'integer');
 		$this->addType('courseId', 'integer');
-		$this->addType('maxPoints', 'integer');
+		$this->addType('angabeFileId', 'integer');
+		$this->addType('solutionFileId', 'integer');
+		$this->addType('maxPoints', 'float');
 		$this->addType('allowLate', 'integer');
 		$this->addType('createdAt', 'integer');
 	}

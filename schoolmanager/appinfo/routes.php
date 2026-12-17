@@ -13,6 +13,8 @@ return [
 		['name' => 'course#updateStudents', 'url' => '/api/v1/courses/{id}/students', 'verb' => 'PUT'],
 		['name' => 'course#updateGradeTypes', 'url' => '/api/v1/courses/{id}/grade-types', 'verb' => 'PUT'],
 		['name' => 'course#updateAiPrompt', 'url' => '/api/v1/courses/{id}/ai-prompt', 'verb' => 'PUT'],
+		['name' => 'course#updateTeachers', 'url' => '/api/v1/courses/{id}/teachers', 'verb' => 'PUT'],
+		['name' => 'course#teachers', 'url' => '/api/v1/teachers', 'verb' => 'GET'],
 		['name' => 'course#destroy', 'url' => '/api/v1/courses/{id}', 'verb' => 'DELETE'],
 		['name' => 'course#materials', 'url' => '/api/v1/courses/{id}/materials', 'verb' => 'GET'],
 		['name' => 'course#downloadMaterial', 'url' => '/api/v1/courses/{id}/materials/file', 'verb' => 'GET'],
@@ -22,6 +24,10 @@ return [
 		['name' => 'student#index', 'url' => '/api/v1/students', 'verb' => 'GET'],
 		['name' => 'student#import', 'url' => '/api/v1/students/import', 'verb' => 'POST'],
 		['name' => 'student#destroy', 'url' => '/api/v1/students/{id}', 'verb' => 'DELETE'],
+		['name' => 'student#exportData', 'url' => '/api/v1/students/{id}/export', 'verb' => 'GET'],
+		['name' => 'student#purge', 'url' => '/api/v1/students/{id}/purge', 'verb' => 'DELETE'],
+		['name' => 'student#schoolYears', 'url' => '/api/v1/admin/school-years', 'verb' => 'GET'],
+		['name' => 'student#purgeSchoolYear', 'url' => '/api/v1/admin/school-years/purge', 'verb' => 'POST'],
 
 		// HÜ rounds & submissions (session auth)
 		['name' => 'hue_round#index', 'url' => '/api/v1/rounds', 'verb' => 'GET'],
@@ -61,6 +67,7 @@ return [
 		['name' => 'assessment#returnPaper', 'url' => '/api/v1/assessments/{id}/return', 'verb' => 'POST'],
 		['name' => 'assessment#returnAll', 'url' => '/api/v1/assessments/{id}/return-all', 'verb' => 'POST'],
 		['name' => 'assessment#signReturn', 'url' => '/api/v1/assessments/{id}/sign-return', 'verb' => 'POST'],
+		['name' => 'assessment#audit', 'url' => '/api/v1/assessments/{id}/audit', 'verb' => 'GET'],
 
 		// Eigene Notenschlüssel-Vorlagen (Prozent- oder Punktegrenzen)
 		['name' => 'grading_scale#save', 'url' => '/api/v1/grading-scales', 'verb' => 'POST'],
@@ -87,6 +94,7 @@ return [
 		['name' => 'grade#resolveEarlyWarning', 'url' => '/api/v1/early-warnings/{id}/resolve', 'verb' => 'POST'],
 		['name' => 'grade#deleteEarlyWarning', 'url' => '/api/v1/early-warnings/{id}', 'verb' => 'DELETE'],
 		['name' => 'grade#export', 'url' => '/api/v1/courses/{id}/grade-export', 'verb' => 'GET'],
+		['name' => 'grade#audit', 'url' => '/api/v1/courses/{id}/grade-audit', 'verb' => 'GET'],
 
 		// Schüler: eigene Noten
 		['name' => 'my_grades#meineNoten', 'url' => '/api/v1/meine-noten', 'verb' => 'GET'],

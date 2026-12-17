@@ -17,10 +17,12 @@ use OCP\AppFramework\Db\Entity;
  * @method void setFileName(?string $fileName)
  * @method int|null getFileSize()
  * @method void setFileSize(?int $fileSize)
+ * @method int|null getFileId()
+ * @method void setFileId(?int $fileId)
  * @method int|null getUploadedAt()
  * @method void setUploadedAt(?int $uploadedAt)
- * @method int|null getGrade()
- * @method void setGrade(?int $grade)
+ * @method float|null getGrade()
+ * @method void setGrade(?float $grade)
  * @method string|null getComment()
  * @method void setComment(?string $comment)
  * @method int|null getGradedAt()
@@ -38,8 +40,9 @@ class HueSubmission extends Entity {
 	protected ?string $filePath = null;
 	protected ?string $fileName = null;
 	protected ?int $fileSize = null;
+	protected ?int $fileId = null;
 	protected ?int $uploadedAt = null;
-	protected ?int $grade = null;
+	protected ?float $grade = null;
 	protected ?string $comment = null;
 	protected ?int $gradedAt = null;
 	protected ?string $gradedBy = null;
@@ -51,8 +54,9 @@ class HueSubmission extends Entity {
 		$this->addType('id', 'integer');
 		$this->addType('roundId', 'integer');
 		$this->addType('fileSize', 'integer');
+		$this->addType('fileId', 'integer');
 		$this->addType('uploadedAt', 'integer');
-		$this->addType('grade', 'integer');
+		$this->addType('grade', 'float');
 		$this->addType('gradedAt', 'integer');
 		$this->addType('returnedAt', 'integer');
 		$this->addType('notDone', 'integer');

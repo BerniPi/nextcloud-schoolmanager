@@ -14,6 +14,7 @@ use OCA\SchoolManager\Db\Observation;
 use OCA\SchoolManager\Db\ObservationMapper;
 use OCA\SchoolManager\Db\ObservationScore;
 use OCA\SchoolManager\Db\ObservationScoreMapper;
+use OCA\SchoolManager\Service\CourseAccessService;
 use OCA\SchoolManager\Service\GradingService;
 use OCA\SchoolManager\Service\RoleService;
 use OCA\SchoolManager\Service\StudentService;
@@ -39,6 +40,7 @@ class ObservationController extends Controller {
 		private readonly ObservationScoreMapper $observationScoreMapper,
 		private readonly StudentService $studentService,
 		private readonly GradingService $gradingService,
+		private readonly CourseAccessService $courseAccessService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -218,7 +220,7 @@ class ObservationController extends Controller {
 		}
 
 		$course = $this->courseMapper->findById($id);
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		return $course;
@@ -239,7 +241,7 @@ class ObservationController extends Controller {
 		}
 
 		$course = $this->courseMapper->findById($observation->getCourseId());
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		return $observation;

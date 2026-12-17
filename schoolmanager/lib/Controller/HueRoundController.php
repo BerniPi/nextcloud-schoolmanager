@@ -17,6 +17,7 @@ use OCA\SchoolManager\Db\HueSubmissionFile;
 use OCA\SchoolManager\Db\HueSubmissionFileMapper;
 use OCA\SchoolManager\Db\HueSubmissionMapper;
 use OCA\SchoolManager\Service\AiReviewService;
+use OCA\SchoolManager\Service\CourseAccessService;
 use OCA\SchoolManager\Service\HueFileService;
 use OCA\SchoolManager\Service\HueGradingService;
 use OCA\SchoolManager\Service\NotificationService;
@@ -53,6 +54,7 @@ class HueRoundController extends Controller {
 		private readonly NotificationService $notificationService,
 		private readonly StudentService $studentService,
 		private readonly AiReviewService $aiReviewService,
+		private readonly CourseAccessService $courseAccessService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -68,7 +70,7 @@ class HueRoundController extends Controller {
 		$isTeacher = $this->roleService->isTeacher($uid);
 		$studentKey = $isTeacher ? '' : $this->studentService->resolveStudentKeyForUser($user);
 		if ($isTeacher) {
-			$courses = $this->courseMapper->findByTeacher($uid);
+			$courses = $this->courseAccessService->findCoursesForTeacher($uid);
 		} else {
 			$courses = $this->courseMapper->findByIds($this->courseStudentMapper->findCourseIdsByStudentUid($studentKey));
 		}
@@ -108,7 +110,7 @@ class HueRoundController extends Controller {
 		}
 
 		$course = $this->courseMapper->findById($id);
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
@@ -269,7 +271,7 @@ class HueRoundController extends Controller {
 		$maxPointsRaw = $this->request->getParam('maxPoints', HueGradingService::MAX_POINTS);
 
 		$course = $this->courseMapper->findById($courseId);
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
@@ -279,10 +281,11 @@ class HueRoundController extends Controller {
 		if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dueDate)) {
 			return new JSONResponse(['error' => 'Fälligkeitsdatum im Format YYYY-MM-DD erforderlich.'], Http::STATUS_BAD_REQUEST);
 		}
-		if (!is_numeric($maxPointsRaw) || (string)(int)$maxPointsRaw !== (string)$maxPointsRaw) {
-			return new JSONResponse(['error' => 'Maximalpunkte müssen eine ganze Zahl sein.'], Http::STATUS_BAD_REQUEST);
+		$normalizedMax = is_string($maxPointsRaw) ? str_replace(',', '.', trim($maxPointsRaw)) : $maxPointsRaw;
+		if (!is_numeric($normalizedMax)) {
+			return new JSONResponse(['error' => 'Maximalpunkte müssen eine Zahl sein.'], Http::STATUS_BAD_REQUEST);
 		}
-		$maxPoints = (int)$maxPointsRaw;
+		$maxPoints = round((float)$normalizedMax, 2);
 		if ($maxPoints < 0 || $maxPoints > 1000) {
 			return new JSONResponse(['error' => 'Maximalpunkte müssen zwischen 0 und 1000 liegen.'], Http::STATUS_BAD_REQUEST);
 		}
@@ -332,6 +335,7 @@ class HueRoundController extends Controller {
 				$stored = $this->fileService->storeAngabeForCourse($course, $saved, $uploadedFile);
 				$saved->setAngabeFilePath($stored['path']);
 				$saved->setAngabeFileName($stored['name']);
+				$saved->setAngabeFileId($stored['fileId']);
 				$saved = $this->roundMapper->update($saved);
 			} catch (RuntimeException $e) {
 				$this->roundMapper->delete($saved);
@@ -345,9 +349,10 @@ class HueRoundController extends Controller {
 				$stored = $this->fileService->storeSolutionForCourse($course, $saved, $solutionFile);
 				$saved->setSolutionFilePath($stored['path']);
 				$saved->setSolutionFileName($stored['name']);
+				$saved->setSolutionFileId($stored['fileId']);
 				$saved = $this->roundMapper->update($saved);
 			} catch (RuntimeException $e) {
-				$this->fileService->deleteFile($saved->getAngabeFilePath());
+				$this->fileService->deleteFile($saved->getAngabeFilePath(), $saved->getAngabeFileId());
 				$this->roundMapper->delete($saved);
 				return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
 			}
@@ -380,7 +385,7 @@ class HueRoundController extends Controller {
 		}
 
 		if ($this->roleService->isTeacher($uid)) {
-			if ($course->getTeacherUid() !== $uid) {
+			if (!$this->courseAccessService->canTeachCourse($course, $uid)) {
 				return new JSONResponse(['error' => 'Runde nicht gefunden.'], Http::STATUS_NOT_FOUND);
 			}
 			return new JSONResponse($this->buildTeacherRoundDetails($round, $course));
@@ -416,7 +421,7 @@ class HueRoundController extends Controller {
 			return new JSONResponse(['error' => 'Hausübung nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		$course = $this->courseMapper->findById($round->getCourseId());
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Hausübung nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
@@ -432,10 +437,11 @@ class HueRoundController extends Controller {
 		if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dueDate)) {
 			return new JSONResponse(['error' => 'Fälligkeitsdatum im Format YYYY-MM-DD erforderlich.'], Http::STATUS_BAD_REQUEST);
 		}
-		if (!is_numeric($maxPointsRaw) || (string)(int)$maxPointsRaw !== (string)$maxPointsRaw) {
-			return new JSONResponse(['error' => 'Maximalpunkte müssen eine ganze Zahl sein.'], Http::STATUS_BAD_REQUEST);
+		$normalizedMax = is_string($maxPointsRaw) ? str_replace(',', '.', trim($maxPointsRaw)) : $maxPointsRaw;
+		if (!is_numeric($normalizedMax)) {
+			return new JSONResponse(['error' => 'Maximalpunkte müssen eine Zahl sein.'], Http::STATUS_BAD_REQUEST);
 		}
-		$maxPoints = (int)$maxPointsRaw;
+		$maxPoints = round((float)$normalizedMax, 2);
 		if ($maxPoints < 0 || $maxPoints > 1000) {
 			return new JSONResponse(['error' => 'Maximalpunkte müssen zwischen 0 und 1000 liegen.'], Http::STATUS_BAD_REQUEST);
 		}
@@ -466,20 +472,23 @@ class HueRoundController extends Controller {
 		$hasNewAngabe = is_array($uploadedFile) && ($uploadedFile['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
 
 		if ($removeAngabe && !$hasNewAngabe) {
-			$this->fileService->deleteFile($round->getAngabeFilePath());
+			$this->fileService->deleteFile($round->getAngabeFilePath(), $round->getAngabeFileId());
 			$round->setAngabeFilePath(null);
 			$round->setAngabeFileName(null);
+			$round->setAngabeFileId(null);
 		}
 
 		if ($hasNewAngabe) {
 			try {
 				$oldPath = $round->getAngabeFilePath();
+				$oldFileId = $round->getAngabeFileId();
 				$stored = $this->fileService->storeAngabeForCourse($course, $round, $uploadedFile);
 				if ($oldPath !== null && $oldPath !== $stored['path']) {
-					$this->fileService->deleteFile($oldPath);
+					$this->fileService->deleteFile($oldPath, $oldFileId);
 				}
 				$round->setAngabeFilePath($stored['path']);
 				$round->setAngabeFileName($stored['name']);
+				$round->setAngabeFileId($stored['fileId']);
 			} catch (RuntimeException $e) {
 				return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
 			}
@@ -507,21 +516,24 @@ class HueRoundController extends Controller {
 		}
 
 		if ($this->parseAllowLateParam($this->request->getParam('removeSolution', false))) {
-			$this->fileService->deleteFile($round->getSolutionFilePath());
+			$this->fileService->deleteFile($round->getSolutionFilePath(), $round->getSolutionFileId());
 			$round->setSolutionFilePath(null);
 			$round->setSolutionFileName(null);
+			$round->setSolutionFileId(null);
 		}
 
 		$solutionFile = $this->request->getUploadedFile('solution');
 		if (is_array($solutionFile) && ($solutionFile['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
 			try {
 				$oldPath = $round->getSolutionFilePath();
+				$oldFileId = $round->getSolutionFileId();
 				$stored = $this->fileService->storeSolutionForCourse($course, $round, $solutionFile);
 				if ($oldPath !== null && $oldPath !== $stored['path']) {
-					$this->fileService->deleteFile($oldPath);
+					$this->fileService->deleteFile($oldPath, $oldFileId);
 				}
 				$round->setSolutionFilePath($stored['path']);
 				$round->setSolutionFileName($stored['name']);
+				$round->setSolutionFileId($stored['fileId']);
 			} catch (RuntimeException $e) {
 				return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
 			}
@@ -547,19 +559,19 @@ class HueRoundController extends Controller {
 			return new JSONResponse(['error' => 'Runde nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		$course = $this->courseMapper->findById($round->getCourseId());
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Runde nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
 		foreach ($this->submissionMapper->findByRoundId($round->getId()) as $sub) {
 			foreach ($this->submissionFileMapper->findBySubmissionId($sub->getId()) as $f) {
-				$this->fileService->deleteFile($f->getFilePath());
+				$this->fileService->deleteFile($f->getFilePath(), $f->getFileId());
 			}
-			$this->fileService->deleteFile($sub->getFilePath());
+			$this->fileService->deleteFile($sub->getFilePath(), $sub->getFileId());
 			$this->submissionFileMapper->deleteBySubmissionId($sub->getId());
 		}
-		$this->fileService->deleteFile($round->getAngabeFilePath());
-		$this->fileService->deleteFile($round->getSolutionFilePath());
+		$this->fileService->deleteFile($round->getAngabeFilePath(), $round->getAngabeFileId());
+		$this->fileService->deleteFile($round->getSolutionFilePath(), $round->getSolutionFileId());
 		$this->fileService->deleteRoundFiles($round->getId());
 		$this->eventMapper->deleteByRoundId($round->getId());
 		$this->submissionMapper->deleteByRoundId($round->getId());
@@ -586,7 +598,7 @@ class HueRoundController extends Controller {
 		}
 
 		try {
-			$content = $this->fileService->readFile($round->getAngabeFilePath());
+			$content = $this->fileService->readFile($round->getAngabeFilePath(), $round->getAngabeFileId());
 			$fileName = $round->getAngabeFileName() ?: 'angabe';
 			return $this->buildFileResponse($content, $fileName);
 		} catch (RuntimeException) {
@@ -607,12 +619,12 @@ class HueRoundController extends Controller {
 			return new JSONResponse(['error' => 'Keine Musterlösung vorhanden.'], Http::STATUS_NOT_FOUND);
 		}
 		$course = $this->courseMapper->findById($round->getCourseId());
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Zugriff verweigert.'], Http::STATUS_NOT_FOUND);
 		}
 
 		try {
-			$content = $this->fileService->readFile($round->getSolutionFilePath());
+			$content = $this->fileService->readFile($round->getSolutionFilePath(), $round->getSolutionFileId());
 			$fileName = $round->getSolutionFileName() ?: 'musterloesung';
 			return $this->buildFileResponse($content, $fileName);
 		} catch (RuntimeException) {
@@ -677,6 +689,7 @@ class HueRoundController extends Controller {
 			$legacyFile->setFilePath($submission->getFilePath());
 			$legacyFile->setFileName($submission->getFileName() ?? 'abgabe');
 			$legacyFile->setFileSize($submission->getFileSize() ?? 0);
+			$legacyFile->setFileId($submission->getFileId());
 			$legacyFile->setUploadedAt($submission->getUploadedAt() ?? $nowMs);
 			$this->submissionFileMapper->insert($legacyFile);
 		}
@@ -697,6 +710,7 @@ class HueRoundController extends Controller {
 			$fileEntity->setFilePath($stored['path']);
 			$fileEntity->setFileName($stored['name']);
 			$fileEntity->setFileSize($stored['size']);
+			$fileEntity->setFileId($stored['fileId']);
 			$fileEntity->setUploadedAt($nowMs);
 			$this->submissionFileMapper->insert($fileEntity);
 			$this->eventMapper->logEvent($round->getId(), $studentKey, 'uploaded', $studentDisplayName, $stored['name']);
@@ -707,6 +721,7 @@ class HueRoundController extends Controller {
 			$submission->setFilePath($lastStored['path']);
 			$submission->setFileName($lastStored['name']);
 			$submission->setFileSize($lastStored['size']);
+			$submission->setFileId($lastStored['fileId']);
 			$submission->setUploadedAt($nowMs);
 			// War als „nicht gemacht“ eingetragen und wird nun doch abgegeben: neu bewerten lassen.
 			if ($submission->getNotDone() === 1) {
@@ -749,7 +764,7 @@ class HueRoundController extends Controller {
 			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
-		$isOwnerTeacher = $this->roleService->isTeacher($uid) && $course->getTeacherUid() === $uid;
+		$isOwnerTeacher = $this->roleService->isTeacher($uid) && $this->courseAccessService->canTeachCourse($course, $uid);
 		$studentKey = $isOwnerTeacher ? '' : $this->studentService->resolveStudentKeyForUser($user);
 		$isOwnerStudent = !$isOwnerTeacher
 			&& $submission->getStudentUid() === $studentKey
@@ -760,7 +775,7 @@ class HueRoundController extends Controller {
 		}
 
 		try {
-			$content = $this->fileService->readFile($submission->getFilePath());
+			$content = $this->fileService->readFile($submission->getFilePath(), $submission->getFileId());
 			$fileName = $submission->getFileName() ?: 'abgabe';
 			return $this->buildFileResponse($content, $fileName);
 		} catch (RuntimeException) {
@@ -794,7 +809,7 @@ class HueRoundController extends Controller {
 			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
-		$isOwnerTeacher = $this->roleService->isTeacher($uid) && $course->getTeacherUid() === $uid;
+		$isOwnerTeacher = $this->roleService->isTeacher($uid) && $this->courseAccessService->canTeachCourse($course, $uid);
 		$studentKey = $isOwnerTeacher ? '' : $this->studentService->resolveStudentKeyForUser($user);
 		$isOwnerStudent = !$isOwnerTeacher
 			&& $submission->getStudentUid() === $studentKey
@@ -805,7 +820,7 @@ class HueRoundController extends Controller {
 		}
 
 		try {
-			$content = $this->fileService->readFile($file->getFilePath());
+			$content = $this->fileService->readFile($file->getFilePath(), $file->getFileId());
 			$fileName = $file->getFileName() ?: 'abgabe';
 			return $this->buildFileResponse($content, $fileName);
 		} catch (RuntimeException) {
@@ -856,7 +871,7 @@ class HueRoundController extends Controller {
 			);
 		}
 
-		$this->fileService->deleteFile($file->getFilePath());
+		$this->fileService->deleteFile($file->getFilePath(), $file->getFileId());
 		$this->submissionFileMapper->delete($file);
 		$studentName = $user->getDisplayName() ?: $uid;
 		$this->eventMapper->logEvent($round->getId(), $studentKey, 'file_deleted', $studentName, $file->getFileName());
@@ -866,12 +881,14 @@ class HueRoundController extends Controller {
 			$submission->setFilePath(null);
 			$submission->setFileName(null);
 			$submission->setFileSize(null);
+			$submission->setFileId(null);
 			$submission->setUploadedAt(null);
 		} else {
 			$last = $remaining[count($remaining) - 1];
 			$submission->setFilePath($last->getFilePath());
 			$submission->setFileName($last->getFileName());
 			$submission->setFileSize($last->getFileSize());
+			$submission->setFileId($last->getFileId());
 			$submission->setUploadedAt($last->getUploadedAt());
 		}
 		/** @var HueSubmission $updated */
@@ -898,7 +915,7 @@ class HueRoundController extends Controller {
 			return new JSONResponse(['error' => 'Runde nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		$course = $this->courseMapper->findById($round->getCourseId());
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Abgabe nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
@@ -921,7 +938,7 @@ class HueRoundController extends Controller {
 			return new JSONResponse(['error' => 'Runde nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		$course = $this->courseMapper->findById($round->getCourseId());
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Abgabe nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
@@ -1016,7 +1033,7 @@ class HueRoundController extends Controller {
 			return new JSONResponse(['error' => 'Runde nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		$course = $this->courseMapper->findById($round->getCourseId());
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Runde nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
@@ -1083,10 +1100,11 @@ class HueRoundController extends Controller {
 
 		$grade = null;
 		if ($maxPoints > 0) {
-			if (!is_numeric($gradeRaw) || (string)(int)$gradeRaw !== (string)$gradeRaw) {
-				return new JSONResponse(['error' => "Punkte müssen eine ganze Zahl zwischen 0 und {$maxPoints} sein."], Http::STATUS_BAD_REQUEST);
+			$normalizedGrade = is_string($gradeRaw) ? str_replace(',', '.', trim($gradeRaw)) : $gradeRaw;
+			if (!is_numeric($normalizedGrade)) {
+				return new JSONResponse(['error' => "Punkte müssen eine Zahl zwischen 0 und {$maxPoints} sein."], Http::STATUS_BAD_REQUEST);
 			}
-			$grade = (int)$gradeRaw;
+			$grade = round((float)$normalizedGrade, 2);
 			if ($grade < 0 || $grade > $maxPoints) {
 				return new JSONResponse(['error' => "Punkte müssen zwischen 0 und {$maxPoints} liegen."], Http::STATUS_BAD_REQUEST);
 			}
@@ -1161,7 +1179,7 @@ class HueRoundController extends Controller {
 			return new JSONResponse(['error' => 'Runde nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		$course = $this->courseMapper->findById($round->getCourseId());
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Abgabe nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		$maxPoints = $round->getMaxPoints();
@@ -1219,7 +1237,7 @@ class HueRoundController extends Controller {
 			return new JSONResponse(['error' => 'Runde nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 		$course = $this->courseMapper->findById($round->getCourseId());
-		if ($course === null || $course->getTeacherUid() !== $uid) {
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
 			return new JSONResponse(['error' => 'Runde nicht gefunden.'], Http::STATUS_NOT_FOUND);
 		}
 
@@ -1269,7 +1287,7 @@ class HueRoundController extends Controller {
 
 	private function canAccessCourse(string $uid, Course $course): bool {
 		if ($this->roleService->isTeacher($uid)) {
-			return $course->getTeacherUid() === $uid;
+			return $this->courseAccessService->canTeachCourse($course, $uid);
 		}
 		$user = $this->userSession->getUser();
 		$studentKey = $user !== null ? $this->studentService->resolveStudentKeyForUser($user) : $uid;

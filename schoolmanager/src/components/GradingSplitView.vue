@@ -542,7 +542,7 @@ async function save(options: { advanceAfter?: boolean; returnAfter?: boolean; ex
         </div>
         <div v-else class="sm-field">
           <label>Punkte (0–{{ maxPoints }})</label>
-          <div v-if="maxPoints <= 5" class="sm-grade-pills" style="gap: 6px; flex-wrap: wrap">
+          <div v-if="maxPoints <= 5 && Number.isInteger(maxPoints)" class="sm-grade-pills" style="gap: 6px; flex-wrap: wrap; margin-bottom: 6px">
             <button
               v-for="pts in Array.from({ length: maxPoints + 1 }, (_, i) => i)"
               :key="pts"
@@ -556,14 +556,16 @@ async function save(options: { advanceAfter?: boolean; returnAfter?: boolean; ex
               {{ pts }}
             </button>
           </div>
-          <div v-else class="sm-flex-gap">
+          <div class="sm-flex-gap">
             <input
               v-model.number="draftGrade"
               type="number"
               min="0"
               :max="maxPoints"
+              step="any"
               class="sm-input"
               style="width: 100px; font-size: 15px"
+              placeholder="z. B. 1,5"
             />
             <span class="sm-muted">/ {{ maxPoints }}</span>
           </div>
