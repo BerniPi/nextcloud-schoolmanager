@@ -1014,8 +1014,8 @@ expect_json ".student.studentUid == \"$STUDENT_KEY\" and .student.linked == true
 # Endnote und Ø müssen mit der Noten-Auswertung übereinstimmen (früher immer null).
 code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/grade-evaluation" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: Noten-Auswertung für Schülerinfo-Vergleich"
-INFO_SEM="$(jq -r '.suggestedSemester' "$BODY")"
-INFO_AVG="$(jq -c --arg s "$STUDENT_KEY" '[.students[] | select(.studentUid == $s) | .breakdown.calculatedAverage][0]' "$BODY")"
+INFO_SEM="$(jq -r '.evaluation.suggestedSemester' "$BODY")"
+INFO_AVG="$(jq -c --arg s "$STUDENT_KEY" '[.evaluation.students[] | select(.studentUid == $s) | .breakdown.calculatedAverage][0]' "$BODY")"
 code=$(post_json "$APP_URL/api/v1/courses/$COURSE_ID/final-grades" "{\"studentUid\":\"$STUDENT_KEY\",\"semester\":$INFO_SEM,\"manualGrade\":2}")
 expect 200 "$code" "Lehrkraft: Endnote für Schülerinfo speichern"
 code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/student-info?studentUid=$STUDENT_KEY" -b "$JAR" -H "requesttoken: $TOKEN")
