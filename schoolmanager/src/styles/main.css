@@ -1159,3 +1159,36 @@
   line-height: 1;
   color: var(--sm-text-muted);
 }
+
+#schoolmanager-app .sm-student-link {
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+#schoolmanager-app .sm-student-link:hover {
+  text-decoration: underline;
+  color: var(--sm-primary);
+}
+
+#schoolmanager-app .sm-info-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+#schoolmanager-app .sm-info-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--sm-border);
+  border-radius: 6px;
+  font-size: 13px;
+}

@@ -42,6 +42,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setSixBelowPercent(float $value)
  * @method int getCreatedAt()
  * @method void setCreatedAt(int $createdAt)
+ * @method string|null getTalkRoomToken()
+ * @method void setTalkRoomToken(?string $token)
  */
 class Course extends Entity {
 	/** Notenarten, die eine Lehrkraft je Kurs anhaken kann. */
@@ -73,6 +75,7 @@ class Course extends Entity {
 	/** Mittel: Fünfer unter diesem Prozentsatz zählen als 6 (0 = aus). */
 	protected float $sixBelowPercent = 0.0;
 	protected int $createdAt = 0;
+	protected ?string $talkRoomToken = null;
 
 	public const GRADE_METHOD_MEAN = 'mean';
 	public const GRADE_METHOD_MEDIAN = 'median';
@@ -177,6 +180,7 @@ class Course extends Entity {
 			'studentVisibleParts' => $this->getStudentVisiblePartList(),
 			...$this->getGradeOptions(),
 			'createdAt' => $this->getCreatedAt(),
+			'talkRoomToken' => $this->getTalkRoomToken(),
 		];
 	}
 }

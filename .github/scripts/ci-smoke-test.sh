@@ -997,6 +997,30 @@ code=$(req GET "$APP_URL/api/v1/courses" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: Kursliste nach dem Löschen"
 expect_json "[.courses[] | select(.id == $DEL_COURSE_ID)] | length == 0" "Gelöschter Unterricht ist weg"
 
+# ----------------------------- Talk-Endpunkte & Schülerinfo (Migration 0028)
+JAR="$TEACHER_JAR"
+TOKEN="$TEACHER_TOKEN"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/talk-participants" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Talk-Teilnehmer abrufen"
+expect_json '.talkRoomToken == null and (.participants | length >= 1)' "Lehrkraft: Talk-Teilnehmerliste enthält Schüler/Co-Lehrkraft"
+code=$(put_json "$APP_URL/api/v1/courses/$COURSE_ID/talk-room" '{"talkRoomToken":"ci_talk_123"}')
+expect 200 "$code" "Lehrkraft: Talk-Raum-Token speichern"
+expect_json '.course.talkRoomToken == "ci_talk_123"' "Lehrkraft: Talk-Raum-Token am Kurs gespeichert"
+code=$(put_json "$APP_URL/api/v1/courses/$COURSE_ID/talk-room" '{"talkRoomToken":"invalid token!"}')
+expect 400 "$code" "Lehrkraft: ungültiges Talk-Raum-Token abgelehnt"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/student-info?studentUid=$STUDENT_KEY" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Schülerinfo abrufen"
+expect_json ".student.studentUid == \"$STUDENT_KEY\" and .student.linked == true" "Lehrkraft: Schülerinfo enthält verknüpften Schüler"
+
+login_as "$STUDENT_USER" "$STUDENT_PASS" "$WORKDIR/student-talk.cookies"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/talk-participants" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 403 "$code" "Schüler: Talk-Teilnehmer verweigert (403)"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/student-info?studentUid=$STUDENT_KEY" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 403 "$code" "Schüler: Schülerinfo verweigert (403)"
+code=$(req GET "$APP_URL/api/v1/courses" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Schüler: Kursliste ohne talkRoomToken"
+expect_json "[.courses[] | select(.id == $COURSE_ID) | has(\"talkRoomToken\")] == [false]" "Schüler sieht talkRoomToken nicht"
+
 # ----------------------------- DSGVO: Auskunft + endgültiges Löschen (Admin)
 code=$(req GET "$APP_URL/api/v1/students" -b "$ADMIN_JAR" -H "requesttoken: $ADMIN_TOKEN")
 expect 200 "$code" "Admin: Schülerliste für DSGVO-Tests"

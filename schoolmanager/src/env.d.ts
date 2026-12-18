@@ -9,6 +9,8 @@ declare module '*.vue' {
 interface Window {
   OC?: {
     generateUrl?: (path: string) => string;
+    getRootPath?: () => string;
+    webroot?: string;
     requestToken?: string;
   };
 }

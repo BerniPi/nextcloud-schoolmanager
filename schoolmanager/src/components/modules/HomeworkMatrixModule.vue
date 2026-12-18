@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue';
+import { computed, inject, nextTick, reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
 import { formatDateDe } from '../../utils/grades';
 import { createSaveQueue } from '../../utils/save-queue';
+import { STUDENT_INFO_KEY } from '../../utils/student-info-context';
 import SaveStatus from './SaveStatus.vue';
 import type {
   HomeworkMatrix,
@@ -22,6 +23,7 @@ const emit = defineEmits<{
   roundCreated: [round: HueRound];
 }>();
 
+const openStudentInfo = inject(STUDENT_INFO_KEY, null);
 const loading = ref(false);
 const error = ref<string | null>(null);
 const matrix = ref<HomeworkMatrix | null>(null);
@@ -496,7 +498,17 @@ async function submitQuickAdd() {
               </td>
             </tr>
             <tr v-for="(st, rowIndex) in visibleStudents" :key="st.studentUid">
-              <td class="sm-sheet-sticky-col">{{ st.displayName }}</td>
+              <td class="sm-sheet-sticky-col">
+                <button
+                  v-if="openStudentInfo"
+                  type="button"
+                  class="sm-student-link"
+                  @click="openStudentInfo(st.studentUid, st.displayName)"
+                >
+                  {{ st.displayName }}
+                </button>
+                <template v-else>{{ st.displayName }}</template>
+              </td>
               <td style="text-align: center">
                 <span
                   v-if="st.missingCount > 0"

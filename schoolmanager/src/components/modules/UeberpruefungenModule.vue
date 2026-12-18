@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue';
+import { inject, reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
 import { parseThreshold } from '../../utils/assessment-grade';
 import { formatDateDe, formatNumber } from '../../utils/grades';
 import { focusNeighbourPoints, pointsNavigationStep } from '../../utils/points-navigation';
 import { createSaveQueue, hasBadInput } from '../../utils/save-queue';
+import { STUDENT_INFO_KEY } from '../../utils/student-info-context';
 import SaveStatus from './SaveStatus.vue';
 import type { Course, ObservationRow } from '../../types';
 
@@ -18,6 +19,7 @@ const props = defineProps<{
   course: Course;
 }>();
 
+const openStudentInfo = inject(STUDENT_INFO_KEY, null);
 const loading = ref(false);
 const error = ref<string | null>(null);
 const successMsg = ref<string | null>(null);
@@ -319,7 +321,17 @@ function todayIso(): string {
               </td>
             </tr>
             <tr v-for="student in observation.students" :key="student.studentUid">
-              <td style="font-weight: 600">{{ student.displayName }}</td>
+              <td style="font-weight: 600">
+                <button
+                  v-if="openStudentInfo"
+                  type="button"
+                  class="sm-student-link"
+                  @click="openStudentInfo(student.studentUid, student.displayName)"
+                >
+                  {{ student.displayName }}
+                </button>
+                <template v-else>{{ student.displayName }}</template>
+              </td>
               <td>
                 <div class="sm-flex-gap" style="flex-wrap: nowrap">
                   <input

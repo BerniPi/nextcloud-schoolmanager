@@ -1,5 +1,40 @@
 export type UserRole = 'teacher' | 'student';
 
+export interface TalkParticipant {
+  ncUid: string;
+  role: 'student' | 'teacher';
+}
+
+export interface TalkParticipantsResponse {
+  talkRoomToken: string | null;
+  roomName: string;
+  participants: TalkParticipant[];
+  unlinkedStudentCount: number;
+  totalStudentCount: number;
+}
+
+export interface StudentCourseInfo {
+  studentUid: string;
+  ncUid: string | null;
+  displayName: string;
+  email: string | null;
+  className: string | null;
+  linked: boolean;
+  suggestedGrade: number | null;
+  weightedAverage: number | null;
+  finalGrade: number | null;
+  finalGradeSemester: number | null;
+  hasActiveEarlyWarning: boolean;
+  earlyWarningSuggested: boolean;
+  parentNotice: boolean;
+  homework: {
+    totalRounds: number;
+    doneCount: number;
+    openCount: number;
+    missingCount: number;
+  };
+}
+
 export interface AppConfig {
   userId: string;
   displayName: string;
@@ -8,6 +43,7 @@ export interface AppConfig {
   teacherGroup: string;
   maxUploadMb: number;
   aiEnabled?: boolean;
+  talkEnabled?: boolean;
   /** Anzeigename der App in Nextcloud (Admin-Einstellung, z. B. „Unterricht“ oder „Kurse“). */
   appLabel: string;
 }
@@ -73,6 +109,7 @@ export interface Course {
   fiveBest?: number;
   fiveFloorPercent?: number;
   sixBelowPercent?: number;
+  talkRoomToken?: string | null;
   createdAt: number;
 }
 

@@ -34,8 +34,10 @@ import type {
   ParticipationWeek,
   SchoolYearSummary,
   StudentCourseGrades,
+  StudentCourseInfo,
   StudentSubmission,
   StudentVisiblePart,
+  TalkParticipantsResponse,
   TeacherOption,
   TeacherSubmissionRow,
 } from '../types';
@@ -48,7 +50,7 @@ export function appUrl(path: string): string {
   return `/index.php/apps/schoolmanager${clean}`;
 }
 
-function getRequestToken(): string {
+export function getRequestToken(): string {
   if (typeof document !== 'undefined') {
     const fromMeta = document.head?.dataset?.requesttoken;
     if (fromMeta) return fromMeta;
@@ -67,6 +69,7 @@ export function loadInitialConfig(): AppConfig {
     isAdmin: false,
     teacherGroup: 'lehrer',
     maxUploadMb: 25,
+    talkEnabled: false,
     appLabel: 'Unterricht',
   };
 
@@ -151,6 +154,17 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+  getCourseTalkParticipants: (courseId: number) =>
+    requestJson<TalkParticipantsResponse>(`/api/v1/courses/${courseId}/talk-participants`),
+  updateCourseTalkRoom: (courseId: number, talkRoomToken: string | null) =>
+    requestJson<{ course: Course }>(`/api/v1/courses/${courseId}/talk-room`, {
+      method: 'PUT',
+      body: JSON.stringify({ talkRoomToken }),
+    }),
+  getCourseStudentInfo: (courseId: number, studentUid: string) =>
+    requestJson<{ student: StudentCourseInfo }>(
+      `/api/v1/courses/${courseId}/student-info?studentUid=${encodeURIComponent(studentUid)}`,
+    ),
   deleteCourse: (id: number) =>
     requestJson<{ ok: boolean }>(`/api/v1/courses/${id}`, { method: 'DELETE' }),
   getCourseMaterials: (courseId: number) =>

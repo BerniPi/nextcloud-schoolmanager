@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, inject, reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
 import { parseThreshold } from '../../utils/assessment-grade';
 import { formatDateDe, formatNumber, gradeLabel } from '../../utils/grades';
 import { createSaveQueue, hasBadInput } from '../../utils/save-queue';
+import { STUDENT_INFO_KEY } from '../../utils/student-info-context';
 import SaveStatus from './SaveStatus.vue';
 import CourseImportModal from '../modals/CourseImportModal.vue';
 import type { Course, CourseStudentEvaluation, CourseWeights, CustomGradeType, EarlyWarningRow, EvaluationHomework, GradeAuditEntry, GradeEvaluation, GradeMethod, GradeSnapshot, GradeSnapshotEntryRow, GradeType, ImportExecuteResult, StudentVisiblePart } from '../../types';
@@ -21,6 +22,7 @@ const emit = defineEmits<{
   courseUpdated: [course: Course];
 }>();
 
+const openStudentInfo = inject(STUDENT_INFO_KEY, null);
 const DEFAULT_VISIBLE_PARTS: StudentVisiblePart[] = ['arbeiten', 'hausuebungen', 'endnote'];
 const STUDENT_VISIBILITY_OPTIONS: Array<{ id: StudentVisiblePart; label: string; hint: string }> = [
   { id: 'arbeiten', label: 'Schularbeiten, Tests & Mündl. Prüfungen', hint: 'Eigene Punkte und Noten (ohne interne Notizen)' },
@@ -690,7 +692,17 @@ function saveSnapshotEntry(snap: GradeSnapshot, entry: GradeSnapshotEntryRow) {
             </thead>
             <tbody>
               <tr v-for="student in evaluation.students" :key="student.studentUid">
-                <td style="font-weight: 600">{{ student.displayName }}</td>
+                <td style="font-weight: 600">
+                  <button
+                    v-if="openStudentInfo"
+                    type="button"
+                    class="sm-student-link"
+                    @click="openStudentInfo(student.studentUid, student.displayName)"
+                  >
+                    {{ student.displayName }}
+                  </button>
+                  <template v-else>{{ student.displayName }}</template>
+                </td>
                 <td v-if="hasType('schularbeiten')">{{ formatNumber(student.breakdown.schularbeitenAverage, 2) }}</td>
                 <td v-if="hasType('tests')">{{ formatNumber(student.breakdown.testsAverage, 2) }}</td>
                 <td v-if="hasType('muendliche_pruefungen')">{{ formatNumber(student.breakdown.muendlichePruefungenAverage, 2) }}</td>
@@ -877,7 +889,17 @@ function saveSnapshotEntry(snap: GradeSnapshot, entry: GradeSnapshotEntryRow) {
                 </thead>
                 <tbody>
                   <tr v-for="entry in activeSnapshot.entries" :key="entry.studentUid">
-                    <td><strong>{{ entry.displayName }}</strong></td>
+                    <td>
+                      <button
+                        v-if="openStudentInfo"
+                        type="button"
+                        class="sm-student-link"
+                        @click="openStudentInfo(entry.studentUid, entry.displayName)"
+                      >
+                        <strong>{{ entry.displayName }}</strong>
+                      </button>
+                      <strong v-else>{{ entry.displayName }}</strong>
+                    </td>
                     <td>
                       <template v-if="entry.suggestedGrade !== null">
                         <strong>{{ entry.suggestedGrade }}</strong>

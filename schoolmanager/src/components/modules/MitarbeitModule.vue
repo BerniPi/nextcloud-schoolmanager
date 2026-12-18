@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, inject, reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
 import { formatDateDe, formatNumber, participationLabel } from '../../utils/grades';
 import {
@@ -8,6 +8,7 @@ import {
   toggleHintInComment,
 } from '../../utils/participation-hints';
 import { createSaveQueue } from '../../utils/save-queue';
+import { STUDENT_INFO_KEY } from '../../utils/student-info-context';
 import SaveStatus from './SaveStatus.vue';
 import type {
   Course,
@@ -22,6 +23,7 @@ const props = defineProps<{
   course: Course;
 }>();
 
+const openStudentInfo = inject(STUDENT_INFO_KEY, null);
 const viewMode = ref<'matrix' | 'week'>('matrix');
 
 const loading = ref(false);
@@ -504,7 +506,17 @@ function clearNoteModalEntry() {
                   </td>
                 </tr>
                 <tr v-for="st in visibleMatrixStudents" :key="st.studentUid">
-                  <td class="sm-sheet-sticky-col">{{ st.displayName }}</td>
+                  <td class="sm-sheet-sticky-col">
+                    <button
+                      v-if="openStudentInfo"
+                      type="button"
+                      class="sm-student-link"
+                      @click="openStudentInfo(st.studentUid, st.displayName)"
+                    >
+                      {{ st.displayName }}
+                    </button>
+                    <template v-else>{{ st.displayName }}</template>
+                  </td>
                   <td style="text-align: center; white-space: nowrap" class="sm-muted">
                     {{ st.totals.plus }}/{{ st.totals.tilde }}/{{ st.totals.minus }}
                   </td>
@@ -633,7 +645,17 @@ function clearNoteModalEntry() {
                   </td>
                 </tr>
                 <tr v-for="st in week.students" :key="st.studentUid">
-                  <td style="font-weight: 600">{{ st.displayName }}</td>
+                  <td style="font-weight: 600">
+                    <button
+                      v-if="openStudentInfo"
+                      type="button"
+                      class="sm-student-link"
+                      @click="openStudentInfo(st.studentUid, st.displayName)"
+                    >
+                      {{ st.displayName }}
+                    </button>
+                    <template v-else>{{ st.displayName }}</template>
+                  </td>
                   <td>
                     <div class="sm-grade-pills">
                       <button

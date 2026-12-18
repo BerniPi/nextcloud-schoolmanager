@@ -6,13 +6,14 @@
 // Anlegen/Bearbeiten-Modal; sie löst nach einer Modal-Bearbeitung der aktiven
 // Arbeit eine Roster-Neuladung über die exponierte reload()-Methode aus.
 // ---------------------------------------------------------------------------
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, inject, reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
 import AssessmentFileLinks from './AssessmentFileLinks.vue';
 import { gradeFromPoints, isPointScale, parseThreshold } from '../../utils/assessment-grade';
 import { assessmentBadgeClass, assessmentTypeLabel, formatDateDe, formatNumber, gradeBadgeClass, gradeLabel } from '../../utils/grades';
 import { focusNeighbourPoints, pointsNavigationStep } from '../../utils/points-navigation';
 import { createSaveQueue, hasBadInput } from '../../utils/save-queue';
+import { STUDENT_INFO_KEY } from '../../utils/student-info-context';
 import SaveStatus from './SaveStatus.vue';
 import type { AssessmentRosterRow, AssessmentSummary, GradeAuditEntry } from '../../types';
 
@@ -41,6 +42,7 @@ const emit = defineEmits<{
 
 const loadingRoster = ref(false);
 const error = ref<string | null>(null);
+const openStudentInfo = inject(STUDENT_INFO_KEY, null);
 const successMsg = ref<string | null>(null);
 const roster = ref<AssessmentRosterRow[]>([]);
 const absentFilter = ref<'all' | 'absent'>('all');
@@ -471,7 +473,17 @@ defineExpose({ reload: loadRoster });
           </thead>
           <tbody>
             <tr v-for="row in visibleRoster" :key="row.studentUid">
-              <td style="font-weight: 600">{{ row.displayName }}</td>
+              <td style="font-weight: 600">
+                <button
+                  v-if="openStudentInfo"
+                  type="button"
+                  class="sm-student-link"
+                  @click="openStudentInfo(row.studentUid, row.displayName)"
+                >
+                  {{ row.displayName }}
+                </button>
+                <template v-else>{{ row.displayName }}</template>
+              </td>
               <td>
                 <input
                   v-model.number="gradingDrafts[row.studentUid].points"

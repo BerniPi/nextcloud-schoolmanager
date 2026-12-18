@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, provide, reactive, ref, watch } from 'vue';
 import { api } from '../api/client';
 import { formatDueDate, formatFileSize, formatTimestamp } from '../utils/hue';
 import { parseThreshold } from '../utils/assessment-grade';
 import { focusNeighbourPoints, pointsNavigationStep } from '../utils/points-navigation';
 import { createSaveQueue, hasBadInput } from '../utils/save-queue';
 import { loadPdfRenderer } from '../utils/pdf-loader';
+import { STUDENT_INFO_KEY } from '../utils/student-info-context';
+import { openOrCreateCourseTalkRoom, openTabOrFallback } from '../utils/talk';
 import GradingSplitView from './GradingSplitView.vue';
 import HomeworkMatrixModule from './modules/HomeworkMatrixModule.vue';
 import MitarbeitModule from './modules/MitarbeitModule.vue';
@@ -19,6 +21,7 @@ import CourseModal from './modals/CourseModal.vue';
 import CourseTeachersModal from './modals/CourseTeachersModal.vue';
 import EditStudentsModal from './modals/EditStudentsModal.vue';
 import RoundModal from './modals/RoundModal.vue';
+import StudentInfoModal from './modals/StudentInfoModal.vue';
 import type {
   ClassGroup,
   Course,
@@ -37,6 +40,7 @@ const props = defineProps<{
   selectedCourseId: number | null;
   loadingCourses: boolean;
   aiEnabled?: boolean;
+  talkEnabled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -94,6 +98,64 @@ const roundModalRef = ref<InstanceType<typeof RoundModal> | null>(null);
 
 // Teacher & Course AI Rules modal (Inhalt in modals/AiRulesModal.vue)
 const aiRulesModalRef = ref<InstanceType<typeof AiRulesModal> | null>(null);
+const studentInfoModalRef = ref<InstanceType<typeof StudentInfoModal> | null>(null);
+const talkBusy = ref(false);
+const fallbackCourseTalkUrl = ref<string | null>(null);
+
+function openStudentInfo(studentUid: string, displayName?: string) {
+  if (!selectedCourse.value) return;
+  studentInfoModalRef.value?.open(selectedCourse.value, studentUid, displayName);
+}
+
+provide(STUDENT_INFO_KEY, openStudentInfo);
+
+async function openCourseTalk() {
+  const course = selectedCourse.value;
+  if (!course || talkBusy.value) return;
+  talkBusy.value = true;
+  error.value = null;
+  successMsg.value = null;
+  fallbackCourseTalkUrl.value = null;
+
+  const popup = window.open('about:blank', '_blank');
+  if (popup) {
+    try {
+      popup.opener = null;
+    } catch {
+      // Cross-origin opener assignment may be blocked
+    }
+  }
+
+  try {
+    const res = await openOrCreateCourseTalkRoom(course.id, course.isOwner !== false);
+    if (res.course) {
+      emit('courseUpdated', res.course);
+    }
+    const navigated = openTabOrFallback(popup, res.url);
+    if (!navigated) {
+      fallbackCourseTalkUrl.value = res.url;
+    }
+    const parts: string[] = [];
+    if (res.created) {
+      parts.push(`Talk-Gruppe erstellt (${res.addedCount} Mitglieder hinzugefügt).`);
+    } else if (res.addedCount > 0) {
+      parts.push(`${res.addedCount} neue Mitglieder zur Talk-Gruppe hinzugefügt.`);
+    }
+    if (res.unlinkedStudentCount > 0) {
+      parts.push(`${res.unlinkedStudentCount} Schüler ohne verknüpftes Nextcloud-Konto übersprungen.`);
+    }
+    if (parts.length > 0) {
+      successMsg.value = parts.join(' ');
+    }
+  } catch (e) {
+    if (popup && !popup.closed) {
+      popup.close();
+    }
+    error.value = e instanceof Error ? e.message : 'Talk-Gruppe konnte nicht geöffnet werden.';
+  } finally {
+    talkBusy.value = false;
+  }
+}
 
 const selectedCourse = computed(
   () => props.courses.find((c) => c.id === props.selectedCourseId) ?? null,
@@ -578,6 +640,10 @@ function handleAiRulesSaved(course: Course) {
   <div>
     <div v-if="error" class="sm-alert sm-alert-error">{{ error }}</div>
     <div v-if="successMsg" class="sm-alert sm-alert-success">{{ successMsg }}</div>
+    <div v-if="fallbackCourseTalkUrl" class="sm-alert sm-alert-success">
+      Popup blockiert –
+      <a :href="fallbackCourseTalkUrl" target="_blank" rel="noopener noreferrer">Talk-Gruppe öffnen</a>
+    </div>
 
     <!-- Split-view grading page (uses 100% width, hides sidebar) -->
     <GradingSplitView
@@ -618,6 +684,15 @@ function handleAiRulesSaved(course: Course) {
         </div>
 
         <div class="sm-flex-gap">
+          <button
+            v-if="talkEnabled"
+            type="button"
+            class="sm-btn sm-btn-sm"
+            :disabled="talkBusy"
+            @click="openCourseTalk"
+          >
+            {{ talkBusy ? 'Talk …' : (selectedCourse.talkRoomToken ? 'Talk-Gruppe öffnen' : 'Talk-Gruppe') }}
+          </button>
           <button v-if="aiEnabled" type="button" class="sm-btn sm-btn-sm" @click="openAiPromptModal">
             KI-Regeln
           </button>
@@ -834,9 +909,8 @@ function handleAiRulesSaved(course: Course) {
                   <td>
                     <button
                       type="button"
-                      class="sm-link-btn"
-                      style="text-decoration: none; color: var(--sm-text); font-weight: 600"
-                      @click="openSplitView(row.studentUid)"
+                      class="sm-student-link"
+                      @click="openStudentInfo(row.studentUid, row.displayName)"
                     >
                       {{ row.displayName }}
                     </button>
@@ -1058,5 +1132,8 @@ function handleAiRulesSaved(course: Course) {
 
     <!-- Teacher & Course AI Rules Modal -->
     <AiRulesModal ref="aiRulesModalRef" @saved="handleAiRulesSaved" />
+
+    <!-- Student Info Modal -->
+    <StudentInfoModal ref="studentInfoModalRef" :talk-enabled="talkEnabled" />
   </div>
 </template>

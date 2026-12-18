@@ -19,6 +19,7 @@ use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCP\AppFramework\Http\TemplateResponse;
 use OCP\AppFramework\Services\IInitialState;
+use OCP\App\IAppManager;
 use OCP\IRequest;
 use OCP\IUserSession;
 
@@ -34,6 +35,7 @@ class PageController extends Controller {
 		private readonly AssessmentReturnMapper $assessmentReturnMapper,
 		private readonly NotificationService $notificationService,
 		private readonly BrandingService $branding,
+		private readonly IAppManager $appManager,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -51,6 +53,15 @@ class PageController extends Controller {
 			$studentKey = $this->studentService->resolveStudentKeyForUser($user);
 		}
 
+		$talkEnabled = false;
+		if ($uid !== '') {
+			try {
+				$talkEnabled = $this->appManager->isEnabledForUser('spreed');
+			} catch (\Throwable) {
+				$talkEnabled = false;
+			}
+		}
+
 		$this->initialState->provideInitialState('config', [
 			'userId' => $uid,
 			'displayName' => $displayName !== '' ? $displayName : $uid,
@@ -59,6 +70,7 @@ class PageController extends Controller {
 			'teacherGroup' => $this->roleService->getTeacherGroup(),
 			'maxUploadMb' => $this->fileService->getMaxUploadMb(),
 			'aiEnabled' => $this->aiReviewService->isReady(),
+			'talkEnabled' => $talkEnabled,
 			'appLabel' => $this->branding->getAppLabel(),
 		]);
 

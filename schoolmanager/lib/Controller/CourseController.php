@@ -28,7 +28,9 @@ use OCA\SchoolManager\Db\ObservationScoreMapper;
 use OCA\SchoolManager\Db\ParticipationEntryMapper;
 use OCA\SchoolManager\Service\CourseAccessService;
 use OCA\SchoolManager\Service\CustomGradeTypeService;
+use OCA\SchoolManager\Service\GradeEvaluationService;
 use OCA\SchoolManager\Service\HueFileService;
+use OCA\SchoolManager\Service\HueGradingService;
 use OCA\SchoolManager\Service\RoleService;
 use OCA\SchoolManager\Service\StudentPrivacyService;
 use OCA\SchoolManager\Service\StudentService;
@@ -70,6 +72,8 @@ class CourseController extends Controller {
 		private readonly GradeAuditLogMapper $gradeAuditLogMapper,
 		private readonly CourseAccessService $courseAccessService,
 		private readonly StudentPrivacyService $studentPrivacyService,
+		private readonly GradeEvaluationService $gradeEvaluationService,
+		private readonly HueGradingService $hueGradingService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -97,7 +101,7 @@ class CourseController extends Controller {
 			if ($isTeacher) {
 				$data['studentUids'] = $studentUids;
 			} else {
-				unset($data['aiPrompt']);
+				unset($data['aiPrompt'], $data['talkRoomToken']);
 			}
 			return $data;
 		}, $courses);
@@ -434,6 +438,189 @@ class CourseController extends Controller {
 		$data['studentUids'] = $studentUids;
 
 		return new JSONResponse(['course' => $data]);
+	}
+
+	#[NoAdminRequired]
+	public function talkParticipants(int $id): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Talk-Teilnehmer abrufen.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$course = $this->courseMapper->findById($id);
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		$studentUids = $this->courseStudentMapper->findStudentUidsByCourseId($course->getId());
+		$seen = [$uid => true];
+		$participants = [];
+		$unlinkedStudentCount = 0;
+
+		foreach ($studentUids as $studentKey) {
+			$ncUid = $this->studentService->resolveNotificationUid($studentKey);
+			if ($ncUid === null || $ncUid === '') {
+				$unlinkedStudentCount++;
+				continue;
+			}
+			if (isset($seen[$ncUid])) {
+				continue;
+			}
+			$seen[$ncUid] = true;
+			$participants[] = ['ncUid' => $ncUid, 'role' => 'student'];
+		}
+
+		$teacherCandidates = array_merge(
+			[$course->getTeacherUid()],
+			$this->courseAccessService->getCoTeacherUids($course->getId()),
+		);
+		foreach ($teacherCandidates as $teacherUid) {
+			if ($teacherUid === '' || isset($seen[$teacherUid])) {
+				continue;
+			}
+			$seen[$teacherUid] = true;
+			$participants[] = ['ncUid' => $teacherUid, 'role' => 'teacher'];
+		}
+
+		return new JSONResponse([
+			'talkRoomToken' => $course->getTalkRoomToken(),
+			'roomName' => sprintf('%s · %s (%s)', $course->getGroupId(), $course->getSubject(), $course->getSchoolYear()),
+			'participants' => $participants,
+			'unlinkedStudentCount' => $unlinkedStudentCount,
+			'totalStudentCount' => count($studentUids),
+		]);
+	}
+
+	#[NoAdminRequired]
+	public function updateTalkRoom(int $id): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen den Talk-Raum speichern.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$course = $this->courseMapper->findById($id);
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		$raw = $this->request->getParam('talkRoomToken', null);
+		if ($raw === null || $raw === '') {
+			$token = null;
+		} elseif (is_string($raw) && preg_match('/^[A-Za-z0-9_-]{1,64}$/', $raw) === 1) {
+			$token = $raw;
+		} else {
+			return new JSONResponse(['error' => 'Ungültiges Talk-Raum-Token.'], Http::STATUS_BAD_REQUEST);
+		}
+
+		$course->setTalkRoomToken($token);
+		/** @var Course $updated */
+		$updated = $this->courseMapper->update($course);
+
+		$studentUids = $this->courseStudentMapper->findStudentUidsByCourseId($updated->getId());
+		$data = $this->coursePayload($updated, $studentUids);
+		$data['studentUids'] = $studentUids;
+
+		return new JSONResponse(['course' => $data]);
+	}
+
+	#[NoAdminRequired]
+	public function studentInfo(int $id): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Schülerinfos abrufen.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$course = $this->courseMapper->findById($id);
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		$studentUid = trim((string)$this->request->getParam('studentUid', ''));
+		$courseStudentUids = $this->courseStudentMapper->findStudentUidsByCourseId($course->getId());
+		if ($studentUid === '' || !in_array($studentUid, $courseStudentUids, true)) {
+			return new JSONResponse(['error' => 'Schüler ist in diesem Unterricht nicht eingeschrieben.'], Http::STATUS_NOT_FOUND);
+		}
+
+		$roster = $this->studentService->resolveRosterByKeys([$studentUid]);
+		$rosterRow = $roster[0] ?? [
+			'uid' => $studentUid,
+			'displayName' => $studentUid,
+			'email' => null,
+			'className' => null,
+			'linked' => false,
+		];
+		$ncUid = $this->studentService->resolveNotificationUid($studentUid);
+
+		$eval = $this->gradeEvaluationService->evaluateCourse($course);
+		$evalStudent = null;
+		foreach ($eval['students'] as $row) {
+			if (($row['studentUid'] ?? '') === $studentUid) {
+				$evalStudent = $row;
+				break;
+			}
+		}
+
+		$rounds = $this->roundMapper->findByCourseIds([$course->getId()]);
+		$roundIds = array_map(static fn ($r): int => (int)$r->getId(), $rounds);
+		$submissionsByRoundId = [];
+		foreach ($this->submissionMapper->findByRoundIds($roundIds) as $sub) {
+			if ($sub->getStudentUid() === $studentUid) {
+				$submissionsByRoundId[$sub->getRoundId()] = $sub;
+			}
+		}
+
+		$nowMs = (int)(microtime(true) * 1000);
+		$doneCount = 0;
+		$openCount = 0;
+		$missingCount = 0;
+		foreach ($rounds as $round) {
+			$sub = $submissionsByRoundId[(int)$round->getId()] ?? null;
+			if ($sub !== null && $sub->getNotDone() === 1) {
+				$missingCount++;
+				continue;
+			}
+			$hasDone = $sub !== null && (
+				$sub->getUploadedAt() !== null
+				|| $sub->getGradedAt() !== null
+				|| $sub->getGrade() !== null
+			);
+			if ($hasDone) {
+				$doneCount++;
+				continue;
+			}
+			$deadline = $this->hueGradingService->deadlineMs($round->getDueDate(), $round->getDueTime());
+			if ($deadline > 0 && $nowMs > $deadline) {
+				$openCount++;
+			}
+		}
+
+		$breakdown = $evalStudent['breakdown'] ?? [];
+		$finalGrade = $evalStudent['finalGrade'] ?? null;
+		$earlySuggestion = $evalStudent['earlyWarningSuggestion'] ?? [];
+
+		return new JSONResponse([
+			'student' => [
+				'studentUid' => $studentUid,
+				'ncUid' => $ncUid,
+				'displayName' => (string)$rosterRow['displayName'],
+				'email' => $rosterRow['email'],
+				'className' => $rosterRow['className'],
+				'linked' => (bool)$rosterRow['linked'],
+				'suggestedGrade' => $breakdown['suggestedGrade'] ?? null,
+				'weightedAverage' => $breakdown['weightedAverage'] ?? null,
+				'finalGrade' => is_array($finalGrade) ? ($finalGrade['grade'] ?? null) : null,
+				'finalGradeSemester' => is_array($finalGrade) ? ($finalGrade['semester'] ?? null) : null,
+				'hasActiveEarlyWarning' => (bool)($evalStudent['hasActiveEarlyWarning'] ?? false),
+				'earlyWarningSuggested' => (bool)($earlySuggestion['shouldWarn'] ?? false),
+				'parentNotice' => (bool)($earlySuggestion['parentNotice'] ?? false),
+				'homework' => [
+					'totalRounds' => count($rounds),
+					'doneCount' => $doneCount,
+					'openCount' => $openCount,
+					'missingCount' => $missingCount,
+				],
+			],
+		]);
 	}
 
 	/**
