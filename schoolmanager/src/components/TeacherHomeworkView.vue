@@ -906,13 +906,23 @@ function handleAiRulesSaved(course: Course) {
                   </td>
                 </tr>
                 <tr v-for="row in filteredSubmissions" :key="row.studentUid">
-                  <td>
+                  <td style="white-space: nowrap">
                     <button
                       type="button"
                       class="sm-student-link"
-                      @click="openStudentInfo(row.studentUid, row.displayName)"
+                      title="Abgabe prüfen"
+                      @click="openSplitView(row.studentUid)"
                     >
                       {{ row.displayName }}
+                    </button>
+                    <button
+                      type="button"
+                      class="sm-info-icon-btn"
+                      title="Schülerinfo"
+                      aria-label="Schülerinfo"
+                      @click="openStudentInfo(row.studentUid, row.displayName)"
+                    >
+                      i
                     </button>
                   </td>
                   <td>
