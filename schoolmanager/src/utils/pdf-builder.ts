@@ -30,12 +30,35 @@ export async function mergePdfBuffers(pdfBytesList: Uint8Array[]): Promise<Uint8
 	return await merged.save();
 }
 
+/**
+ * pdf-lib is strict: PDFs with a damaged object (e.g. from some scanner or phone apps)
+ * fail with "Failed to parse invalid PDF object". Such a file can still be submitted on
+ * its own (see mergeImagesAndPdfsToPdf), so the error names the file and says what to do.
+ */
+async function loadSourcePdf(bytes: Uint8Array, fileName: string): Promise<PDFDocument> {
+	try {
+		return await PDFDocument.load(bytes, { ignoreEncryption: true });
+	} catch {
+		throw new Error(
+			`Die PDF „${fileName}“ ist beschädigt und kann nicht mit anderen Dateien zusammengefasst werden. ` +
+				'Gib sie bitte allein ab (andere Dateien aus der Liste entfernen) oder speichere sie neu als PDF.',
+		);
+	}
+}
+
+/**
+ * Builds the single PDF of a submission. A lone PDF is returned unchanged: nothing to
+ * merge, and damaged PDFs that pdf-lib cannot parse can still be submitted.
+ */
 export async function mergeImagesAndPdfsToPdf(
 	sources: StagedPdfSource[],
 	options: { applyDocFilter: boolean; fileName?: string },
 ): Promise<File> {
 	if (sources.length === 0) {
 		throw new Error('Keine Dateien zum Zusammenfügen ausgewählt.');
+	}
+	if (sources.length === 1 && sources[0].kind === 'pdf') {
+		return sources[0].file;
 	}
 
 	const merged = await PDFDocument.create();
@@ -63,7 +86,7 @@ export async function mergeImagesAndPdfsToPdf(
 			page.drawImage(embedded, { x, y, width: drawW, height: drawH });
 		} else {
 			const pdfBytes = new Uint8Array(await source.file.arrayBuffer());
-			const srcDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
+			const srcDoc = await loadSourcePdf(pdfBytes, source.file.name);
 			const copiedPages = await merged.copyPages(srcDoc, srcDoc.getPageIndices());
 			for (const page of copiedPages) {
 				merged.addPage(page);

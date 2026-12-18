@@ -7,7 +7,16 @@ import {
 	warpPerspectiveImageData,
 	type QuadCorners,
 } from './document-scanner';
-import { mergePdfBuffers } from './pdf-builder';
+import { mergeImagesAndPdfsToPdf, mergePdfBuffers } from './pdf-builder';
+
+/** A PDF whose last object is damaged (no endobj): pdf-lib fails with "Failed to parse invalid PDF object". */
+async function damagedPdfFile(name: string): Promise<File> {
+	const doc = await PDFDocument.create();
+	doc.addPage([595.28, 841.89]);
+	const valid = new TextDecoder('latin1').decode(await doc.save({ useObjectStreams: false }));
+	const damaged = valid.replace(/xref[\s\S]*$/, '99 0 obj\n<< /Broken [ 1 2 \n%%EOF');
+	return new File([new TextEncoder().encode(damaged)], name, { type: 'application/pdf' });
+}
 
 describe('document-scanner & pdf-builder', () => {
 	it('brightens gray paper background and keeps dark ink crisp', () => {
@@ -56,6 +65,39 @@ describe('document-scanner & pdf-builder', () => {
 		const mergedDoc = await PDFDocument.load(mergedBytes);
 
 		expect(mergedDoc.getPageCount()).toBe(3);
+	});
+
+	it('pdf-lib cannot parse the damaged test PDF (precondition)', async () => {
+		const file = await damagedPdfFile('kaputt.pdf');
+		await expect(PDFDocument.load(new Uint8Array(await file.arrayBuffer()))).rejects.toThrow(
+			'Failed to parse invalid PDF object',
+		);
+	});
+
+	it('submits a single PDF unchanged, even if pdf-lib cannot parse it', async () => {
+		const file = await damagedPdfFile('Hausübung.pdf');
+		const result = await mergeImagesAndPdfsToPdf([{ kind: 'pdf', file }], {
+			applyDocFilter: false,
+			fileName: 'Titel.pdf',
+		});
+		expect(result).toBe(file);
+	});
+
+	it('names the damaged PDF when it has to be merged with other files', async () => {
+		const ok = await PDFDocument.create();
+		ok.addPage([595.28, 841.89]);
+		const okFile = new File([new Uint8Array(await ok.save())], 'gut.pdf', { type: 'application/pdf' });
+		const broken = await damagedPdfFile('kaputt.pdf');
+
+		await expect(
+			mergeImagesAndPdfsToPdf(
+				[
+					{ kind: 'pdf', file: okFile },
+					{ kind: 'pdf', file: broken },
+				],
+				{ applyDocFilter: false },
+			),
+		).rejects.toThrow('Die PDF „kaputt.pdf“ ist beschädigt');
 	});
 
 	it('warps a skewed trapezoid inside a dark border into a clean white rectangle', () => {
