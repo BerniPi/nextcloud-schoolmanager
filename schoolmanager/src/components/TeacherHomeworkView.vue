@@ -96,6 +96,7 @@ const courseModalRef = ref<InstanceType<typeof CourseModal> | null>(null);
 const editStudentsModalRef = ref<InstanceType<typeof EditStudentsModal> | null>(null);
 
 // Round-Modal (Create & Edit) – Inhalt in modals/RoundModal.vue
+const courseSettingsRef = ref<InstanceType<typeof CourseSettingsModule> | null>(null);
 const gradeTypesModalRef = ref<InstanceType<typeof GradeTypesModal> | null>(null);
 const courseTeachersModalRef = ref<InstanceType<typeof CourseTeachersModal> | null>(null);
 const roundModalRef = ref<InstanceType<typeof RoundModal> | null>(null);
@@ -197,6 +198,27 @@ watch(
   },
   { immediate: true },
 );
+
+let tabRequest = 0;
+/**
+ * Wechselt den Reiter. Beim Verlassen der Einstellungen erst laufende Speicherungen abwarten,
+ * sonst laden „Noten“ und „Frühwarnungen“ noch mit den alten Gewichtungen.
+ */
+async function selectTab(tab: CourseModuleTab) {
+  const request = ++tabRequest;
+  if (tab === activeModule.value) {
+    if (tab !== 'hausuebungen') activeRound.value = null;
+    return;
+  }
+  const settings = courseSettingsRef.value;
+  if (settings) {
+    const unsaved = await settings.finishSaving();
+    if (request !== tabRequest) return;
+    if (unsaved.length > 0 && !window.confirm(`Nicht gespeichert:\n${unsaved.join('\n')}\n\nTrotzdem wechseln?`)) return;
+  }
+  activeModule.value = tab;
+  if (tab !== 'hausuebungen') activeRound.value = null;
+}
 
 watch(splitViewStudentUid, (val) => {
   emit('splitViewChange', val !== null);
@@ -732,13 +754,13 @@ function handleAiRulesSaved(course: Course) {
           type="button"
           class="sm-course-tab"
           :class="{ active: activeModule === tab.id }"
-          @click="activeModule = tab.id; if (tab.id !== 'hausuebungen') activeRound = null"
+          @click="selectTab(tab.id)"
         >
           {{ tab.label }}
         </button>
       </div>
 
-      <!-- Notenmanager-Module: Mitarbeit, Tests & Schularbeiten, Überprüfungen, Noten & Frühwarnung -->
+      <!-- Notenmanager-Module: Mitarbeit, Tests & Schularbeiten, Überprüfungen, Noten, Frühwarnungen, Einstellungen -->
       <MitarbeitModule
         v-if="activeModule === 'mitarbeit'"
         :course="selectedCourse"
@@ -761,6 +783,7 @@ function handleAiRulesSaved(course: Course) {
       />
       <CourseSettingsModule
         v-else-if="activeModule === 'einstellungen'"
+        ref="courseSettingsRef"
         :course="selectedCourse"
         :ai-enabled="aiEnabled"
         @course-updated="emit('courseUpdated', $event)"

@@ -133,7 +133,7 @@ defineExpose({ open });
         </div>
         <p class="sm-muted" style="font-size: 12px; margin: 6px 0 0">
           Eine hier angelegte Notenart wird gleich für diesen Unterricht angehakt und steht danach auch in anderen
-          Unterrichten zur Auswahl. Bereits zugewiesene Arten behalten ihre Gewichtung aus dem Noten-Tab; abgewählte
+          Unterrichten zur Auswahl. Bereits zugewiesene Arten behalten ihre Gewichtung aus dem Reiter „Einstellungen“; abgewählte
           Arten zählen nicht mehr für den Notenvorschlag. Arbeiten dafür legst du bei Tests oder Schularbeiten über
           „+ Neue Arbeit“ an.
         </p>

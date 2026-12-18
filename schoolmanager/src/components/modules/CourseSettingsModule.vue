@@ -67,6 +67,14 @@ const successMsg = ref<string | null>(null);
 const evaluation = ref<GradeEvaluation | null>(null);
 const queue = createSaveQueue();
 
+/** Wartet auf laufende Speicherungen und liefert die Meldungen zu nicht gespeicherten Eingaben. */
+async function finishSaving(): Promise<string[]> {
+  await queue.idle();
+  return [...queue.state.errors.values()].map((e) => e.message);
+}
+
+defineExpose({ finishSaving });
+
 const auditEntries = ref<GradeAuditEntry[]>([]);
 const loadingAudit = ref(false);
 const auditLoaded = ref(false);
