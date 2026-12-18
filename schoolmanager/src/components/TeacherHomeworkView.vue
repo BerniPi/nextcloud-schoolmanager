@@ -14,6 +14,8 @@ import MitarbeitModule from './modules/MitarbeitModule.vue';
 import TestsModule from './modules/TestsModule.vue';
 import UeberpruefungenModule from './modules/UeberpruefungenModule.vue';
 import NotenModule from './modules/NotenModule.vue';
+import FruehwarnungenModule from './modules/FruehwarnungenModule.vue';
+import CourseSettingsModule from './modules/CourseSettingsModule.vue';
 import SaveStatus from './modules/SaveStatus.vue';
 import GradeTypesModal from './modals/GradeTypesModal.vue';
 import AiRulesModal from './modals/AiRulesModal.vue';
@@ -50,7 +52,7 @@ const emit = defineEmits<{
   splitViewChange: [active: boolean];
 }>();
 
-type CourseModuleTab = 'hausuebungen' | 'mitarbeit' | 'tests' | 'ueberpruefungen' | 'noten';
+type CourseModuleTab = 'hausuebungen' | 'mitarbeit' | 'tests' | 'ueberpruefungen' | 'noten' | 'fruehwarnungen' | 'einstellungen';
 const activeModule = ref<CourseModuleTab>('hausuebungen');
 const homeworkViewMode = ref<'matrix' | 'cards'>('matrix');
 const matrixRefreshKey = ref(0);
@@ -67,7 +69,9 @@ const moduleTabs = computed(() => {
     tabs.push({ id: 'tests', label: 'Arbeiten' });
   }
   if (types.includes('ueberpruefungen')) tabs.push({ id: 'ueberpruefungen', label: 'Überprüfungen' });
-  tabs.push({ id: 'noten', label: 'Noten & Frühwarnung' });
+  tabs.push({ id: 'noten', label: 'Noten' });
+  tabs.push({ id: 'fruehwarnungen', label: 'Frühwarnungen' });
+  tabs.push({ id: 'einstellungen', label: 'Einstellungen' });
   return tabs;
 });
 
@@ -693,12 +697,6 @@ function handleAiRulesSaved(course: Course) {
           >
             {{ talkBusy ? 'Talk …' : (selectedCourse.talkRoomToken ? 'Talk-Gruppe öffnen' : 'Talk-Gruppe') }}
           </button>
-          <button v-if="aiEnabled" type="button" class="sm-btn sm-btn-sm" @click="openAiPromptModal">
-            KI-Regeln
-          </button>
-          <button type="button" class="sm-btn sm-btn-sm" @click="gradeTypesModalRef?.open(selectedCourse)">
-            Notenarten
-          </button>
           <button
             v-if="selectedCourse.isOwner !== false"
             type="button"
@@ -756,7 +754,18 @@ function handleAiRulesSaved(course: Course) {
       <NotenModule
         v-else-if="activeModule === 'noten'"
         :course="selectedCourse"
+      />
+      <FruehwarnungenModule
+        v-else-if="activeModule === 'fruehwarnungen'"
+        :course="selectedCourse"
+      />
+      <CourseSettingsModule
+        v-else-if="activeModule === 'einstellungen'"
+        :course="selectedCourse"
+        :ai-enabled="aiEnabled"
         @course-updated="emit('courseUpdated', $event)"
+        @open-grade-types="gradeTypesModalRef?.open(selectedCourse)"
+        @open-ai-rules="openAiPromptModal"
       />
 
       <!-- Hausübungen: Round detail view -->
