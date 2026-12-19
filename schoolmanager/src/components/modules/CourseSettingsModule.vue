@@ -25,7 +25,43 @@ const emit = defineEmits<{
   courseUpdated: [course: Course];
   openGradeTypes: [];
   openAiRules: [];
+  webUntisChanged: [enabled: boolean];
 }>();
+
+const webUntisIcsUrl = ref('');
+const webUntisConfigured = ref(false);
+const savingWebUntis = ref(false);
+const webUntisStatus = ref<string | null>(null);
+
+async function loadWebUntisIcs() {
+  try {
+    const res = await api.getTeacherWebUntisIcs();
+    webUntisConfigured.value = res.configured;
+    webUntisIcsUrl.value = res.icsUrl;
+  } catch {
+    // ignore
+  }
+}
+void loadWebUntisIcs();
+
+async function saveWebUntisIcs(clear = false) {
+  savingWebUntis.value = true;
+  error.value = null;
+  webUntisStatus.value = null;
+  try {
+    const res = await api.updateTeacherWebUntisIcs(clear ? '' : webUntisIcsUrl.value.trim());
+    webUntisConfigured.value = res.configured;
+    webUntisIcsUrl.value = res.icsUrl;
+    webUntisStatus.value = res.configured
+      ? `WebUntis-Kalender gespeichert (${res.eventCount} Termine, davon ${res.examCount} erkannte Schularbeiten/Tests/Überprüfungen).`
+      : 'WebUntis-Kalender entfernt.';
+    emit('webUntisChanged', res.configured);
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'WebUntis-ICS konnte nicht geladen werden.';
+  } finally {
+    savingWebUntis.value = false;
+  }
+}
 
 const GRADE_TYPE_LABELS: Record<GradeType, string> = {
   hausuebungen: 'Hausübungen',
@@ -356,6 +392,44 @@ const weightsSum = computed(() => {
         <button type="button" class="sm-btn sm-btn-sm" @click="emit('openAiRules')">
           KI-Regeln bearbeiten
         </button>
+      </div>
+    </div>
+
+    <!-- WebUntis-Stundenplan (ICS-Abo je Lehrkraft) -->
+    <div class="sm-card">
+      <h3 style="margin: 0 0 6px; font-size: 16px">WebUntis-Stundenplan (ICS-Abo)</h3>
+      <p class="sm-muted" style="margin: 0 0 10px; font-size: 13px">
+        Persönlicher Kalender-Abo-Link aus WebUntis (gilt für alle deine Unterrichte). Liefert die nächsten Stunden für
+        HÜ-Fristen sowie erkannte Schularbeiten, Tests und Überprüfungen.
+      </p>
+      <div class="sm-flex-gap" style="flex-wrap: wrap">
+        <input
+          v-model="webUntisIcsUrl"
+          type="url"
+          class="sm-input"
+          style="flex: 1; min-width: 240px"
+          placeholder="https://…webuntis.com/WebUntis/ical/…"
+        />
+        <button
+          type="button"
+          class="sm-btn sm-btn-primary sm-btn-sm"
+          :disabled="savingWebUntis"
+          @click="saveWebUntisIcs(false)"
+        >
+          {{ savingWebUntis ? 'Prüfe …' : 'Speichern & prüfen' }}
+        </button>
+        <button
+          v-if="webUntisConfigured"
+          type="button"
+          class="sm-btn sm-btn-danger sm-btn-sm"
+          :disabled="savingWebUntis"
+          @click="saveWebUntisIcs(true)"
+        >
+          Entfernen
+        </button>
+      </div>
+      <div v-if="webUntisStatus" class="sm-alert sm-alert-success" style="margin-top: 10px; margin-bottom: 0; font-size: 13px">
+        {{ webUntisStatus }}
       </div>
     </div>
 

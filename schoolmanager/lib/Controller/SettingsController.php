@@ -6,9 +6,11 @@ namespace OCA\SchoolManager\Controller;
 
 use OCA\SchoolManager\AppInfo\Application;
 use OCA\SchoolManager\Service\AiReviewService;
+use OCA\SchoolManager\Service\BgbbAdminService;
 use OCA\SchoolManager\Service\BrandingService;
 use OCA\SchoolManager\Service\HueFileService;
 use OCA\SchoolManager\Service\RoleService;
+use OCA\SchoolManager\Service\WebUntisIcsService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -27,6 +29,8 @@ class SettingsController extends Controller {
 		private readonly HueFileService $fileService,
 		private readonly AiReviewService $aiReviewService,
 		private readonly BrandingService $branding,
+		private readonly BgbbAdminService $bgbbAdminService,
+		private readonly WebUntisIcsService $webUntisIcsService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -43,7 +47,7 @@ class SettingsController extends Controller {
 			'teacherGroup' => $this->roleService->getTeacherGroup(),
 			'maxUploadMb' => $this->fileService->getMaxUploadMb(),
 			'hasHueApiKey' => $apiKey !== '',
-		], $this->aiReviewService->getAdminSettings()));
+		], $this->aiReviewService->getAdminSettings(), $this->bgbbAdminService->getAdminSettings()));
 	}
 
 	public function update(): JSONResponse {
@@ -98,6 +102,11 @@ class SettingsController extends Controller {
 				'aiApiKey' => $this->request->getParam('aiApiKey'),
 				'clearAiApiKey' => $this->request->getParam('clearAiApiKey'),
 			]);
+			$bgbbSettings = $this->bgbbAdminService->saveAdminSettings([
+				'bgbbAdminUrl' => $this->request->getParam('bgbbAdminUrl'),
+				'bgbbAdminApiKey' => $this->request->getParam('bgbbAdminApiKey'),
+				'clearBgbbAdminApiKey' => $this->request->getParam('clearBgbbAdminApiKey'),
+			]);
 		} catch (RuntimeException $e) {
 			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
 		}
@@ -108,7 +117,7 @@ class SettingsController extends Controller {
 			'maxUploadMb' => $this->fileService->getMaxUploadMb(),
 			'hasHueApiKey' => $apiKey !== '',
 			'generatedHueApiKey' => $generatedKey,
-		], $aiSettings));
+		], $aiSettings, $bgbbSettings));
 	}
 
 	public function testAi(): JSONResponse {
@@ -158,5 +167,55 @@ class SettingsController extends Controller {
 			'teacherPrompt' => $this->aiReviewService->getTeacherPrompt($uid),
 			'defaultPrompt' => $this->aiReviewService->getSystemPrompt(),
 		]);
+	}
+
+	public function testBgbbAdmin(): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isAdmin($uid)) {
+			return new JSONResponse(['error' => 'Nur Admins dürfen BGBB_Admin-Einstellungen testen.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$overrideUrl = $this->request->getParam('bgbbAdminUrl');
+		$overrideKey = $this->request->getParam('bgbbAdminApiKey');
+
+		try {
+			$res = $this->bgbbAdminService->testConnection(
+				$overrideUrl !== null ? (string)$overrideUrl : null,
+				$overrideKey !== null ? (string)$overrideKey : null,
+			);
+			return new JSONResponse($res);
+		} catch (RuntimeException $e) {
+			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+		}
+	}
+
+	#[NoAdminRequired]
+	public function getTeacherWebUntisIcs(): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen den WebUntis-Kalender abrufen.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$url = $this->webUntisIcsService->getTeacherIcsUrl($uid);
+		return new JSONResponse([
+			'configured' => $url !== '',
+			'icsUrl' => $url,
+		]);
+	}
+
+	#[NoAdminRequired]
+	public function updateTeacherWebUntisIcs(): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen den WebUntis-Kalender speichern.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$rawUrl = (string)$this->request->getParam('icsUrl', '');
+		try {
+			$res = $this->webUntisIcsService->testAndSaveIcsUrl($uid, $rawUrl);
+			return new JSONResponse($res);
+		} catch (RuntimeException $e) {
+			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+		}
 	}
 }

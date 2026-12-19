@@ -2,6 +2,7 @@
 import { computed, provide, reactive, ref, watch } from 'vue';
 import { api } from '../api/client';
 import { formatDueDate, formatFileSize, formatTimestamp } from '../utils/hue';
+import { formatDateDe } from '../utils/grades';
 import { parseThreshold } from '../utils/assessment-grade';
 import { focusNeighbourPoints, pointsNavigationStep } from '../utils/points-navigation';
 import { createSaveQueue, hasBadInput } from '../utils/save-queue';
@@ -20,6 +21,7 @@ import SaveStatus from './modules/SaveStatus.vue';
 import GradeTypesModal from './modals/GradeTypesModal.vue';
 import AiRulesModal from './modals/AiRulesModal.vue';
 import CourseModal from './modals/CourseModal.vue';
+import CourseEmailsModal from './modals/CourseEmailsModal.vue';
 import CourseTeachersModal from './modals/CourseTeachersModal.vue';
 import EditStudentsModal from './modals/EditStudentsModal.vue';
 import RoundModal from './modals/RoundModal.vue';
@@ -27,6 +29,7 @@ import StudentInfoModal from './modals/StudentInfoModal.vue';
 import type {
   ClassGroup,
   Course,
+  CourseTimetableResponse,
   GradingPolicy,
   HueRound,
   SubmissionFile,
@@ -43,6 +46,7 @@ const props = defineProps<{
   loadingCourses: boolean;
   aiEnabled?: boolean;
   talkEnabled?: boolean;
+  webUntisEnabled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -104,8 +108,47 @@ const roundModalRef = ref<InstanceType<typeof RoundModal> | null>(null);
 // Teacher & Course AI Rules modal (Inhalt in modals/AiRulesModal.vue)
 const aiRulesModalRef = ref<InstanceType<typeof AiRulesModal> | null>(null);
 const studentInfoModalRef = ref<InstanceType<typeof StudentInfoModal> | null>(null);
+const courseEmailsModalRef = ref<InstanceType<typeof CourseEmailsModal> | null>(null);
 const talkBusy = ref(false);
 const fallbackCourseTalkUrl = ref<string | null>(null);
+const webUntisActive = ref(!!props.webUntisEnabled);
+const courseTimetable = ref<CourseTimetableResponse | null>(null);
+
+watch(
+  () => props.webUntisEnabled,
+  (val) => {
+    webUntisActive.value = !!val;
+  },
+);
+
+async function loadCourseTimetable() {
+  const course = selectedCourse.value;
+  if (!course || !webUntisActive.value) {
+    courseTimetable.value = null;
+    return;
+  }
+  try {
+    const res = await api.getCourseTimetable(course.id);
+    if (selectedCourse.value?.id === course.id) {
+      courseTimetable.value = res;
+    }
+  } catch {
+    courseTimetable.value = null;
+  }
+}
+
+watch(
+  () => [props.selectedCourseId, webUntisActive.value] as const,
+  () => {
+    void loadCourseTimetable();
+  },
+  { immediate: true },
+);
+
+function handleWebUntisChanged(enabled: boolean) {
+  webUntisActive.value = enabled;
+  void loadCourseTimetable();
+}
 
 function openStudentInfo(studentUid: string, displayName?: string) {
   if (!selectedCourse.value) return;
@@ -706,6 +749,16 @@ function handleAiRulesSaved(course: Course) {
           <h2>{{ selectedCourse.groupDisplayName }} · {{ selectedCourse.subject }}</h2>
           <div class="sm-muted">
             Schuljahr {{ selectedCourse.schoolYear }} · {{ selectedCourse.studentCount }} Schüler
+            <template v-if="courseTimetable?.configured && courseTimetable.nextLessons.length > 0">
+              · Nächste Stunde:
+              <strong>
+                {{ formatDateDe(courseTimetable.nextLessons[0].date)
+                }}{{ courseTimetable.nextLessons[0].startTime ? ` ${courseTimetable.nextLessons[0].startTime}` : '' }}
+              </strong>
+              <span v-if="courseTimetable.nextLessons[0].location">
+                ({{ courseTimetable.nextLessons[0].location }})
+              </span>
+            </template>
           </div>
         </div>
 
@@ -718,6 +771,13 @@ function handleAiRulesSaved(course: Course) {
             @click="openCourseTalk"
           >
             {{ talkBusy ? 'Talk …' : (selectedCourse.talkRoomToken ? 'Talk-Gruppe öffnen' : 'Talk-Gruppe') }}
+          </button>
+          <button
+            type="button"
+            class="sm-btn sm-btn-sm"
+            @click="courseEmailsModalRef?.open(selectedCourse)"
+          >
+            E-Mails
           </button>
           <button
             v-if="selectedCourse.isOwner !== false"
@@ -768,10 +828,12 @@ function handleAiRulesSaved(course: Course) {
       <TestsModule
         v-else-if="activeModule === 'tests'"
         :course="selectedCourse"
+        :timetable="courseTimetable"
       />
       <UeberpruefungenModule
         v-else-if="activeModule === 'ueberpruefungen'"
         :course="selectedCourse"
+        :timetable="courseTimetable"
       />
       <NotenModule
         v-else-if="activeModule === 'noten'"
@@ -789,6 +851,7 @@ function handleAiRulesSaved(course: Course) {
         @course-updated="emit('courseUpdated', $event)"
         @open-grade-types="gradeTypesModalRef?.open(selectedCourse)"
         @open-ai-rules="openAiPromptModal"
+        @web-untis-changed="handleWebUntisChanged"
       />
 
       <!-- Hausübungen: Round detail view -->
@@ -1170,12 +1233,20 @@ function handleAiRulesSaved(course: Course) {
     <EditStudentsModal ref="editStudentsModalRef" :groups="groups" @saved="handleCourseStudentsSaved" />
 
     <!-- Create / Edit Round Modal -->
-    <RoundModal ref="roundModalRef" :course="selectedCourse" @saved="handleRoundSaved" />
+    <RoundModal
+      ref="roundModalRef"
+      :course="selectedCourse"
+      :next-lessons="courseTimetable?.nextLessons"
+      @saved="handleRoundSaved"
+    />
 
     <!-- Teacher & Course AI Rules Modal -->
     <AiRulesModal ref="aiRulesModalRef" @saved="handleAiRulesSaved" />
 
     <!-- Student Info Modal -->
     <StudentInfoModal ref="studentInfoModalRef" :talk-enabled="talkEnabled" />
+
+    <!-- Course E-Mails Modal -->
+    <CourseEmailsModal ref="courseEmailsModalRef" />
   </div>
 </template>

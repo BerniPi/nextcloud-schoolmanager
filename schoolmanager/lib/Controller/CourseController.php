@@ -26,6 +26,8 @@ use OCA\SchoolManager\Db\Observation;
 use OCA\SchoolManager\Db\ObservationMapper;
 use OCA\SchoolManager\Db\ObservationScoreMapper;
 use OCA\SchoolManager\Db\ParticipationEntryMapper;
+use OCA\SchoolManager\Db\StudentMapper;
+use OCA\SchoolManager\Service\BgbbAdminService;
 use OCA\SchoolManager\Service\CourseAccessService;
 use OCA\SchoolManager\Service\CustomGradeTypeService;
 use OCA\SchoolManager\Service\GradeEvaluationService;
@@ -34,6 +36,7 @@ use OCA\SchoolManager\Service\HueGradingService;
 use OCA\SchoolManager\Service\RoleService;
 use OCA\SchoolManager\Service\StudentPrivacyService;
 use OCA\SchoolManager\Service\StudentService;
+use OCA\SchoolManager\Service\WebUntisIcsService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -74,6 +77,9 @@ class CourseController extends Controller {
 		private readonly StudentPrivacyService $studentPrivacyService,
 		private readonly GradeEvaluationService $gradeEvaluationService,
 		private readonly HueGradingService $hueGradingService,
+		private readonly StudentMapper $studentMapper,
+		private readonly BgbbAdminService $bgbbAdminService,
+		private readonly WebUntisIcsService $webUntisIcsService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -598,6 +604,22 @@ class CourseController extends Controller {
 		$finalGrade = $evalStudent['finalGrade'] ?? null;
 		$earlySuggestion = $evalStudent['earlyWarningSuggestion'] ?? [];
 
+		$bgbbAdmin = null;
+		$bgbbAdminError = null;
+		if ($this->bgbbAdminService->isConfigured()) {
+			$schkz = null;
+			$parsedId = StudentMapper::parseStudentId($studentUid);
+			if ($parsedId !== null) {
+				$stEntity = $this->studentMapper->findById($parsedId);
+				$schkz = $stEntity?->getSchkz();
+			}
+			try {
+				$bgbbAdmin = $this->bgbbAdminService->lookupStudentDetails($schkz, $rosterRow['email']);
+			} catch (RuntimeException $e) {
+				$bgbbAdminError = $e->getMessage();
+			}
+		}
+
 		return new JSONResponse([
 			'student' => [
 				'studentUid' => $studentUid,
@@ -619,8 +641,129 @@ class CourseController extends Controller {
 					'openCount' => $openCount,
 					'missingCount' => $missingCount,
 				],
+				'bgbbAdmin' => $bgbbAdmin,
+				'bgbbAdminError' => $bgbbAdminError,
 			],
 		]);
+	}
+
+	#[NoAdminRequired]
+	public function emails(int $id): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen E-Mail-Adressen abrufen.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$course = $this->courseMapper->findById($id);
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		$studentUids = $this->courseStudentMapper->findStudentUidsByCourseId($course->getId());
+		$roster = $this->studentService->resolveRosterByKeys($studentUids);
+
+		$studentEmails = [];
+		$missingStudentEmails = [];
+		foreach ($roster as $row) {
+			$email = trim((string)($row['email'] ?? ''));
+			if ($email !== '') {
+				$studentEmails[] = [
+					'studentUid' => $row['uid'],
+					'displayName' => $row['displayName'],
+					'email' => $email,
+				];
+			} else {
+				$missingStudentEmails[] = [
+					'studentUid' => $row['uid'],
+					'displayName' => $row['displayName'],
+				];
+			}
+		}
+
+		$bgbbConfigured = $this->bgbbAdminService->isConfigured();
+		$includeParents = $this->request->getParam('includeParents', '0') === '1';
+
+		$parentEmails = [];
+		$missingParentEmails = [];
+		$bgbbError = null;
+
+		if ($bgbbConfigured && $includeParents) {
+			$schkzByKey = [];
+			$studentIds = [];
+			foreach ($studentUids as $key) {
+				$parsedId = StudentMapper::parseStudentId($key);
+				if ($parsedId !== null) {
+					$studentIds[] = $parsedId;
+				}
+			}
+			if ($studentIds !== []) {
+				foreach ($this->studentMapper->findByIds($studentIds) as $st) {
+					$schkzByKey[$st->getStudentKey()] = $st->getSchkz();
+				}
+			}
+
+			foreach ($roster as $row) {
+				try {
+					$details = $this->bgbbAdminService->lookupStudentDetails(
+						$schkzByKey[$row['uid']] ?? null,
+						$row['email'],
+					);
+					if ($details === null) {
+						$missingParentEmails[] = [
+							'studentUid' => $row['uid'],
+							'displayName' => $row['displayName'],
+						];
+						continue;
+					}
+					$extracted = $this->bgbbAdminService->extractParentEmails(
+						$details['contacts'],
+						$row['email'],
+					);
+					if ($extracted['emails'] === []) {
+						$missingParentEmails[] = [
+							'studentUid' => $row['uid'],
+							'displayName' => $row['displayName'],
+						];
+						continue;
+					}
+					foreach ($extracted['emails'] as $pEmail) {
+						$parentEmails[] = [
+							'studentUid' => $row['uid'],
+							'displayName' => $row['displayName'],
+							'email' => $pEmail,
+							'eigenberechtigt' => $extracted['eigenberechtigt'],
+						];
+					}
+				} catch (RuntimeException $e) {
+					$bgbbError = $e->getMessage();
+					break;
+				}
+			}
+		}
+
+		return new JSONResponse([
+			'studentEmails' => $studentEmails,
+			'missingStudentEmails' => $missingStudentEmails,
+			'bgbbAdminEnabled' => $bgbbConfigured,
+			'parentEmails' => $parentEmails,
+			'missingParentEmails' => $missingParentEmails,
+			'bgbbAdminError' => $bgbbError,
+		]);
+	}
+
+	#[NoAdminRequired]
+	public function timetable(int $id): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen den Stundenplan abrufen.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$course = $this->courseMapper->findById($id);
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		return new JSONResponse($this->webUntisIcsService->getCourseTimetable($uid, $course));
 	}
 
 	/**

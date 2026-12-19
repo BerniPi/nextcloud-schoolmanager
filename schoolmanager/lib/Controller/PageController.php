@@ -9,11 +9,13 @@ use DateTimeZone;
 use OCA\SchoolManager\AppInfo\Application;
 use OCA\SchoolManager\Db\AssessmentReturnMapper;
 use OCA\SchoolManager\Service\AiReviewService;
+use OCA\SchoolManager\Service\BgbbAdminService;
 use OCA\SchoolManager\Service\BrandingService;
 use OCA\SchoolManager\Service\HueFileService;
 use OCA\SchoolManager\Service\NotificationService;
 use OCA\SchoolManager\Service\RoleService;
 use OCA\SchoolManager\Service\StudentService;
+use OCA\SchoolManager\Service\WebUntisIcsService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
@@ -36,6 +38,8 @@ class PageController extends Controller {
 		private readonly NotificationService $notificationService,
 		private readonly BrandingService $branding,
 		private readonly IAppManager $appManager,
+		private readonly BgbbAdminService $bgbbAdminService,
+		private readonly WebUntisIcsService $webUntisIcsService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -71,6 +75,8 @@ class PageController extends Controller {
 			'maxUploadMb' => $this->fileService->getMaxUploadMb(),
 			'aiEnabled' => $this->aiReviewService->isReady(),
 			'talkEnabled' => $talkEnabled,
+			'bgbbAdminEnabled' => $this->bgbbAdminService->isConfigured(),
+			'webUntisEnabled' => $uid !== '' && $role === 'teacher' && $this->webUntisIcsService->getTeacherIcsUrl($uid) !== '',
 			'appLabel' => $this->branding->getAppLabel(),
 		]);
 

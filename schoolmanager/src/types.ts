@@ -13,6 +13,65 @@ export interface TalkParticipantsResponse {
   totalStudentCount: number;
 }
 
+export interface BgbbContact {
+  adressart: string;
+  name: string;
+  adresse: string;
+  emails: string[];
+  telefon: string[];
+  erziehungsberechtigt: string;
+  schuelerWohntHier: string;
+  hauptwohnsitz: string;
+}
+
+export interface BgbbStudentDetails {
+  id: number;
+  schkz: string | null;
+  birthDate: string | null;
+  religion: string | null;
+  contacts: BgbbContact[];
+}
+
+export interface CourseEmailEntry {
+  studentUid: string;
+  displayName: string;
+  email: string;
+  eigenberechtigt?: boolean;
+}
+
+export interface CourseMissingEmailEntry {
+  studentUid: string;
+  displayName: string;
+}
+
+export interface CourseEmailsResponse {
+  studentEmails: CourseEmailEntry[];
+  missingStudentEmails: CourseMissingEmailEntry[];
+  bgbbAdminEnabled: boolean;
+  parentEmails: CourseEmailEntry[];
+  missingParentEmails: CourseMissingEmailEntry[];
+  bgbbAdminError?: string | null;
+}
+
+export interface TimetableEvent {
+  summary: string;
+  description: string;
+  location: string;
+  date: string;
+  startTime: string | null;
+  endTime: string | null;
+  allDay: boolean;
+  examKind: 'schularbeit' | 'test' | 'ueberpruefung' | 'muendlich' | null;
+}
+
+export interface CourseTimetableResponse {
+  configured: boolean;
+  nextLessons: TimetableEvent[];
+  upcomingExams: TimetableEvent[];
+  matchedCount: number;
+  error?: string;
+}
+
 export interface StudentCourseInfo {
   studentUid: string;
   ncUid: string | null;
@@ -33,6 +92,8 @@ export interface StudentCourseInfo {
     openCount: number;
     missingCount: number;
   };
+  bgbbAdmin?: BgbbStudentDetails | null;
+  bgbbAdminError?: string | null;
 }
 
 export interface AppConfig {
@@ -44,6 +105,8 @@ export interface AppConfig {
   maxUploadMb: number;
   aiEnabled?: boolean;
   talkEnabled?: boolean;
+  bgbbAdminEnabled?: boolean;
+  webUntisEnabled?: boolean;
   /** Anzeigename der App in Nextcloud (Admin-Einstellung, z. B. „Unterricht“ oder „Kurse“). */
   appLabel: string;
 }
@@ -206,6 +269,8 @@ export interface AdminSettings {
   aiModel: string;
   aiSystemPrompt: string;
   hasAiApiKey: boolean;
+  bgbbAdminUrl?: string;
+  hasBgbbAdminApiKey?: boolean;
 }
 
 export interface ImportedStudent {

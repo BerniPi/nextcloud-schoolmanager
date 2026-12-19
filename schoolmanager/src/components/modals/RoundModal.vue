@@ -8,11 +8,13 @@
 // ---------------------------------------------------------------------------
 import { computed, reactive, ref } from 'vue';
 import { api } from '../../api/client';
+import { formatDateDe } from '../../utils/grades';
 import { isDeadlineInPast, todayIsoDate } from '../../utils/hue';
-import type { Course, CourseMaterialFile, HueRound } from '../../types';
+import type { Course, CourseMaterialFile, HueRound, TimetableEvent } from '../../types';
 
 const props = defineProps<{
   course: Course | null;
+  nextLessons?: TimetableEvent[];
 }>();
 
 const emit = defineEmits<{
@@ -69,6 +71,16 @@ async function loadCourseMaterials() {
   } finally {
     loadingMaterials.value = false;
   }
+}
+
+function applyTimetableSlot(ev: TimetableEvent) {
+  newRound.dueDate = ev.date;
+  newRound.dueTime = ev.startTime ?? '';
+}
+
+function formatLessonLabel(ev: TimetableEvent): string {
+  const datePart = formatDateDe(ev.date);
+  return ev.startTime ? `${datePart} · ${ev.startTime}` : datePart;
 }
 
 function openCreate() {
@@ -221,6 +233,26 @@ defineExpose({ openCreate, openEdit });
           <div class="sm-field" style="width: 140px">
             <label>Uhrzeit (optional)</label>
             <input v-model="newRound.dueTime" type="time" class="sm-input" />
+          </div>
+        </div>
+        <div
+          v-if="!editingRoundId && nextLessons && nextLessons.length > 0"
+          class="sm-field"
+          style="margin-top: -6px"
+        >
+          <span class="sm-muted" style="display: block; font-size: 12px; margin-bottom: 4px">
+            Aus WebUntis-Stundenplan übernehmen:
+          </span>
+          <div class="sm-flex-gap" style="flex-wrap: wrap">
+            <button
+              v-for="(lesson, idx) in nextLessons.slice(0, 4)"
+              :key="idx"
+              type="button"
+              class="sm-btn sm-btn-sm"
+              @click="applyTimetableSlot(lesson)"
+            >
+              {{ formatLessonLabel(lesson) }}
+            </button>
           </div>
         </div>
         <div

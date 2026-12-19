@@ -24,6 +24,12 @@ const testingAi = ref(false);
 const aiTestModels = ref<string[]>([]);
 const aiTestMessage = ref<string | null>(null);
 
+const bgbbAdminUrl = ref('');
+const bgbbAdminApiKey = ref('');
+const hasBgbbAdminApiKey = ref(false);
+const testingBgbb = ref(false);
+const bgbbTestMessage = ref<string | null>(null);
+
 async function load() {
   loading.value = true;
   error.value = null;
@@ -39,6 +45,8 @@ async function load() {
     aiModel.value = s.aiModel;
     aiSystemPrompt.value = s.aiSystemPrompt;
     hasAiApiKey.value = s.hasAiApiKey;
+    bgbbAdminUrl.value = s.bgbbAdminUrl ?? '';
+    hasBgbbAdminApiKey.value = !!s.hasBgbbAdminApiKey;
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Einstellungen konnten nicht geladen werden.';
   } finally {
@@ -163,6 +171,59 @@ async function testAi() {
     error.value = e instanceof Error ? e.message : 'Verbindungstest fehlgeschlagen.';
   } finally {
     testingAi.value = false;
+  }
+}
+
+async function saveBgbbSettings() {
+  saving.value = true;
+  error.value = null;
+  successMsg.value = null;
+  try {
+    const res = await api.updateSettings({
+      bgbbAdminUrl: bgbbAdminUrl.value.trim(),
+      bgbbAdminApiKey: bgbbAdminApiKey.value.trim() || undefined,
+    });
+    bgbbAdminUrl.value = res.bgbbAdminUrl ?? '';
+    hasBgbbAdminApiKey.value = !!res.hasBgbbAdminApiKey;
+    bgbbAdminApiKey.value = '';
+    successMsg.value = 'BGBB_Admin-Einstellungen gespeichert.';
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'BGBB_Admin-Einstellungen konnten nicht gespeichert werden.';
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function clearBgbbKey() {
+  if (!confirm('Gespeicherten BGBB_Admin-API-Key wirklich entfernen?')) return;
+  saving.value = true;
+  error.value = null;
+  try {
+    const res = await api.updateSettings({ clearBgbbAdminApiKey: true });
+    hasBgbbAdminApiKey.value = !!res.hasBgbbAdminApiKey;
+    bgbbAdminApiKey.value = '';
+    successMsg.value = 'BGBB_Admin-API-Key entfernt.';
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Entfernen fehlgeschlagen.';
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function testBgbb() {
+  testingBgbb.value = true;
+  error.value = null;
+  bgbbTestMessage.value = null;
+  try {
+    const res = await api.testBgbbAdminConnection({
+      bgbbAdminUrl: bgbbAdminUrl.value.trim(),
+      bgbbAdminApiKey: bgbbAdminApiKey.value.trim() || undefined,
+    });
+    bgbbTestMessage.value = res.message;
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'BGBB_Admin-Verbindungstest fehlgeschlagen.';
+  } finally {
+    testingBgbb.value = false;
   }
 }
 
@@ -325,6 +386,66 @@ load();
       <button type="submit" class="sm-btn sm-btn-primary" :disabled="saving">
         KI-Einstellungen speichern
       </button>
+    </form>
+
+    <form v-if="!loading" style="margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--sm-border)" @submit.prevent="saveBgbbSettings">
+      <h3 style="margin: 0 0 8px; font-size: 16px">BGBB_Admin (Schülerdaten &amp; Elternkontakte)</h3>
+      <p class="sm-muted" style="margin: 0 0 12px">
+        Verbindet den SchoolManager über die Bot-API (<code>/api/v1/bot</code>) mit BGBB_Admin, um Elternkontakte,
+        Telefonnummern und Adressen im Schüler-Infofenster sowie beim E-Mail-Versand anzuzeigen (erfordert Key mit Rechten
+        <code>read</code> und <code>contacts</code>).
+      </p>
+
+      <div class="sm-field" style="max-width: 480px">
+        <label>BGBB_Admin-URL</label>
+        <input
+          v-model="bgbbAdminUrl"
+          type="url"
+          class="sm-input"
+          placeholder="http://10.10.0.X:3002"
+        />
+      </div>
+
+      <div class="sm-field" style="max-width: 480px">
+        <label>
+          Bot-API-Key
+          <span class="sm-muted" style="font-weight: 400">
+            ({{ hasBgbbAdminApiKey ? 'Key hinterlegt – leer lassen zum Behalten' : 'kein Key hinterlegt' }})
+          </span>
+        </label>
+        <div class="sm-flex-gap">
+          <input
+            v-model="bgbbAdminApiKey"
+            type="password"
+            class="sm-input"
+            style="flex: 1"
+            placeholder="API-Key aus BGBB_Admin"
+            autocomplete="new-password"
+          />
+          <button
+            v-if="hasBgbbAdminApiKey"
+            type="button"
+            class="sm-btn sm-btn-danger sm-btn-sm"
+            :disabled="saving"
+            @click="clearBgbbKey"
+          >
+            Key entfernen
+          </button>
+        </div>
+      </div>
+
+      <div v-if="bgbbTestMessage" class="sm-alert sm-alert-success" style="max-width: 480px; margin-bottom: 10px">
+        {{ bgbbTestMessage }}
+      </div>
+
+      <div class="sm-flex-gap">
+        <button type="submit" class="sm-btn sm-btn-primary" :disabled="saving">
+          BGBB_Admin speichern
+        </button>
+        <button type="button" class="sm-btn" :disabled="testingBgbb" @click="testBgbb">
+          {{ testingBgbb ? 'Teste …' : 'Verbindung testen' }}
+        </button>
+      </div>
     </form>
   </div>
 </template>

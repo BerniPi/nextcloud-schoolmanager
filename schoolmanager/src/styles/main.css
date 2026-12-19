@@ -1214,4 +1214,6 @@
   border: 1px solid var(--sm-border);
   border-radius: 6px;
   font-size: 13px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

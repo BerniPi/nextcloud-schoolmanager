@@ -161,6 +161,7 @@ function handleCourseDeleted(courseId: number) {
         :loading-courses="loadingCourses"
         :ai-enabled="!!config.aiEnabled"
         :talk-enabled="!!config.talkEnabled"
+        :web-untis-enabled="!!config.webUntisEnabled"
         @course-created="handleCourseCreated"
         @course-updated="handleCourseUpdated"
         @course-deleted="handleCourseDeleted"

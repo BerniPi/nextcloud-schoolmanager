@@ -17,14 +17,17 @@ import type {
   AssessmentSummary,
   AssessmentType,
   Course,
+  CourseTimetableResponse,
   GradeScaleThreshold,
   GradingScaleTemplate,
+  TimetableEvent,
 } from '../../types';
 import AssessmentFileLinks from './AssessmentFileLinks.vue';
 import AssessmentRoster from './AssessmentRoster.vue';
 
 const props = defineProps<{
   course: Course;
+  timetable?: CourseTimetableResponse | null;
 }>();
 
 const loading = ref(false);
@@ -173,6 +176,25 @@ function applyScaleToForm(scale: GradeScaleThreshold[]) {
     setCustomThresholdsFromScale(scale);
   }
 }
+
+function openCreateFromTimetable(ev: TimetableEvent) {
+  openCreateModal();
+  assessmentForm.title = ev.summary || 'Arbeit';
+  assessmentForm.date = ev.date;
+  if (ev.examKind === 'schularbeit' && hasSchularbeiten.value) {
+    assessmentForm.type = 'schularbeit';
+  } else if (ev.examKind === 'muendlich' && hasMuendlichePruefungen.value) {
+    assessmentForm.type = 'muendlich';
+  } else if (hasTests.value) {
+    assessmentForm.type = 'test';
+  }
+}
+
+const detectedAssessments = computed(() =>
+  (props.timetable?.upcomingExams ?? []).filter(
+    (ev) => ev.examKind === 'schularbeit' || ev.examKind === 'test' || ev.examKind === 'muendlich',
+  ),
+);
 
 function openCreateModal() {
   editingAssessmentId.value = null;
@@ -620,6 +642,28 @@ const templateMaxPointsHint = computed(() => {
 
     <!-- Assessment list -->
     <template v-else>
+      <div v-if="detectedAssessments.length > 0" class="sm-card">
+        <h4 style="margin: 0 0 8px; font-size: 14px">Aus WebUntis erkannte Termine</h4>
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <div
+            v-for="(ev, idx) in detectedAssessments"
+            :key="idx"
+            class="sm-row-between"
+            style="gap: 8px; flex-wrap: wrap; font-size: 13px"
+          >
+            <div>
+              <strong>{{ formatDateDe(ev.date) }}</strong>
+              <span v-if="ev.startTime" class="sm-muted"> · {{ ev.startTime }}</span>
+              <span> — {{ ev.summary }}</span>
+              <span v-if="ev.location" class="sm-muted"> ({{ ev.location }})</span>
+            </div>
+            <button type="button" class="sm-btn sm-btn-sm" @click="openCreateFromTimetable(ev)">
+              Übernehmen
+            </button>
+          </div>
+        </div>
+      </div>
+
       <div class="sm-card">
         <div class="sm-row-between">
           <div>

@@ -1032,6 +1032,26 @@ code=$(req GET "$APP_URL/api/v1/courses" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Schüler: Kursliste ohne talkRoomToken"
 expect_json "[.courses[] | select(.id == $COURSE_ID) | has(\"talkRoomToken\")] == [false]" "Schüler sieht talkRoomToken nicht"
 
+# ----------------------------- Kurs-E-Mails & WebUntis-ICS (Lehrkraft + 403-Schüler)
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/emails" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 403 "$code" "Schüler: Kurs-E-Mails verweigert (403)"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/timetable" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 403 "$code" "Schüler: Stundenplan verweigert (403)"
+code=$(req GET "$APP_URL/api/v1/teacher/webuntis-ics" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 403 "$code" "Schüler: WebUntis-ICS-Einstellung verweigert (403)"
+
+JAR="$TEACHER_JAR"
+TOKEN="$TEACHER_TOKEN"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/emails" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Kurs-E-Mails abrufen"
+expect_json '.bgbbAdminEnabled == false and (.studentEmails | type == "array")' "Lehrkraft: Kurs-E-Mails-Format korrekt"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/timetable" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: Stundenplan unkonfiguriert abrufen"
+expect_json '.configured == false and (.nextLessons | length == 0)' "Lehrkraft: Stundenplan ohne ICS liefert configured=false"
+code=$(req GET "$APP_URL/api/v1/teacher/webuntis-ics" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: WebUntis-ICS-Status abrufen"
+expect_json '.configured == false' "Lehrkraft: WebUntis-ICS initial unkonfiguriert"
+
 # ----------------------------- DSGVO: Auskunft + endgültiges Löschen (Admin)
 code=$(req GET "$APP_URL/api/v1/students" -b "$ADMIN_JAR" -H "requesttoken: $ADMIN_TOKEN")
 expect 200 "$code" "Admin: Schülerliste für DSGVO-Tests"

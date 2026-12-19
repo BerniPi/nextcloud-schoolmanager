@@ -18,6 +18,8 @@ return [
 		['name' => 'course#talkParticipants', 'url' => '/api/v1/courses/{id}/talk-participants', 'verb' => 'GET'],
 		['name' => 'course#updateTalkRoom', 'url' => '/api/v1/courses/{id}/talk-room', 'verb' => 'PUT'],
 		['name' => 'course#studentInfo', 'url' => '/api/v1/courses/{id}/student-info', 'verb' => 'GET'],
+		['name' => 'course#emails', 'url' => '/api/v1/courses/{id}/emails', 'verb' => 'GET'],
+		['name' => 'course#timetable', 'url' => '/api/v1/courses/{id}/timetable', 'verb' => 'GET'],
 		['name' => 'course#teachers', 'url' => '/api/v1/teachers', 'verb' => 'GET'],
 		['name' => 'course#destroy', 'url' => '/api/v1/courses/{id}', 'verb' => 'DELETE'],
 		['name' => 'course#materials', 'url' => '/api/v1/courses/{id}/materials', 'verb' => 'GET'],
@@ -121,8 +123,11 @@ return [
 		['name' => 'settings#get', 'url' => '/api/v1/settings', 'verb' => 'GET'],
 		['name' => 'settings#update', 'url' => '/api/v1/settings', 'verb' => 'POST'],
 		['name' => 'settings#testAi', 'url' => '/api/v1/settings/test-ai', 'verb' => 'POST'],
+		['name' => 'settings#testBgbbAdmin', 'url' => '/api/v1/settings/test-bgbb-admin', 'verb' => 'POST'],
 		['name' => 'settings#getTeacherAiPrompt', 'url' => '/api/v1/teacher/ai-prompt', 'verb' => 'GET'],
 		['name' => 'settings#updateTeacherAiPrompt', 'url' => '/api/v1/teacher/ai-prompt', 'verb' => 'POST'],
+		['name' => 'settings#getTeacherWebUntisIcs', 'url' => '/api/v1/teacher/webuntis-ics', 'verb' => 'GET'],
+		['name' => 'settings#updateTeacherWebUntisIcs', 'url' => '/api/v1/teacher/webuntis-ics', 'verb' => 'POST'],
 
 		// HÜ-KI-API (stateless x-hue-api-key auth, compatible with Notenmanager)
 		['name' => 'hue_api#rounds', 'url' => '/api/hue/rounds', 'verb' => 'GET'],

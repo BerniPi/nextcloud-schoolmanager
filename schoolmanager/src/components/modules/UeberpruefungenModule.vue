@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, reactive, ref, watch } from 'vue';
+import { computed, inject, reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
 import { parseThreshold } from '../../utils/assessment-grade';
 import { formatDateDe, formatNumber } from '../../utils/grades';
@@ -7,7 +7,7 @@ import { focusNeighbourPoints, pointsNavigationStep } from '../../utils/points-n
 import { createSaveQueue, hasBadInput } from '../../utils/save-queue';
 import { STUDENT_INFO_KEY } from '../../utils/student-info-context';
 import SaveStatus from './SaveStatus.vue';
-import type { Course, ObservationRow } from '../../types';
+import type { Course, CourseTimetableResponse, ObservationRow, TimetableEvent } from '../../types';
 
 interface ScoreDraft {
   // type="number" liefert nach einer Eingabe Zahlen, leer ''.
@@ -17,7 +17,18 @@ interface ScoreDraft {
 
 const props = defineProps<{
   course: Course;
+  timetable?: CourseTimetableResponse | null;
 }>();
+
+const detectedObservations = computed(() =>
+  (props.timetable?.upcomingExams ?? []).filter((ev) => ev.examKind === 'ueberpruefung'),
+);
+
+function openCreateFromTimetable(ev: TimetableEvent) {
+  openCreateModal();
+  observationForm.title = ev.summary || 'Überprüfung';
+  observationForm.date = ev.date;
+}
 
 const openStudentInfo = inject(STUDENT_INFO_KEY, null);
 const loading = ref(false);
@@ -264,6 +275,27 @@ function todayIso(): string {
         <button type="button" class="sm-btn sm-btn-primary sm-btn-sm" @click="openCreateModal">
           + Neue Überprüfung
         </button>
+      </div>
+    </div>
+
+    <div v-if="detectedObservations.length > 0" class="sm-card">
+      <h4 style="margin: 0 0 8px; font-size: 14px">Aus WebUntis erkannte Überprüfungen</h4>
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <div
+          v-for="(ev, idx) in detectedObservations"
+          :key="idx"
+          class="sm-row-between"
+          style="gap: 8px; flex-wrap: wrap; font-size: 13px"
+        >
+          <div>
+            <strong>{{ formatDateDe(ev.date) }}</strong>
+            <span v-if="ev.startTime" class="sm-muted"> · {{ ev.startTime }}</span>
+            <span> — {{ ev.summary }}</span>
+          </div>
+          <button type="button" class="sm-btn sm-btn-sm" @click="openCreateFromTimetable(ev)">
+            Als Überprüfung übernehmen
+          </button>
+        </div>
       </div>
     </div>
 

@@ -9,6 +9,8 @@ import type {
   ClassGroup,
   Course,
   CourseMaterialFile,
+  CourseEmailsResponse,
+  CourseTimetableResponse,
   CourseWeights,
   CustomGradeTypeTemplate,
   CsvImportResult,
@@ -70,6 +72,8 @@ export function loadInitialConfig(): AppConfig {
     teacherGroup: 'lehrer',
     maxUploadMb: 25,
     talkEnabled: false,
+    bgbbAdminEnabled: false,
+    webUntisEnabled: false,
     appLabel: 'Unterricht',
   };
 
@@ -165,6 +169,12 @@ export const api = {
     requestJson<{ student: StudentCourseInfo }>(
       `/api/v1/courses/${courseId}/student-info?studentUid=${encodeURIComponent(studentUid)}`,
     ),
+  getCourseEmails: (courseId: number, includeParents = false) =>
+    requestJson<CourseEmailsResponse>(
+      `/api/v1/courses/${courseId}/emails${includeParents ? '?includeParents=1' : ''}`,
+    ),
+  getCourseTimetable: (courseId: number) =>
+    requestJson<CourseTimetableResponse>(`/api/v1/courses/${courseId}/timetable`),
   deleteCourse: (id: number) =>
     requestJson<{ ok: boolean }>(`/api/v1/courses/${id}`, { method: 'DELETE' }),
   getCourseMaterials: (courseId: number) =>
@@ -279,11 +289,32 @@ export const api = {
     aiSystemPrompt?: string;
     aiApiKey?: string;
     clearAiApiKey?: boolean;
+    bgbbAdminUrl?: string;
+    bgbbAdminApiKey?: string;
+    clearBgbbAdminApiKey?: boolean;
   }) =>
     requestJson<AdminSettings>('/api/v1/settings', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  testBgbbAdminConnection: (payload: { bgbbAdminUrl?: string; bgbbAdminApiKey?: string }) =>
+    requestJson<{ ok: boolean; hasContactsPermission: boolean; message: string }>(
+      '/api/v1/settings/test-bgbb-admin',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+  getTeacherWebUntisIcs: () =>
+    requestJson<{ configured: boolean; icsUrl: string }>('/api/v1/teacher/webuntis-ics'),
+  updateTeacherWebUntisIcs: (icsUrl: string) =>
+    requestJson<{ configured: boolean; icsUrl: string; eventCount: number; examCount: number }>(
+      '/api/v1/teacher/webuntis-ics',
+      {
+        method: 'POST',
+        body: JSON.stringify({ icsUrl }),
+      },
+    ),
   testAiConnection: (payload?: { aiBaseUrl?: string; aiApiKey?: string }) =>
     requestJson<{ ok: boolean; models: string[] }>('/api/v1/settings/test-ai', {
       method: 'POST',
