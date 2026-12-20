@@ -14,6 +14,7 @@ import {
   formatDueDate,
   formatFileSize,
   formatTimestamp,
+  canResubmitNotDone,
   getStudentRoundStatus,
   isUploadLocked,
   validateUploadFile,
@@ -104,7 +105,7 @@ function isCompleted(round: HueRound): boolean {
 
 function isOpenForDropzone(round: HueRound): boolean {
   const st = getStudentRoundStatus(round);
-  return st === 'open' || st === 'overdue';
+  return st === 'open' || st === 'overdue' || canResubmitNotDone(round);
 }
 
 function isExpanded(round: HueRound): boolean {
@@ -878,6 +879,9 @@ function onDrop(round: HueRound, event: DragEvent) {
 
           <!-- Upload dropzone only for open tasks -->
           <template v-if="isOpenForDropzone(round)">
+            <p v-if="canResubmitNotDone(round)" class="sm-muted" style="margin: 0 0 8px">
+              Als „nicht gemacht“ eingetragen. Du kannst die Hausübung hier noch nachreichen.
+            </p>
             <div v-if="isUploadLocked(round)" class="sm-alert sm-alert-error" style="margin-bottom: 0">
               Die Abgabefrist ist abgelaufen. Verspätete Abgaben sind für diese Hausübung nicht erlaubt.
             </div>
@@ -944,7 +948,7 @@ function onDrop(round: HueRound, event: DragEvent) {
 
           <!-- Staged pages queue for PDF merge (also visible when adding to submitted task) -->
           <div
-            v-if="!isCompleted(round) && !isUploadLocked(round) && getStaged(round.id).length > 0"
+            v-if="(!isCompleted(round) || canResubmitNotDone(round)) && !isUploadLocked(round) && getStaged(round.id).length > 0"
             style="margin-top: 12px; padding: 12px; border-radius: 8px; border: 1px solid var(--sm-border-dark); background: var(--sm-bg-hover)"
           >
               <div class="sm-row-between" style="margin-bottom: 10px">

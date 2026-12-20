@@ -88,17 +88,28 @@ class AssessmentReturnMapper extends QBMapper {
 
 	/**
 	 * Aggregierte offene Rückläufe je Arbeit für eine Lehrkraft (Frist erreicht/
-	 * abgelaufen, nicht unterschrieben, noch nicht benachrichtigt).
+	 * abgelaufen, nicht unterschrieben, noch nicht benachrichtigt) – für
+	 * geleitete Unterrichte und jene aus $coCourseIds (Teamteaching).
 	 *
-	 * @return array<int, array{assessmentId: int, title: string, type: string, subject: string, dueDate: string, openCount: int}>
+	 * @param int[] $coCourseIds
+	 * @return array<int, array{assessmentId: int, courseId: int, ownerUid: string, title: string, type: string, subject: string, dueDate: string, openCount: int}>
 	 */
-	public function findPendingDueByTeacher(string $teacherUid, string $today): array {
+	public function findPendingDueByTeacher(string $teacherUid, string $today, array $coCourseIds = []): array {
 		// Every column goes through selectAlias(): plain strings such as
 		// 'MIN(r.due_date) AS due_date' would be quoted as a whole column by
 		// QueryBuilder::select() (the dot inside the function breaks the
 		// alias.column quoting), producing invalid SQL.
 		$qb = $this->db->getQueryBuilder();
+		$teaches = $qb->expr()->eq('c.teacher_uid', $qb->createNamedParameter($teacherUid));
+		if ($coCourseIds !== []) {
+			$teaches = $qb->expr()->orX(
+				$teaches,
+				$qb->expr()->in('c.id', $qb->createNamedParameter($coCourseIds, IQueryBuilder::PARAM_INT_ARRAY)),
+			);
+		}
 		$qb->selectAlias('a.id', 'assessment_id')
+			->selectAlias('c.id', 'course_id')
+			->selectAlias('c.teacher_uid', 'owner_uid')
 			->selectAlias('a.title', 'title')
 			->selectAlias('a.type', 'type')
 			->selectAlias('c.subject', 'subject')
@@ -107,17 +118,19 @@ class AssessmentReturnMapper extends QBMapper {
 			->from($this->getTableName(), 'r')
 			->join('r', 'sm_assessments', 'a', $qb->expr()->eq('r.assessment_id', 'a.id'))
 			->join('a', 'sm_courses', 'c', $qb->expr()->eq('c.id', 'a.course_id'))
-			->where($qb->expr()->eq('c.teacher_uid', $qb->createNamedParameter($teacherUid)))
+			->where($teaches)
 			->andWhere($qb->expr()->eq('r.is_signed', $qb->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->lte('r.due_date', $qb->createNamedParameter($today)))
 			->andWhere($qb->expr()->isNull('r.teacher_notified_at'))
-			->groupBy('a.id', 'a.title', 'a.type', 'c.subject');
+			->groupBy('a.id', 'c.id', 'c.teacher_uid', 'a.title', 'a.type', 'c.subject');
 
 		$result = $qb->executeQuery();
 		$rows = [];
 		while ($row = $result->fetch()) {
 			$rows[] = [
 				'assessmentId' => (int)$row['assessment_id'],
+				'courseId' => (int)$row['course_id'],
+				'ownerUid' => (string)$row['owner_uid'],
 				'title' => (string)$row['title'],
 				'type' => (string)$row['type'],
 				'subject' => (string)$row['subject'],

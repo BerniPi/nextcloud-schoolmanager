@@ -685,10 +685,11 @@ class HueRoundController extends Controller {
 		if (
 			$submission !== null
 			&& $submission->getNotDone() !== 1
-			&& ($submission->getReturnedAt() !== null || $submission->getGradedAt() !== null)
+			&& $submission->getReturnedAt() !== null
 		) {
+			// Erst ab der Rückgabe sperren: Vorher würde die Sperre eine interne Bewertung oder einen KI-Entwurf verraten.
 			return new JSONResponse(
-				['error' => 'Diese Hausübung wurde bereits bewertet und kann nicht mehr geändert werden.'],
+				['error' => 'Diese Hausübung wurde bereits zurückgegeben und kann nicht mehr geändert werden.'],
 				Http::STATUS_FORBIDDEN
 			);
 		}
@@ -893,12 +894,9 @@ class HueRoundController extends Controller {
 				Http::STATUS_FORBIDDEN
 			);
 		}
-		if (
-			$submission->getReturnedAt() !== null
-			|| ($submission->getGradedAt() !== null && $submission->getNotDone() !== 1)
-		) {
+		if ($submission->getReturnedAt() !== null) {
 			return new JSONResponse(
-				['error' => 'Diese Hausübung wurde bereits bewertet. Dateien können nicht mehr entfernt werden.'],
+				['error' => 'Diese Hausübung wurde bereits zurückgegeben. Dateien können nicht mehr entfernt werden.'],
 				Http::STATUS_FORBIDDEN
 			);
 		}
@@ -1096,6 +1094,8 @@ class HueRoundController extends Controller {
 			$submission->setNotDone(0);
 			$submission->setGradedAt(null);
 			$submission->setGradedBy(null);
+			// Ohne Bewertung gilt die HÜ nicht mehr als zurückgegeben, sonst bliebe die Abgabe gesperrt.
+			$submission->setReturnedAt(null);
 			$this->submissionMapper->update($submission);
 			$teacherName = $this->userManager->get($uid)?->getDisplayName() ?: $uid;
 			$this->eventMapper->logEvent($round->getId(), $studentUid, 'graded', $teacherName, 'Bewertung entfernt');
@@ -1434,7 +1434,7 @@ class HueRoundController extends Controller {
 			if ($ev->getEventType() === 'ai_reviewed') {
 				continue;
 			}
-			if (!$isReturned && $ev->getEventType() === 'graded') {
+			if (!$isReturned && in_array($ev->getEventType(), ['graded', 'returned'], true)) {
 				continue;
 			}
 			$visibleEvents[] = $ev->toArray();
@@ -1449,6 +1449,7 @@ class HueRoundController extends Controller {
 			'events' => $visibleEvents,
 			'late' => $this->gradingService->isLate($sub->getUploadedAt(), $round->getDueDate(), $round->getDueTime()),
 			'grade' => $isReturned ? $sub->getGrade() : null,
+			'notDone' => $isReturned && $sub->getNotDone() === 1,
 			'comment' => $isReturned ? $sub->getComment() : null,
 			'gradedAt' => $isReturned ? $sub->getGradedAt() : null,
 			'returnedAt' => $sub->getReturnedAt(),

@@ -246,6 +246,8 @@ export interface StudentSubmission {
   comment: string | null;
   gradedAt: number | null;
   returnedAt?: number | null;
+  /** Students only see this after the homework was returned. */
+  notDone?: boolean;
 }
 
 export interface TeacherSubmissionRow extends StudentSubmission {

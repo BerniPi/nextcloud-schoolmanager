@@ -32,6 +32,8 @@
 #                             Arbeit, Punkte-Grenzen), Zwischennoten, Schüler-Sichtbarkeit
 #   - BGBB_Admin/WebUntis  -> Migration 0029, Kürzel-Zuordnung, Unterrichte, Eltern-E-Mails, Kalender
 #                             (gegen mock-bgbb-admin.py, wenn CI_BGBB_URL gesetzt ist)
+#   - Rücklauf-Erinnerung  -> Migration 0030, Leitung/Co-Lehrkraft/Schüler getrennt
+#   - Abgabesperre         -> erst ab der Rückgabe; Nachreichen nach „nicht gemacht“
 #   - Löschen              -> Unterricht mit Abgabe, DSGVO-Export + endgültiges Löschen
 #   - Hue API auth         -> x-hue-api-key handling (valid + invalid)
 #   - student linking      -> no account takeover via changed e-mail address
@@ -857,6 +859,9 @@ code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/export-xlsx" -b "$JAR" -H "re
 expect 200 "$code" "Lehrkraft: Excel-Gesamtexport"
 [ "$(head -c 2 "$BODY")" = "PK" ] || fail "Excel-Export ist keine .xlsx-Datei (ZIP)"
 ok "Lehrkraft: Excel-Export ist eine .xlsx-Datei" 200
+unzip -p "$BODY" xl/worksheets/sheet1.xml > "$WORKDIR/summary.xml" || fail "Excel-Blatt „Zusammenfassung“ nicht lesbar"
+grep -qE '<c r="E2"[^>]*t="n"><v>[1-5]' "$WORKDIR/summary.xml" || fail "Excel-Export: Spalte „Tests Ø“ ist leer"
+ok "Lehrkraft: Excel-Export enthält den Testschnitt" 200
 
 code=$(req POST "$APP_URL/api/v1/courses/$COURSE_ID/import/preview" -b "$JAR" -H "requesttoken: $TOKEN" \
 	--data-urlencode "targetType=homework" \
@@ -966,6 +971,101 @@ code=$(req PUT "$APP_URL/api/v1/courses/$COURSE_ID/teachers" -b "$JAR" -H "reque
 expect 403 "$code" "Co-Lehrkraft: Lehrkräfte zuweisen verweigert (403)"
 code=$(req DELETE "$APP_URL/api/v1/courses/$COURSE_ID" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 403 "$code" "Co-Lehrkraft: Unterricht löschen verweigert (403)"
+
+# Notenschlüssel-Vorlagen gehören der Leitung; die Co-Lehrkraft muss sie beim Bearbeiten verwenden können.
+COL_JAR="$JAR"
+COL_TOKEN="$TOKEN"
+JAR="$TEACHER_JAR"
+TOKEN="$TEACHER_TOKEN"
+code=$(post_json "$APP_URL/api/v1/grading-scales" "{\"name\":\"CI Leitung\",\"maxPoints\":100,\"gradingScale\":$(point_scale 90 75 60 50)}")
+expect 200 "$code" "Lehrkraft: Vorlage der Leitung speichern"
+OWNER_SCALE_ID="$(jq -r '.template.id // empty' "$BODY")"
+JAR="$COL_JAR"
+TOKEN="$COL_TOKEN"
+code=$(post_json "$APP_URL/api/v1/assessments/$ASSESSMENT_ID/update" "{\"title\":\"CI Schularbeit\",\"maxPoints\":100,\"gradingScaleTemplate\":\"$OWNER_SCALE_ID\"}")
+expect 200 "$code" "Co-Lehrkraft: Arbeit mit Vorlage der Leitung bearbeiten"
+
+# Rücklauf-Erinnerung (Migration 0030): Öffnet die Leitung die App zuerst, müssen Co-Lehrkraft
+# und Schüler trotzdem erinnert werden.
+NOTIFY_URL="$BASE_URL/ocs/v2.php/apps/notifications/api/v2/notifications?format=json"
+RETURN_NOTES="[.ocs.data[] | select(.app == \"schoolmanager\" and .object_type == \"assessment\" and .object_id == \"$ASSESSMENT_ID\")] | length"
+login_as "$STUDENT_USER" "$STUDENT_PASS" "$WORKDIR/student-return.cookies"
+STU_JAR="$JAR"
+STU_TOKEN="$TOKEN"
+code=$(req DELETE "$NOTIFY_URL" -b "$JAR" -H "requesttoken: $TOKEN" -H "OCS-APIRequest: true")
+expect 200 "$code" "Schüler: alte Benachrichtigungen löschen"
+JAR="$TEACHER_JAR"
+TOKEN="$TEACHER_TOKEN"
+code=$(req POST "$APP_URL/api/v1/assessments/$ASSESSMENT_ID/return" -b "$JAR" -H "requesttoken: $TOKEN" \
+	--data-urlencode "studentUid=$STUDENT_KEY" \
+	--data-urlencode "dueDate=$DUE_PAST")
+expect 200 "$code" "Lehrkraft: Rücklauf-Frist neu setzen"
+code=$(req GET "$APP_URL/" -b "$JAR")
+expect 200 "$code" "Lehrkraft: App vor Co-Lehrkraft und Schüler öffnen"
+code=$(req GET "$NOTIFY_URL" -b "$COL_JAR" -H "requesttoken: $COL_TOKEN" -H "OCS-APIRequest: true")
+expect 200 "$code" "Co-Lehrkraft: Benachrichtigungen abrufen"
+expect_json "$RETURN_NOTES == 1" "Co-Lehrkraft: Rücklauf-Erinnerung erhalten"
+code=$(req GET "$APP_URL/" -b "$STU_JAR")
+expect 200 "$code" "Schüler: App nach der Lehrkraft öffnen"
+code=$(req GET "$NOTIFY_URL" -b "$STU_JAR" -H "requesttoken: $STU_TOKEN" -H "OCS-APIRequest: true")
+expect 200 "$code" "Schüler: Benachrichtigungen abrufen"
+expect_json "$RETURN_NOTES == 1" "Schüler: Rücklauf-Erinnerung trotz vorheriger Lehrkraft"
+
+# ---------------------------------------- Abgabesperre erst ab der Rückgabe
+new_round() {
+	# new_round <titel> <maxPoints> -> setzt NEW_ROUND_ID
+	code=$(req POST "$APP_URL/api/v1/rounds" -b "$TEACHER_JAR" -H "requesttoken: $TEACHER_TOKEN" \
+		--data-urlencode "courseId=$COURSE_ID" --data-urlencode "title=$1" \
+		--data-urlencode "dueDate=$DUE_FUTURE" --data-urlencode "maxPoints=$2")
+	expect 201 "$code" "Lehrkraft: $1 anlegen"
+	NEW_ROUND_ID="$(jq -r '.round.id // empty' "$BODY")"
+}
+student_upload() {
+	req POST "$APP_URL/api/v1/rounds/$1/upload" -b "$STU_JAR" -H "requesttoken: $STU_TOKEN" \
+		-F "files[]=@$WORKDIR/abgabe.txt;type=text/plain"
+}
+JAR="$TEACHER_JAR"
+TOKEN="$TEACHER_TOKEN"
+
+new_round "CI HÜ Sperre" 2
+code=$(post_json "$APP_URL/api/v1/rounds/$NEW_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_KEY\",\"grade\":1}")
+expect 200 "$code" "Lehrkraft: HÜ vorab bewerten"
+LOCK_SUB_ID="$(jq -r '.submission.submissionId // empty' "$BODY")"
+code=$(student_upload "$NEW_ROUND_ID")
+expect 200 "$code" "Schüler: Abgabe vor der Rückgabe weiter möglich"
+expect_json '.submission.grade == null and .submission.gradedAt == null' "Schüler: Bewertung bleibt vor der Rückgabe verborgen"
+LOCK_FILE_ID="$(jq -r '.submission.files[0].id // empty' "$BODY")"
+code=$(post_json "$APP_URL/api/v1/submissions/$LOCK_SUB_ID/return" "{}")
+expect 200 "$code" "Lehrkraft: HÜ zurückgeben"
+code=$(student_upload "$NEW_ROUND_ID")
+expect 403 "$code" "Schüler: Upload nach der Rückgabe gesperrt"
+code=$(req DELETE "$APP_URL/api/v1/submission-files/$LOCK_FILE_ID" -b "$STU_JAR" -H "requesttoken: $STU_TOKEN")
+expect 403 "$code" "Schüler: Löschen nach der Rückgabe gesperrt"
+code=$(post_json "$APP_URL/api/v1/rounds/$NEW_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_KEY\",\"clear\":true}")
+expect 200 "$code" "Lehrkraft: zurückgegebene Bewertung entfernen"
+code=$(student_upload "$NEW_ROUND_ID")
+expect 200 "$code" "Schüler: Abgabe nach entfernter Bewertung wieder möglich"
+expect_json '.submission.returnedAt == null and ([.submission.events[] | select(.eventType == "returned")] | length == 0)' "Schüler: HÜ gilt nicht mehr als zurückgegeben"
+
+new_round "CI HÜ nachreichen" 2
+code=$(post_json "$APP_URL/api/v1/rounds/$NEW_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_KEY\",\"notDone\":true}")
+expect 200 "$code" "Lehrkraft: „nicht gemacht“ eintragen"
+code=$(post_json "$APP_URL/api/v1/submissions/$(jq -r '.submission.submissionId' "$BODY")/return" "{}")
+expect 200 "$code" "Lehrkraft: „nicht gemacht“ zurückgeben"
+code=$(req GET "$APP_URL/api/v1/rounds/$NEW_ROUND_ID" -b "$STU_JAR" -H "requesttoken: $STU_TOKEN")
+expect 200 "$code" "Schüler: „nicht gemacht“ abrufen"
+expect_json '.round.mySubmission.notDone == true' "Schüler: darf nachreichen"
+code=$(student_upload "$NEW_ROUND_ID")
+expect 200 "$code" "Schüler: nach „nicht gemacht“ nachreichen"
+expect_json '.submission.returnedAt == null and .submission.notDone == false' "Schüler: Nachreichung wird neu bewertet"
+
+# HÜ ohne Punkte: 0.0 === 0 ist in PHP falsch, das Häkchen verschwand nach dem Laden.
+new_round "CI HÜ ohne Punkte" 0
+code=$(post_json "$APP_URL/api/v1/rounds/$NEW_ROUND_ID/grade-student" "{\"studentUid\":\"$STUDENT_KEY\"}")
+expect 200 "$code" "Lehrkraft: HÜ ohne Punkte abhaken"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/rounds/matrix" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Lehrkraft: HÜ-Tabelle nach dem Abhaken"
+expect_json ".students[0].cells[\"$NEW_ROUND_ID\"].status == \"checked\"" "Lehrkraft: Häkchen bleibt nach dem Laden"
 
 # ------------------------------- Unterricht mit Abgabe löschen (purgeCourse)
 # Rief eine nicht existierende Mapper-Methode auf -> Fatal Error nach den ersten

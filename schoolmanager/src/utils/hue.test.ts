@@ -5,6 +5,7 @@ import {
   formatDeadlineDelta,
   formatDueDate,
   formatFileSize,
+  canResubmitNotDone,
   getStudentRoundStatus,
   isAllowedFileName,
   isDeadlineInPast,
@@ -107,6 +108,30 @@ describe('hue utils', () => {
         },
       }),
     ).toBe('graded');
+  });
+
+  it('allows handing in homework returned as not done while late uploads are allowed', () => {
+    const dl = deadlineMs('2026-12-15', '12:00');
+    const round = (notDone: boolean, allowLate: boolean) => ({
+      dueDate: '2026-12-15',
+      dueTime: '12:00',
+      allowLate,
+      mySubmission: {
+        submissionId: 3,
+        fileName: null,
+        fileSize: null,
+        uploadedAt: null,
+        late: false,
+        grade: 0,
+        comment: null,
+        gradedAt: dl + 50,
+        returnedAt: dl + 100,
+        notDone,
+      },
+    });
+    expect(canResubmitNotDone(round(true, true), dl + 1000)).toBe(true);
+    expect(canResubmitNotDone(round(true, false), dl + 1000)).toBe(false);
+    expect(canResubmitNotDone(round(false, true), dl + 1000)).toBe(false);
   });
 
   it('validates file extensions and upload size', () => {

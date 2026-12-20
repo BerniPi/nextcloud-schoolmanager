@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use OCA\SchoolManager\AppInfo\Application;
 use OCA\SchoolManager\Db\AssessmentReturnMapper;
+use OCA\SchoolManager\Db\CourseTeacherMapper;
 use OCA\SchoolManager\Service\AiReviewService;
 use OCA\SchoolManager\Service\BgbbAdminService;
 use OCA\SchoolManager\Service\BrandingService;
@@ -35,6 +36,7 @@ class PageController extends Controller {
 		private readonly StudentService $studentService,
 		private readonly AiReviewService $aiReviewService,
 		private readonly AssessmentReturnMapper $assessmentReturnMapper,
+		private readonly CourseTeacherMapper $courseTeacherMapper,
 		private readonly NotificationService $notificationService,
 		private readonly BrandingService $branding,
 		private readonly IAppManager $appManager,
@@ -95,8 +97,10 @@ class PageController extends Controller {
 	 * Rücklauf-Fristen-Abgleich beim Öffnen der App (bewusst ohne Server-Cron,
 	 * damit er auf jeder Nextcloud-Instanz läuft): Schüler werden zu ihren
 	 * offenen Rückläufen erinnert (pro Eintrag nur einmal, gemerkt via
-	 * notified_at), Lehrkräfte aggregiert je Arbeit. Ein Fehler darf die
-	 * Seitenladung niemals stören.
+	 * notified_at), Lehrkräfte aggregiert je Arbeit (teacher_notified_at).
+	 * Öffnet eine Lehrkraft die App, werden Leitung und alle Co-Lehrkräfte
+	 * gemeinsam erinnert, weil es je Rücklauf nur einen Merker für sie gibt.
+	 * Ein Fehler darf die Seitenladung niemals stören.
 	 */
 	private function sendDueReturnNotifications(string $role, string $uid, string $studentKey): void {
 		if ($uid === '' || ($role !== 'teacher' && $studentKey === '')) {
@@ -107,15 +111,22 @@ class PageController extends Controller {
 			$notifiedAt = (int)(microtime(true) * 1000);
 
 			if ($role === 'teacher') {
-				foreach ($this->assessmentReturnMapper->findPendingDueByTeacher($uid, $today) as $row) {
-					$this->notificationService->notifyReturnsOverdue(
-						$uid,
-						$row['assessmentId'],
-						$row['subject'],
-						$row['title'],
-						$row['openCount'],
-						$row['dueDate'],
-					);
+				$coCourseIds = $this->courseTeacherMapper->findCourseIdsByTeacherUid($uid);
+				foreach ($this->assessmentReturnMapper->findPendingDueByTeacher($uid, $today, $coCourseIds) as $row) {
+					$teacherUids = array_unique([
+						$row['ownerUid'],
+						...$this->courseTeacherMapper->findTeacherUidsByCourseId($row['courseId']),
+					]);
+					foreach ($teacherUids as $teacherUid) {
+						$this->notificationService->notifyReturnsOverdue(
+							$teacherUid,
+							$row['assessmentId'],
+							$row['subject'],
+							$row['title'],
+							$row['openCount'],
+							$row['dueDate'],
+						);
+					}
 					$this->assessmentReturnMapper->markNotifiedByAssessment($row['assessmentId'], $today, $notifiedAt);
 				}
 				return;

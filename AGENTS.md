@@ -108,6 +108,13 @@ Vollständiger Hausübungs- und Abgabe-Workflow:
 - **Lehrerkürzel** (`UntisController`, App-Config `teacher_codes`): Admins bestätigen die Zuordnung Konto → Kürzel. Die E-Mail-Adresse liefert nur einen Vorschlag, weil Benutzer sie selbst ändern können.
 - CI: `mock-bgbb-admin.py` stellt BGBB_Admin und einen Kalender nach (nur erfundene Daten).
 
+### Abgabesperre, Rücklauf-Erinnerung, Import-Grenzen (20.12.2026, Migration `Version0030Date20261220150000`)
+- **Migration 0030 kam wie 0029 nach 0.4.11 dazu → erst mit einer neuen Versionsnummer auf die Schul-NC.**
+- **Abgabesperre**: Schüler können Dateien ab der **Rückgabe** (`returnedAt`) nicht mehr hochladen oder löschen, nicht schon ab der Bewertung – sonst würde die Sperre eine interne Bewertung oder einen KI-Entwurf verraten. Ausnahme: als „nicht gemacht“ zurückgegebene HÜ dürfen nachgereicht werden (`canResubmitNotDone`, nur solange verspätete Abgaben erlaubt sind); das setzt Bewertung, Rückgabe und Kommentar zurück. Entfernt die Lehrkraft eine zurückgegebene Bewertung (`clear`), gilt die HÜ nicht mehr als zurückgegeben und die Abgabe ist wieder offen.
+- **Rücklauf-Erinnerung**: `notified_at` gilt nur für Schüler, `teacher_notified_at` für Lehrkräfte. Öffnet eine Lehrkraft des Unterrichts die App, werden Leitung und alle Co-Lehrkräfte gemeinsam erinnert. Nach dem Update erinnert die App einmalig erneut an alle offenen überfälligen Rückläufe.
+- **XLSX-Import**: höchstens 20 Blätter, 5000 Zeilen, 200 Spalten, 20 MB je Datei im Archiv und 50 MB insgesamt (entpackt); DTDs werden abgelehnt. Test: `php .github/scripts/test-xlsx-limits.php`.
+- `getMaxPoints()` liefert float: nie mit `=== 0` vergleichen, sondern `<= 0`.
+
 ### Tabellen-Ansichten (Excel-Stil)
 - Mitarbeit: `GET /courses/{id}/participation/matrix` (Fenster von Wochen oder `mode=all`), Hinweis-Vorlagen in `src/utils/participation-hints.ts`. Wochenbeginne immer auf Mitternacht rechnen (sonst fällt bei `mode=all` die aktuelle Woche weg).
 - Hausübungen: `GET /courses/{id}/rounds/matrix` ist die Standardansicht des HÜ-Reiters. Punkte lassen sich direkt eintippen bzw. HÜ ohne Punkte abhaken – **auch ohne Schülerabgabe** (`grade-student`, legt die Abgabezeile an; nur Schüler des Kurses). `clear: true` entfernt den Eintrag (reine Lehrkraft-Zeilen ohne Datei werden gelöscht). Manuelle Einträge mit Punkten > 0 bzw. „geprüft“ zählen nicht als „Fehlt“. Schüler sehen sie erst nach der Rückgabe (Knopf „Zurückgeben (n)“ je Spalte, `unreturnedCount`).

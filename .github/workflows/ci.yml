@@ -68,6 +68,9 @@ jobs:
       - name: WebUntis-Kalender (Termin-Zuordnung)
         run: php ../.github/scripts/test-webuntis-ics.php
 
+      - name: XLSX-Import (Grenzen)
+        run: php ../.github/scripts/test-xlsx-limits.php
+
   integration:
     name: Integration (echte Nextcloud + Smoke-Tests)
     runs-on: ubuntu-latest

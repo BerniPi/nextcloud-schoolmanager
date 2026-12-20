@@ -101,6 +101,14 @@ export function isUploadLocked(
   return nowMs > deadlineMs(round.dueDate, round.dueTime);
 }
 
+/** Returned as "not done": the student may still hand it in, as long as late uploads are allowed. */
+export function canResubmitNotDone(
+  round: Pick<HueRound, 'dueDate' | 'dueTime' | 'allowLate' | 'mySubmission'>,
+  nowMs: number = Date.now(),
+): boolean {
+  return round.mySubmission?.notDone === true && !isUploadLocked(round, nowMs);
+}
+
 export function isImageFileName(name: string): boolean {
   return /\.(png|jpe?g|webp|gif)$/i.test(name);
 }
