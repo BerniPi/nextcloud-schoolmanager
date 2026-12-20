@@ -33,6 +33,7 @@ import type {
   GradingPolicy,
   HueRound,
   SubmissionFile,
+  UntisLink,
   TeacherSubmissionRow,
 } from '../types';
 
@@ -113,6 +114,7 @@ const talkBusy = ref(false);
 const fallbackCourseTalkUrl = ref<string | null>(null);
 const webUntisActive = ref(!!props.webUntisEnabled);
 const courseTimetable = ref<CourseTimetableResponse | null>(null);
+let timetableRequest = 0;
 
 watch(
   () => props.webUntisEnabled,
@@ -122,18 +124,18 @@ watch(
 );
 
 async function loadCourseTimetable() {
+  // Sofort leeren: sonst stünden kurz die Stunden des vorigen Unterrichts da.
+  courseTimetable.value = null;
+  const request = ++timetableRequest;
   const course = selectedCourse.value;
   if (!course || !webUntisActive.value) {
-    courseTimetable.value = null;
     return;
   }
   try {
     const res = await api.getCourseTimetable(course.id);
-    if (selectedCourse.value?.id === course.id) {
-      courseTimetable.value = res;
-    }
+    if (request === timetableRequest) courseTimetable.value = res;
   } catch {
-    courseTimetable.value = null;
+    // Ohne Stundenplan bleibt alles andere nutzbar.
   }
 }
 
@@ -147,6 +149,12 @@ watch(
 
 function handleWebUntisChanged(enabled: boolean) {
   webUntisActive.value = enabled;
+  void loadCourseTimetable();
+}
+
+function handleUntisLinked(link: UntisLink) {
+  if (!selectedCourse.value) return;
+  emit('courseUpdated', { ...selectedCourse.value, ...link });
   void loadCourseTimetable();
 }
 
@@ -759,6 +767,10 @@ function handleAiRulesSaved(course: Course) {
                 ({{ courseTimetable.nextLessons[0].location }})
               </span>
             </template>
+            <template v-else-if="courseTimetable?.configured && courseTimetable.error"> · {{ courseTimetable.error }} </template>
+            <template v-else-if="courseTimetable?.configured && courseTimetable.matchedCount === 0">
+              · Kein Termin im WebUntis-Kalender gefunden (Reiter „Einstellungen“ → „Verknüpfung mit WebUntis“)
+            </template>
           </div>
         </div>
 
@@ -846,12 +858,14 @@ function handleAiRulesSaved(course: Course) {
       <CourseSettingsModule
         v-else-if="activeModule === 'einstellungen'"
         ref="courseSettingsRef"
+        :timetable="courseTimetable"
         :course="selectedCourse"
         :ai-enabled="aiEnabled"
         @course-updated="emit('courseUpdated', $event)"
         @open-grade-types="gradeTypesModalRef?.open(selectedCourse)"
         @open-ai-rules="openAiPromptModal"
         @web-untis-changed="handleWebUntisChanged"
+        @untis-linked="handleUntisLinked"
       />
 
       <!-- Hausübungen: Round detail view -->

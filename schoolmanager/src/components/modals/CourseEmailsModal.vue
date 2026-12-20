@@ -37,6 +37,8 @@ const parentEmailList = computed(() => {
   return out;
 });
 
+let openRequest = 0;
+
 async function open(course: Course) {
   courseRef.value = course;
   show.value = true;
@@ -46,21 +48,30 @@ async function open(course: Course) {
   copyMsg.value = null;
   data.value = null;
 
+  // Schüleradressen sofort zeigen; die Elternadressen aus BGBB_Admin kommen nach.
+  const request = ++openRequest;
   try {
     const res = await api.getCourseEmails(course.id, false);
+    if (request !== openRequest) return;
     data.value = res;
-    if (res.bgbbAdminEnabled) {
-      loadingParents.value = true;
-      try {
-        data.value = await api.getCourseEmails(course.id, true);
-      } finally {
-        loadingParents.value = false;
-      }
-    }
   } catch (e) {
+    if (request !== openRequest) return;
     error.value = e instanceof Error ? e.message : 'E-Mail-Adressen konnten nicht geladen werden.';
   } finally {
-    loading.value = false;
+    if (request === openRequest) loading.value = false;
+  }
+
+  if (!data.value?.bgbbAdminEnabled) return;
+  loadingParents.value = true;
+  try {
+    const res = await api.getCourseEmails(course.id, true);
+    if (request === openRequest) data.value = res;
+  } catch (e) {
+    if (request === openRequest && data.value) {
+      data.value.bgbbAdminError = e instanceof Error ? e.message : 'Elternkontakte konnten nicht geladen werden.';
+    }
+  } finally {
+    if (request === openRequest) loadingParents.value = false;
   }
 }
 

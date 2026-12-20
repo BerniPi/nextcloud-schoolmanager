@@ -99,6 +99,15 @@ Vollständiger Hausübungs- und Abgabe-Workflow:
 - **Mehrere Frühwarnungen je Schüler und Semester sind gewollt**, auch wenn noch eine aktiv ist (z. B. nach der Schulnachricht oder wenn ein Schüler zwischendurch positiv war). Keine Sperre und keine Dublettenprüfung einbauen.
 - Beim Verlassen der „Einstellungen“ wartet `selectTab()` auf laufende Speicherungen (`finishSaving()`) und fragt bei nicht gespeicherten Eingaben nach; sonst zeigen die anderen Reiter Vorschläge mit alten Gewichtungen.
 
+### Kurs-E-Mails, BGBB_Admin-Kontakte & WebUntis (20.12.2026, Migration `Version0029Date20261220120000`)
+- Kam als Commit `4ad0518`, danach nachgeprüft und repariert. **Migration 0029 kam nach 0.4.11 dazu → erst mit einer neuen Versionsnummer auf die Schul-NC.**
+- **BGBB_Admin** (`BgbbAdminService`, Bot-API, URL + API-Schlüssel mit Berechtigung „contacts“ in den Admin-Einstellungen): Elternadressen über **eine** Abfrage `POST /bot/parent-emails` (max. 300 je Abfrage). Wer angeschrieben wird (ab 18 die Schüler selbst, sonst Erziehungsberechtigte), entscheidet **BGBB_Admin**; diese Regel hier nicht nachbauen. Jeder Kontaktabruf nennt die Lehrkraft im Header `x-bot-user` (Protokoll in BGBB_Admin). Geburtsdatum und Religion werden bewusst nicht weitergegeben. `parent-emails`, `teachers` und `teachers/{kuerzel}/lessons` gibt es erst mit dem BGBB_Admin-Zweig `feat/bot-unterrichte`; ältere Stände melden „BGBB_Admin kennt diese Abfrage nicht“.
+- **WebUntis-Kalender (ICS) je Lehrkraft** (`WebUntisIcsService`, Benutzereinstellung): Die URL ist geheim wie ein Passwort – nie ausgeben oder in Fehlermeldungen/Logs übernehmen. Abruf nur über den Nextcloud-HTTP-Client (sperrt interne Adressen, auch nach Weiterleitungen), Zwischenspeicher nur im Speicher-Cache (15 min), nie als Datei.
+- **Termin-Zuordnung**: Ein Termin muss **Fach und Klasse bzw. Gruppe** nennen (ganze Wörter). Ohne Treffer bleibt der Stundenplan leer und zeigt einen Hinweis mit Beispieltiteln (`sampleTitles`); nie auf alle Termine der Klasse zurückfallen. „SA“ gilt nur in Großbuchstaben als Schularbeit („Sa“ = Samstag). Test: `php .github/scripts/test-webuntis-ics.php`. Nicht geprüft: ob die echten Kalendertitel dieselben Fachkürzel verwenden wie die WebUntis-Importe in BGBB_Admin.
+- **Verknüpfung je Unterricht** (`sm_courses.untis_subject`/`untis_classes`/`untis_group`, `PUT /courses/{id}/untis-link`, Reiter „Einstellungen“): entsteht beim Anlegen über „Meine Unterrichte aus WebUntis“ (füllt Klasse, Fach, Schuljahr und Schüler vor) oder von Hand. Schüler sehen sie nicht.
+- **Lehrerkürzel** (`UntisController`, App-Config `teacher_codes`): Admins bestätigen die Zuordnung Konto → Kürzel. Die E-Mail-Adresse liefert nur einen Vorschlag, weil Benutzer sie selbst ändern können.
+- CI: `mock-bgbb-admin.py` stellt BGBB_Admin und einen Kalender nach (nur erfundene Daten).
+
 ### Tabellen-Ansichten (Excel-Stil)
 - Mitarbeit: `GET /courses/{id}/participation/matrix` (Fenster von Wochen oder `mode=all`), Hinweis-Vorlagen in `src/utils/participation-hints.ts`. Wochenbeginne immer auf Mitternacht rechnen (sonst fällt bei `mode=all` die aktuelle Woche weg).
 - Hausübungen: `GET /courses/{id}/rounds/matrix` ist die Standardansicht des HÜ-Reiters. Punkte lassen sich direkt eintippen bzw. HÜ ohne Punkte abhaken – **auch ohne Schülerabgabe** (`grade-student`, legt die Abgabezeile an; nur Schüler des Kurses). `clear: true` entfernt den Eintrag (reine Lehrkraft-Zeilen ohne Datei werden gelöscht). Manuelle Einträge mit Punkten > 0 bzw. „geprüft“ zählen nicht als „Fehlt“. Schüler sehen sie erst nach der Rückgabe (Knopf „Zurückgeben (n)“ je Spalte, `unreturnedCount`).
@@ -121,7 +130,6 @@ Vollständiger Hausübungs- und Abgabe-Workflow:
 
 ### Roadmap (weitere Meilensteine)
 - Stundeneinträge & Schülernotizen
-- WebUntis-Stundenplan (ICS-Abo)
 - Frühwarnungs-Benachrichtigung als letzter Roadmap-Rest (Test-/Schularbeitsnoten und Rücklauf-Frist sind bereits abgedeckt – siehe Meilenstein 2)
 
 ## Technik

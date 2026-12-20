@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
+import UntisLinkCard from './UntisLinkCard.vue';
 import { parseThreshold } from '../../utils/assessment-grade';
 import { formatNumber } from '../../utils/grades';
 import { createSaveQueue, hasBadInput } from '../../utils/save-queue';
 import SaveStatus from './SaveStatus.vue';
 import type {
   Course,
+  CourseTimetableResponse,
   CourseWeights,
   CustomGradeType,
   GradeAuditEntry,
@@ -14,11 +16,13 @@ import type {
   GradeMethod,
   GradeType,
   StudentVisiblePart,
+  UntisLink,
 } from '../../types';
 
 const props = defineProps<{
   course: Course;
   aiEnabled?: boolean;
+  timetable?: CourseTimetableResponse | null;
 }>();
 
 const emit = defineEmits<{
@@ -26,6 +30,7 @@ const emit = defineEmits<{
   openGradeTypes: [];
   openAiRules: [];
   webUntisChanged: [enabled: boolean];
+  untisLinked: [link: UntisLink];
 }>();
 
 const webUntisIcsUrl = ref('');
@@ -432,6 +437,8 @@ const weightsSum = computed(() => {
         {{ webUntisStatus }}
       </div>
     </div>
+
+    <UntisLinkCard :course="course" :timetable="timetable" @linked="emit('untisLinked', $event)" />
 
     <!-- Sichtbarkeit für Schüler -->
     <div class="sm-card">

@@ -107,7 +107,7 @@ class CourseController extends Controller {
 			if ($isTeacher) {
 				$data['studentUids'] = $studentUids;
 			} else {
-				unset($data['aiPrompt'], $data['talkRoomToken']);
+				unset($data['aiPrompt'], $data['talkRoomToken'], $data['untisSubject'], $data['untisClasses'], $data['untisGroup']);
 			}
 			return $data;
 		}, $courses);
@@ -163,6 +163,14 @@ class CourseController extends Controller {
 		$course->setSchoolYear($schoolYear);
 		if ($gradeTypes !== null) {
 			$course->setGradeTypes($gradeTypes);
+		}
+		$untisError = $course->applyUntisLink(
+			$this->request->getParam('untisSubject', ''),
+			$this->request->getParam('untisClasses', []),
+			$this->request->getParam('untisGroup', ''),
+		);
+		if ($untisError !== null) {
+			return new JSONResponse(['error' => $untisError], Http::STATUS_BAD_REQUEST);
 		}
 		$course->setCreatedAt((int)(microtime(true) * 1000));
 
@@ -614,7 +622,7 @@ class CourseController extends Controller {
 				$schkz = $stEntity?->getSchkz();
 			}
 			try {
-				$bgbbAdmin = $this->bgbbAdminService->lookupStudentDetails($schkz, $rosterRow['email']);
+				$bgbbAdmin = $this->bgbbAdminService->lookupStudentDetails($schkz, $rosterRow['email'], $this->bgbbActor());
 			} catch (RuntimeException $e) {
 				$bgbbAdminError = $e->getMessage();
 			}
@@ -702,42 +710,31 @@ class CourseController extends Controller {
 				}
 			}
 
-			foreach ($roster as $row) {
-				try {
-					$details = $this->bgbbAdminService->lookupStudentDetails(
-						$schkzByKey[$row['uid']] ?? null,
-						$row['email'],
-					);
-					if ($details === null) {
-						$missingParentEmails[] = [
-							'studentUid' => $row['uid'],
-							'displayName' => $row['displayName'],
-						];
-						continue;
-					}
-					$extracted = $this->bgbbAdminService->extractParentEmails(
-						$details['contacts'],
-						$row['email'],
-					);
-					if ($extracted['emails'] === []) {
-						$missingParentEmails[] = [
-							'studentUid' => $row['uid'],
-							'displayName' => $row['displayName'],
-						];
-						continue;
-					}
-					foreach ($extracted['emails'] as $pEmail) {
-						$parentEmails[] = [
-							'studentUid' => $row['uid'],
-							'displayName' => $row['displayName'],
-							'email' => $pEmail,
-							'eigenberechtigt' => $extracted['eigenberechtigt'],
-						];
-					}
-				} catch (RuntimeException $e) {
-					$bgbbError = $e->getMessage();
-					break;
+			// Ohne SchKz und E-Mail kann BGBB_Admin niemanden finden → gilt als fehlend.
+			$requests = [];
+			foreach ($roster as $i => $row) {
+				$request = ['schkz' => (string)($schkzByKey[$row['uid']] ?? ''), 'email' => (string)($row['email'] ?? '')];
+				if ($request['schkz'] !== '' || $request['email'] !== '') {
+					$requests[$i] = $request;
 				}
+			}
+			try {
+				$results = $requests !== []
+					? array_combine(array_keys($requests), $this->bgbbAdminService->fetchParentEmails(array_values($requests), $this->bgbbActor()))
+					: [];
+				foreach ($roster as $i => $row) {
+					$entry = ['studentUid' => $row['uid'], 'displayName' => $row['displayName']];
+					$result = $results[$i] ?? null;
+					if ($result === null || $result['emails'] === []) {
+						$missingParentEmails[] = $entry;
+						continue;
+					}
+					foreach ($result['emails'] as $email) {
+						$parentEmails[] = $entry + ['email' => $email, 'eigenberechtigt' => $result['eigenberechtigt']];
+					}
+				}
+			} catch (RuntimeException $e) {
+				$bgbbError = $e->getMessage();
 			}
 		}
 
@@ -764,6 +761,12 @@ class CourseController extends Controller {
 		}
 
 		return new JSONResponse($this->webUntisIcsService->getCourseTimetable($uid, $course));
+	}
+
+	/** Angemeldete Lehrkraft für das Protokoll von BGBB_Admin: „Name (uid)“. */
+	private function bgbbActor(): string {
+		$user = $this->userSession->getUser();
+		return $user === null ? '' : sprintf('%s (%s)', $user->getDisplayName(), $user->getUID());
 	}
 
 	/**

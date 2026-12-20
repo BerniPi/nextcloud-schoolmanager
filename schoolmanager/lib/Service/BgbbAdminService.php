@@ -14,6 +14,9 @@ use RuntimeException;
  * sowie im E-Mail-Verteiler bereitzustellen.
  */
 class BgbbAdminService {
+	/** Höchstzahl je Abfrage in BGBB_Admin */
+	private const PARENT_EMAILS_CHUNK = 300;
+
 	public function __construct(
 		private readonly IConfig $config,
 	) {
@@ -81,15 +84,7 @@ class BgbbAdminService {
 		}
 
 		$fields = $this->requestJson($url . '/api/v1/bot/fields', $key);
-		$hasContacts = isset($fields['contacts']) || (isset($fields['permissions']) && is_array($fields['permissions']) && in_array('contacts', $fields['permissions'], true));
-		if (!$hasContacts && isset($fields['fields']) && is_array($fields['fields'])) {
-			foreach ($fields['fields'] as $f) {
-				if (is_array($f) && (($f['scope'] ?? '') === 'contacts' || ($f['scope'] ?? '') === 'guardians')) {
-					$hasContacts = true;
-					break;
-				}
-			}
-		}
+		$hasContacts = ($fields['has_contacts_permission'] ?? false) === true;
 
 		return [
 			'ok' => true,
@@ -101,24 +96,21 @@ class BgbbAdminService {
 	}
 
 	/**
-	 * @return array{
-	 *   id: int,
-	 *   schkz: string|null,
-	 *   birthDate: string|null,
-	 *   religion: string|null,
-	 *   contacts: list<array{
-	 *     adressart: string,
-	 *     name: string,
-	 *     adresse: string,
-	 *     emails: list<string>,
-	 *     telefon: list<string>,
-	 *     erziehungsberechtigt: string,
-	 *     schuelerWohntHier: string,
-	 *     hauptwohnsitz: string
-	 *   }>
-	 * }|null
+	 * Kontaktdaten eines Schülers. Geburtsdatum und Religion werden bewusst nicht weitergegeben.
+	 *
+	 * @param string $actor abrufende Lehrkraft, erscheint im Änderungsprotokoll von BGBB_Admin
+	 * @return array{contacts: list<array{
+	 *   adressart: string,
+	 *   name: string,
+	 *   adresse: string,
+	 *   emails: list<string>,
+	 *   telefon: list<string>,
+	 *   erziehungsberechtigt: string,
+	 *   schuelerWohntHier: string,
+	 *   hauptwohnsitz: string
+	 * }>}|null
 	 */
-	public function lookupStudentDetails(?string $schkz, ?string $email): ?array {
+	public function lookupStudentDetails(?string $schkz, ?string $email, string $actor): ?array {
 		if (!$this->isConfigured()) {
 			return null;
 		}
@@ -160,7 +152,7 @@ class BgbbAdminService {
 		}
 
 		$studentId = (int)$match['id'];
-		$contactsRes = $this->requestJson($baseUrl . '/api/v1/bot/students/' . $studentId . '/contacts', $apiKey);
+		$contactsRes = $this->requestJson($baseUrl . '/api/v1/bot/students/' . $studentId . '/contacts', $apiKey, $actor);
 		$rawContacts = $contactsRes['contacts'] ?? [];
 		$contacts = [];
 		if (is_array($rawContacts)) {
@@ -199,66 +191,133 @@ class BgbbAdminService {
 			}
 		}
 
-		$birthDate = trim((string)($match['geb_datum'] ?? ''));
-		$religion = trim((string)($match['religion'] ?? ''));
-
-		return [
-			'id' => $studentId,
-			'schkz' => isset($match['schkz']) && $match['schkz'] !== '' ? (string)$match['schkz'] : null,
-			'birthDate' => $birthDate !== '' ? $birthDate : null,
-			'religion' => ($religion !== '' && $religion !== '- keine Auswahl -') ? $religion : null,
-			'contacts' => $contacts,
-		];
+		return ['contacts' => $contacts];
 	}
 
 	/**
-	 * Spiegelt die BGBB_Admin-Verteilerlogik: bei Eigenberechtigten zählen nur
-	 * deren eigene Adressen, sonst die erziehungsberechtigten Elternzeilen.
+	 * Eltern-E-Mails aller angefragten Schüler in einer Abfrage. Wer angeschrieben wird (ab 18 die
+	 * Schüler selbst, sonst nur Erziehungsberechtigte), entscheidet BGBB_Admin.
 	 *
-	 * @param list<array{adressart: string, name: string, emails: list<string>, erziehungsberechtigt: string}> $contacts
-	 * @return array{emails: list<string>, eigenberechtigt: bool}
+	 * @param list<array{schkz: string, email: string}> $students
+	 * @return list<array{eigenberechtigt: bool, emails: list<string>}> in der Reihenfolge der Anfrage
 	 */
-	public function extractParentEmails(array $contacts, ?string $studentEmail): array {
-		$eigen = null;
-		foreach ($contacts as $c) {
-			if (strcasecmp($c['adressart'], 'Eigenberechtigt') === 0) {
-				$eigen = $c;
-				break;
+	public function fetchParentEmails(array $students, string $actor): array {
+		$out = [];
+		foreach (array_chunk($students, self::PARENT_EMAILS_CHUNK) as $chunk) {
+			$res = $this->requestJson($this->getBaseUrl() . '/api/v1/bot/parent-emails', $this->getApiKey(), $actor, ['students' => $chunk]);
+			$rows = $res['students'] ?? null;
+			if (!is_array($rows) || count($rows) !== count($chunk)) {
+				throw new RuntimeException('BGBB_Admin hat eine unerwartete Antwort geliefert.');
+			}
+			foreach (array_values($rows) as $row) {
+				$emails = array_map(static fn (mixed $e): string => trim((string)$e), (array)($row['emails'] ?? []));
+				$out[] = [
+					'eigenberechtigt' => ($row['eigenberechtigt'] ?? false) === true,
+					'emails' => array_values(array_unique(array_filter($emails, static fn (string $e): bool => $e !== ''))),
+				];
 			}
 		}
-		if ($eigen !== null) {
-			$emails = $eigen['emails'];
-			if ($emails === [] && $studentEmail !== null && trim($studentEmail) !== '') {
-				$emails = [trim($studentEmail)];
-			}
-			return ['emails' => array_values(array_unique($emails)), 'eigenberechtigt' => true];
-		}
+		return $out;
+	}
 
-		$emails = [];
-		foreach ($contacts as $c) {
-			if ($c['erziehungsberechtigt'] === '0' || strcasecmp($c['adressart'], 'Eigen') === 0) {
+	/**
+	 * @return list<array{code: string, name: string, email: string}> aktive Lehrkräfte
+	 */
+	public function fetchTeachers(): array {
+		$res = $this->requestJson($this->getBaseUrl() . '/api/v1/bot/teachers', $this->getApiKey());
+		$out = [];
+		foreach ((array)($res['teachers'] ?? []) as $row) {
+			$code = is_array($row) ? trim((string)($row['kuerzel'] ?? '')) : '';
+			if ($code !== '') {
+				$out[] = [
+					'code' => $code,
+					'name' => trim((string)($row['name'] ?? '')),
+					'email' => strtolower(trim((string)($row['email'] ?? ''))),
+				];
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * WebUntis-Unterrichte einer Lehrkraft im aktiven Schuljahr von BGBB_Admin.
+	 *
+	 * @return array{schoolYear: string|null, lessons: list<array{subject: string, subjectName: string, classes: list<string>, classLabel: string, group: string, studentsKnown: bool, students: list<array{schkz: string, email: string}>}>}
+	 */
+	public function fetchTeacherLessons(string $code): array {
+		$res = $this->requestJson($this->getBaseUrl() . '/api/v1/bot/teachers/' . rawurlencode($code) . '/lessons', $this->getApiKey());
+		$lessons = [];
+		foreach ((array)($res['lessons'] ?? []) as $row) {
+			$subject = is_array($row) ? trim((string)($row['fach'] ?? '')) : '';
+			if ($subject === '') {
 				continue;
 			}
-			foreach ($c['emails'] as $em) {
-				$emails[] = $em;
+			$students = [];
+			foreach ((array)($row['schueler'] ?? []) as $st) {
+				if (is_array($st)) {
+					$students[] = ['schkz' => trim((string)($st['schkz'] ?? '')), 'email' => trim((string)($st['email'] ?? ''))];
+				}
 			}
+			$classes = array_values(array_filter(
+				array_map(static fn (mixed $c): string => trim((string)$c), (array)($row['klassen'] ?? [])),
+				static fn (string $c): bool => $c !== '',
+			));
+			$lessons[] = [
+				'subject' => $subject,
+				'subjectName' => trim((string)($row['fachname'] ?? '')) ?: $subject,
+				'classes' => $classes,
+				'classLabel' => trim((string)($row['klassen_label'] ?? '')) ?: implode('/', $classes),
+				'group' => trim((string)($row['gruppe'] ?? '')),
+				'studentsKnown' => ($row['schueler_quelle'] ?? '') !== 'unbekannt',
+				'students' => $students,
+			];
 		}
-		return ['emails' => array_values(array_unique($emails)), 'eigenberechtigt' => false];
+		$year = trim((string)($res['schuljahr'] ?? ''));
+		return ['schoolYear' => $year !== '' ? $year : null, 'lessons' => $lessons];
 	}
 
 	/**
+	 * Vom Admin bestätigte Zuordnung Nextcloud-Konto → Lehrerkürzel. Bewusst nicht direkt über die
+	 * E-Mail-Adresse: Die können Benutzer selbst ändern.
+	 *
+	 * @return array<string, string>
+	 */
+	public function getTeacherCodes(): array {
+		$raw = json_decode($this->config->getAppValue(Application::APP_ID, 'teacher_codes', '{}'), true);
+		return is_array($raw) ? array_map('strval', $raw) : [];
+	}
+
+	/**
+	 * @param array<string, string> $codes
+	 */
+	public function setTeacherCodes(array $codes): void {
+		$this->config->setAppValue(Application::APP_ID, 'teacher_codes', json_encode((object)$codes, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+	}
+
+	public function getTeacherCode(string $uid): string {
+		return $this->getTeacherCodes()[$uid] ?? '';
+	}
+
+	/**
+	 * @param string $actor Lehrkraft, für die abgerufen wird (Header x-bot-user)
+	 * @param array<string, mixed>|null $body gesetzt = POST
 	 * @return array<string, mixed>
 	 */
-	private function requestJson(string $url, string $apiKey): array {
+	private function requestJson(string $url, string $apiKey, string $actor = '', ?array $body = null): array {
 		$ch = curl_init($url);
 		if ($ch === false) {
 			throw new RuntimeException('HTTP-Client konnte nicht initialisiert werden.');
 		}
 
-		curl_setopt($ch, CURLOPT_HTTPHEADER, [
-			'Authorization: Bearer ' . $apiKey,
-			'Accept: application/json',
-		]);
+		$headers = ['Authorization: Bearer ' . $apiKey, 'Accept: application/json'];
+		if ($actor !== '') {
+			$headers[] = 'x-bot-user: ' . rawurlencode($actor);
+		}
+		if ($body !== null) {
+			$headers[] = 'Content-Type: application/json';
+			curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body, JSON_THROW_ON_ERROR));
+		}
+		curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
 		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 		curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
 		curl_setopt($ch, CURLOPT_TIMEOUT, 10);
@@ -275,6 +334,14 @@ class BgbbAdminService {
 		}
 
 		$decoded = json_decode($raw, true);
+		// Ältere BGBB_Admin-Versionen kennen neue Abfragen nicht: 404 ohne JSON-Fehler bzw. HTML-Seite, bei POST „write“ nötig.
+		$apiError = is_array($decoded) && is_string($decoded['error'] ?? null) ? $decoded['error'] : '';
+		$unknownRoute = ($status === 404 && $apiError === '')
+			|| ($status === 200 && !is_array($decoded))
+			|| ($status === 403 && $body !== null && str_contains($apiError, '"write"'));
+		if ($unknownRoute) {
+			throw new RuntimeException('BGBB_Admin kennt diese Abfrage nicht. Bitte die URL prüfen oder BGBB_Admin aktualisieren.');
+		}
 		if ($status < 200 || $status >= 300) {
 			$msg = "BGBB_Admin antwortete mit HTTP {$status}";
 			if (is_array($decoded) && isset($decoded['error']) && is_string($decoded['error']) && $decoded['error'] !== '') {

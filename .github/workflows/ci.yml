@@ -65,6 +65,9 @@ jobs:
         # xargs liefert einen Non-Exit-Code (123), sobald eine php -l Prüfung fehlschlägt.
         run: find lib appinfo -name '*.php' -print0 | xargs -0 -n1 php -l
 
+      - name: WebUntis-Kalender (Termin-Zuordnung)
+        run: php ../.github/scripts/test-webuntis-ics.php
+
   integration:
     name: Integration (echte Nextcloud + Smoke-Tests)
     runs-on: ubuntu-latest
@@ -106,6 +109,7 @@ jobs:
         run: |
           docker run -d --name "$NC_CONTAINER" \
             -p 8080:80 \
+            --add-host=host.docker.internal:host-gateway \
             -e SQLITE_DATABASE=nextcloud \
             -e NEXTCLOUD_ADMIN_USER="$CI_ADMIN_USER" \
             -e NEXTCLOUD_ADMIN_PASSWORD="$CI_ADMIN_PASS" \
@@ -152,6 +156,16 @@ jobs:
       - name: HÜ-API-Key konfigurieren
         run: |
           docker exec -u www-data "$NC_CONTAINER" php occ config:app:set schoolmanager hue_api_key --value="$CI_HUE_KEY"
+
+      - name: Nachgebautes BGBB_Admin starten
+        run: |
+          nohup python3 .github/scripts/mock-bgbb-admin.py 18080 ci-student@example.com /tmp/bgbb.log >/tmp/bgbb-mock.out 2>&1 &
+          for i in $(seq 1 20); do curl -fsS http://localhost:18080/cal.ics >/dev/null && break; sleep 1; done
+          {
+            echo "CI_BGBB_URL=http://host.docker.internal:18080"
+            echo "CI_BGBB_LOG=/tmp/bgbb.log"
+            echo "CI_OCC=docker exec -u www-data $NC_CONTAINER php occ"
+          } >> "$GITHUB_ENV"
 
       - name: Smoke-Tests ausführen
         run: bash .github/scripts/ci-smoke-test.sh

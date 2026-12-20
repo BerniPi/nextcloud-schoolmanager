@@ -8,8 +8,12 @@ use DateTimeImmutable;
 use DateTimeZone;
 use OCA\SchoolManager\AppInfo\Application;
 use OCA\SchoolManager\Db\Course;
+use OCP\Http\Client\IClientService;
+use OCP\Http\Client\LocalServerException;
+use OCP\ICacheFactory;
 use OCP\IConfig;
 use RuntimeException;
+use Throwable;
 
 /**
  * Liest und parst das persönliche WebUntis-ICS-Abo je Lehrkraft, ordnet
@@ -17,10 +21,14 @@ use RuntimeException;
  * Überprüfungen, mündliche Prüfungen) den Kursen zu.
  */
 class WebUntisIcsService {
+	private const CACHE_PREFIX = 'schoolmanager_ics';
 	private const CACHE_TTL_SEC = 900;
+	private const MAX_ICS_BYTES = 10 * 1024 * 1024;
 
 	public function __construct(
 		private readonly IConfig $config,
+		private readonly IClientService $clientService,
+		private readonly ICacheFactory $cacheFactory,
 	) {
 	}
 
@@ -50,6 +58,10 @@ class WebUntisIcsService {
 	 */
 	public function testAndSaveIcsUrl(string $teacherUid, string $rawUrl): array {
 		$normalized = $this->normalizeUrl($rawUrl);
+		$previous = $this->getTeacherIcsUrl($teacherUid);
+		if ($previous !== '' && $previous !== $normalized) {
+			$this->cacheFactory->createDistributed(self::CACHE_PREFIX)->remove(hash('sha256', $previous));
+		}
 		if ($normalized === '') {
 			$this->config->deleteUserValue($teacherUid, Application::APP_ID, 'webuntis_ics_url');
 			return [
@@ -85,6 +97,7 @@ class WebUntisIcsService {
 	 *   nextLessons: list<array<string, mixed>>,
 	 *   upcomingExams: list<array<string, mixed>>,
 	 *   matchedCount: int,
+	 *   sampleTitles: list<string>,
 	 *   error?: string
 	 * }
 	 */
@@ -96,6 +109,7 @@ class WebUntisIcsService {
 				'nextLessons' => [],
 				'upcomingExams' => [],
 				'matchedCount' => 0,
+				'sampleTitles' => [],
 			];
 		}
 
@@ -108,6 +122,7 @@ class WebUntisIcsService {
 				'nextLessons' => [],
 				'upcomingExams' => [],
 				'matchedCount' => 0,
+				'sampleTitles' => [],
 				'error' => $e->getMessage(),
 			];
 		}
@@ -122,11 +137,13 @@ class WebUntisIcsService {
 
 		$nextLessons = [];
 		$upcomingExams = [];
-		foreach ($matched as $ev) {
+		foreach ($matched['lessons'] as $ev) {
 			if ($ev['startTs'] >= $nowTs && count($nextLessons) < 6 && $ev['allDay'] === false) {
 				$nextLessons[] = $this->formatEvent($ev);
 			}
-			if ($ev['examKind'] !== null && $ev['startTs'] >= $todayStartTs && $ev['startTs'] <= $examHorizonTs) {
+		}
+		foreach ($matched['exams'] as $ev) {
+			if ($ev['startTs'] >= $todayStartTs && $ev['startTs'] <= $examHorizonTs) {
 				$upcomingExams[] = $this->formatEvent($ev);
 			}
 		}
@@ -135,49 +152,47 @@ class WebUntisIcsService {
 			'configured' => true,
 			'nextLessons' => $nextLessons,
 			'upcomingExams' => $upcomingExams,
-			'matchedCount' => count($matched),
+			'matchedCount' => count($matched['lessons']),
+			'sampleTitles' => $matched['lessons'] === [] ? $this->sampleTitles($events) : [],
 		];
 	}
 
+	/**
+	 * Lädt den Kalender über den Nextcloud-HTTP-Client: Der verweigert Adressen im internen Netz,
+	 * auch nach Weiterleitungen. Zwischengespeichert wird nur im Speicher-Cache, nie als Datei.
+	 */
 	public function fetchIcs(string $url, bool $forceRefresh = false): string {
-		$cacheFile = sys_get_temp_dir() . '/sm_ics_' . hash('sha256', $url) . '.cache';
-		if (!$forceRefresh && is_file($cacheFile)) {
-			$mtime = @filemtime($cacheFile);
-			if ($mtime !== false && (time() - $mtime) < self::CACHE_TTL_SEC) {
-				$cached = @file_get_contents($cacheFile);
-				if (is_string($cached) && $cached !== '') {
-					return $cached;
-				}
+		$cache = $this->cacheFactory->createDistributed(self::CACHE_PREFIX);
+		$cacheKey = hash('sha256', $url);
+		if (!$forceRefresh) {
+			$cached = $cache->get($cacheKey);
+			if (is_string($cached) && $cached !== '') {
+				return $cached;
 			}
 		}
 
-		$ch = curl_init($url);
-		if ($ch === false) {
-			throw new RuntimeException('HTTP-Client konnte nicht initialisiert werden.');
+		try {
+			$response = $this->clientService->newClient()->get($url, [
+				'timeout' => 12,
+				'connect_timeout' => 5,
+				'headers' => ['Accept' => 'text/calendar, text/plain, */*'],
+			]);
+			$raw = (string)$response->getBody();
+		} catch (LocalServerException) {
+			throw new RuntimeException('Diese Adresse liegt im internen Netz und ist nicht erlaubt.');
+		} catch (Throwable $e) {
+			// Keine Originalmeldung: Sie enthält die geheime Kalender-URL.
+			$code = (int)$e->getCode();
+			throw new RuntimeException($code >= 400 ? "WebUntis-ICS antwortete mit HTTP {$code}." : 'WebUntis-ICS nicht erreichbar.');
 		}
-		curl_setopt($ch, CURLOPT_HTTPHEADER, ['Accept: text/calendar, text/plain, */*']);
-		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-		curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
-		curl_setopt($ch, CURLOPT_TIMEOUT, 12);
-		curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-
-		$raw = curl_exec($ch);
-		$errno = curl_errno($ch);
-		$errStr = curl_error($ch);
-		$status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-		curl_close($ch);
-
-		if ($errno !== 0 || !is_string($raw)) {
-			throw new RuntimeException('WebUntis-ICS nicht erreichbar: ' . ($errStr !== '' ? $errStr : 'Verbindungsfehler'));
-		}
-		if ($status < 200 || $status >= 300) {
-			throw new RuntimeException("WebUntis-ICS antwortete mit HTTP {$status}.");
+		if (strlen($raw) > self::MAX_ICS_BYTES) {
+			throw new RuntimeException('Der Kalender ist zu groß (höchstens 10 MB).');
 		}
 		if (stripos($raw, 'BEGIN:VCALENDAR') === false) {
 			throw new RuntimeException('Die URL liefert keine gültige iCalendar-Datei (BEGIN:VCALENDAR fehlt).');
 		}
 
-		@file_put_contents($cacheFile, $raw);
+		$cache->set($cacheKey, $raw, self::CACHE_TTL_SEC);
 		return $raw;
 	}
 
@@ -271,14 +286,17 @@ class WebUntisIcsService {
 	}
 
 	public function detectExamKind(string $summary, string $description, string $categories): ?string {
-		$haystack = mb_strtolower($summary . ' ' . $description . ' ' . $categories, 'UTF-8');
-		if (preg_match('/\b(schularbeit|klausur|sa)\b/u', $haystack) === 1 || str_contains($haystack, 'schularbeit')) {
+		$original = $summary . ' ' . $description . ' ' . $categories;
+		$haystack = mb_strtolower($original, 'UTF-8');
+		// „SA“ nur in Großbuchstaben: „Sa“ ist der Samstag.
+		if (preg_match('/schularbeit|\bklausur\b/u', $haystack) === 1 || preg_match('/\bSA\b/u', $original) === 1) {
 			return 'schularbeit';
 		}
 		if (preg_match('/\b(überprüfung|ueberpruefung|mitarbeitsüberprüfung|mü|kurztest|quiz|vokabeltest|diktat)\b/u', $haystack) === 1) {
 			return 'ueberpruefung';
 		}
-		if (preg_match('/\b(test|klassenarbeit|lernzielkontrolle|wiederholung)\b/u', $haystack) === 1) {
+		// Auch zusammengesetzt („Mathematiktest“), aber nicht „Protest“ oder „Attest“.
+		if (preg_match('/(?<!\bpro)(?<!\bat)test\b|\b(klassenarbeit|lernzielkontrolle|wiederholung)\b/u', $haystack) === 1) {
 			return 'test';
 		}
 		if (preg_match('/\b(mündliche prüfung|muendliche pruefung|prüfung|referat|präsentation)\b/u', $haystack) === 1) {
@@ -288,43 +306,88 @@ class WebUntisIcsService {
 	}
 
 	/**
+	 * Termine eines Unterrichts. Ein Termin muss Fach UND Klasse (oder die Schülergruppe) nennen;
+	 * ohne Treffer bleibt die Liste leer, statt fremde Stunden derselben Klasse zu zeigen.
+	 *
+	 * Fach: das WebUntis-Kürzel der Verknüpfung oder das Fach wie eingegeben.
+	 *
 	 * @param list<array<string, mixed>> $events
-	 * @return list<array<string, mixed>>
+	 * @return array{lessons: list<array<string, mixed>>, exams: list<array<string, mixed>>}
 	 */
-	private function filterEventsForCourse(array $events, Course $course): array {
-		$groupTokens = array_values(array_filter(
-			preg_split('/[\s,~\/]+/', mb_strtolower($course->getGroupId(), 'UTF-8')) ?: [],
-			static fn (string $t): bool => mb_strlen($t, 'UTF-8') >= 2,
-		));
-		$subjectLower = mb_strtolower(trim($course->getSubject()), 'UTF-8');
-		$subjectPrefix = mb_strlen($subjectLower, 'UTF-8') >= 3 ? mb_substr($subjectLower, 0, 3, 'UTF-8') : $subjectLower;
+	public function filterEventsForCourse(array $events, Course $course): array {
+		$subjectName = trim($course->getSubject());
+		$subjects = array_values(array_filter([trim((string)$course->getUntisSubject()), $subjectName], static fn (string $s): bool => $s !== ''));
+		$group = trim((string)$course->getUntisGroup());
+		$classes = $course->getUntisClassList();
+		if ($classes === []) {
+			$classes = $this->classesFromLabel($course->getGroupId());
+		}
 
-		$strictMatches = [];
-		$classMatches = [];
-
+		$withGroup = [];
+		$allClasses = [];
+		$anyClass = [];
+		$exams = [];
+		$hasRegularLesson = false;
 		foreach ($events as $ev) {
-			$text = mb_strtolower($ev['summary'] . ' ' . $ev['description'], 'UTF-8');
-			$matchesClass = $groupTokens === [];
-			foreach ($groupTokens as $tok) {
-				if (preg_match('/(^|[^a-z0-9äöüß])' . preg_quote($tok, '/') . '([^a-z0-9äöüß]|$)/u', $text) === 1) {
-					$matchesClass = true;
-					break;
-				}
-			}
-			if (!$matchesClass) {
+			$text = $ev['summary'] . ' ' . $ev['description'] . ' ' . $ev['categories'];
+			$hasGroup = $group !== '' && $this->containsToken($text, $group);
+			$hits = count(array_filter($classes, fn (string $c): bool => $this->containsToken($text, $c)));
+			if (!$hasGroup && $hits === 0) {
 				continue;
 			}
-			$classMatches[] = $ev;
-
-			$matchesSubject = $subjectLower === ''
-				|| str_contains($text, $subjectLower)
-				|| ($subjectPrefix !== '' && preg_match('/\b' . preg_quote($subjectPrefix, '/') . '/u', $text) === 1);
-			if ($matchesSubject) {
-				$strictMatches[] = $ev;
+			$isExam = $ev['examKind'] !== null;
+			$hasSubject = array_filter($subjects, fn (string $s): bool => $this->containsToken($text, $s)) !== []
+				// Prüfungstitel dürfen das ausgeschriebene Fach auch zusammengesetzt nennen („Mathematiktest“).
+				|| ($isExam && mb_strlen($subjectName, 'UTF-8') >= 4 && mb_stripos($text, $subjectName, 0, 'UTF-8') !== false);
+			if (!$hasSubject) {
+				continue;
+			}
+			if ($isExam) {
+				$exams[] = $ev;
+			} else {
+				$hasRegularLesson = true;
+			}
+			$anyClass[] = $ev;
+			if ($hasGroup) {
+				$withGroup[] = $ev;
+			}
+			if ($hits > 0 && $hits === count($classes)) {
+				$allClasses[] = $ev;
 			}
 		}
 
-		return $strictMatches !== [] ? $strictMatches : $classMatches;
+		// Nur Prüfungen, keine einzige normale Stunde: Das Fachkürzel fehlt → Hinweis statt falscher „nächster Stunde“.
+		$lessons = $hasRegularLesson ? ($withGroup ?: ($allClasses ?: $anyClass)) : [];
+		return ['lessons' => $lessons, 'exams' => $exams];
+	}
+
+	/** Ganzes Wort, ohne Groß/Klein: „PH“ in „PH 3B“, aber nicht in „PHIL 3B“. */
+	private function containsToken(string $text, string $token): bool {
+		return preg_match('/(?<![\p{L}\p{N}])' . preg_quote($token, '/') . '(?![\p{L}\p{N}])/iu', $text) === 1;
+	}
+
+	/**
+	 * Klassen aus der frei eingegebenen Bezeichnung: „3B Gr. 1“ → 3B, „7A/7B WPF“ → 7A, 7B.
+	 * Ohne Klassenmuster gilt die ganze Bezeichnung.
+	 *
+	 * @return list<string>
+	 */
+	private function classesFromLabel(string $label): array {
+		if (preg_match_all('/(?<![\p{L}\p{N}])\d{1,2}\p{L}{1,6}(?![\p{L}\p{N}])/u', $label, $m) > 0) {
+			return array_values(array_unique($m[0]));
+		}
+		return trim($label) !== '' ? [trim($label)] : [];
+	}
+
+	/**
+	 * Einige Termintitel als Hilfe, wenn kein Termin zum Unterricht passt.
+	 *
+	 * @param list<array<string, mixed>> $events
+	 * @return list<string>
+	 */
+	private function sampleTitles(array $events): array {
+		$titles = array_filter(array_column($events, 'summary'), static fn (string $s): bool => $s !== '');
+		return array_slice(array_values(array_unique($titles)), 0, 8);
 	}
 
 	/**

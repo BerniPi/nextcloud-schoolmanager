@@ -44,6 +44,12 @@ use OCP\AppFramework\Db\Entity;
  * @method void setCreatedAt(int $createdAt)
  * @method string|null getTalkRoomToken()
  * @method void setTalkRoomToken(?string $token)
+ * @method string|null getUntisSubject()
+ * @method void setUntisSubject(?string $subject)
+ * @method string|null getUntisClasses()
+ * @method void setUntisClasses(?string $classes)
+ * @method string|null getUntisGroup()
+ * @method void setUntisGroup(?string $group)
  */
 class Course extends Entity {
 	/** Notenarten, die eine Lehrkraft je Kurs anhaken kann. */
@@ -76,6 +82,10 @@ class Course extends Entity {
 	protected float $sixBelowPercent = 0.0;
 	protected int $createdAt = 0;
 	protected ?string $talkRoomToken = null;
+	/** WebUntis: Fachkürzel (z. B. „PH“), Klassen kommagetrennt, Schülergruppe. */
+	protected ?string $untisSubject = null;
+	protected ?string $untisClasses = null;
+	protected ?string $untisGroup = null;
 
 	public const GRADE_METHOD_MEAN = 'mean';
 	public const GRADE_METHOD_MEDIAN = 'median';
@@ -162,6 +172,54 @@ class Course extends Entity {
 		return implode(',', $parts);
 	}
 
+	/**
+	 * @return list<string>
+	 */
+	public function getUntisClassList(): array {
+		return array_values(array_filter(explode(',', (string)$this->getUntisClasses()), static fn (string $c): bool => $c !== ''));
+	}
+
+	/**
+	 * @return array{untisSubject: string, untisClasses: list<string>, untisGroup: string}
+	 */
+	public function getUntisLink(): array {
+		return [
+			'untisSubject' => (string)$this->getUntisSubject(),
+			'untisClasses' => $this->getUntisClassList(),
+			'untisGroup' => (string)$this->getUntisGroup(),
+		];
+	}
+
+	/**
+	 * Übernimmt die WebUntis-Verknüpfung aus der Anfrage (alles leer = keine Verknüpfung).
+	 *
+	 * @return string|null Fehlermeldung oder null
+	 */
+	public function applyUntisLink(mixed $subject, mixed $classes, mixed $group): ?string {
+		if (!is_string($subject) || !is_array($classes) || !is_string($group)) {
+			return 'Ungültige WebUntis-Verknüpfung.';
+		}
+		$cleanClasses = [];
+		foreach ($classes as $class) {
+			if (!is_string($class) || str_contains($class, ',')) {
+				return 'Ungültige Klasse in der WebUntis-Verknüpfung.';
+			}
+			if (trim($class) !== '') {
+				$cleanClasses[] = trim($class);
+			}
+		}
+		$joined = implode(',', array_unique($cleanClasses));
+		$subject = trim($subject);
+		$group = trim($group);
+		if (mb_strlen($subject) > 64 || mb_strlen($joined) > 255 || mb_strlen($group) > 128) {
+			return 'Die WebUntis-Verknüpfung ist zu lang.';
+		}
+		$this->setUntisSubject($subject !== '' ? $subject : null);
+		$this->setUntisClasses($joined !== '' ? $joined : null);
+		$this->setUntisGroup($group !== '' ? $group : null);
+		return null;
+	}
+
 	public function toArray(): array {
 		return [
 			'id' => $this->getId(),
@@ -181,6 +239,7 @@ class Course extends Entity {
 			...$this->getGradeOptions(),
 			'createdAt' => $this->getCreatedAt(),
 			'talkRoomToken' => $this->getTalkRoomToken(),
+			...$this->getUntisLink(),
 		];
 	}
 }

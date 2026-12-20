@@ -10,6 +10,9 @@ use OCP\IUser;
 use OCP\IUserManager;
 
 class StudentService {
+	/** @var array{schkz: array<string, string>, email: array<string, string>}|null */
+	private ?array $activeKeyIndex = null;
+
 	public function __construct(
 		private readonly StudentMapper $studentMapper,
 		private readonly RoleService $roleService,
@@ -98,6 +101,44 @@ class StudentService {
 
 		usort($result, static fn(array $a, array $b): int => strnatcasecmp($a['displayName'], $b['displayName']));
 		return $result;
+	}
+
+	/**
+	 * Ordnet Schüler aus BGBB_Admin den aktiven importierten Schülern zu: zuerst über die
+	 * Schülerkennzahl, sonst über die vom Admin importierte, eindeutige E-Mail-Adresse.
+	 *
+	 * @param list<array{schkz: string, email: string}> $students
+	 * @return list<string> Schülerschlüssel „s:<id>“
+	 */
+	public function findKeysBySchkzOrEmail(array $students): array {
+		if ($students === []) {
+			return [];
+		}
+		if ($this->activeKeyIndex === null) {
+			$index = ['schkz' => [], 'email' => []];
+			foreach ($this->studentMapper->findAllActive() as $st) {
+				$values = ['schkz' => trim((string)$st->getSchkz()), 'email' => strtolower(trim($st->getEmail()))];
+				foreach ($values as $field => $value) {
+					if ($value !== '') {
+						// Mehrfach vorhanden = nicht eindeutig
+						$index[$field][$value] = isset($index[$field][$value]) ? '' : $st->getStudentKey();
+					}
+				}
+			}
+			$this->activeKeyIndex = $index;
+		}
+
+		$keys = [];
+		foreach ($students as $student) {
+			$key = $this->activeKeyIndex['schkz'][trim($student['schkz'])] ?? '';
+			if ($key === '') {
+				$key = $this->activeKeyIndex['email'][strtolower(trim($student['email']))] ?? '';
+			}
+			if ($key !== '') {
+				$keys[$key] = true;
+			}
+		}
+		return array_keys($keys);
 	}
 
 	/**

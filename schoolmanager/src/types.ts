@@ -25,10 +25,6 @@ export interface BgbbContact {
 }
 
 export interface BgbbStudentDetails {
-  id: number;
-  schkz: string | null;
-  birthDate: string | null;
-  religion: string | null;
   contacts: BgbbContact[];
 }
 
@@ -69,7 +65,45 @@ export interface CourseTimetableResponse {
   nextLessons: TimetableEvent[];
   upcomingExams: TimetableEvent[];
   matchedCount: number;
+  /** Termintitel aus dem Kalender, wenn keiner zum Unterricht passt. */
+  sampleTitles: string[];
   error?: string;
+}
+
+/** Verknüpfung eines Unterrichts mit WebUntis (leer = keine). */
+export interface UntisLink {
+  untisSubject: string;
+  untisClasses: string[];
+  untisGroup: string;
+}
+
+/** Unterricht der Lehrkraft aus WebUntis (über BGBB_Admin). */
+export interface UntisLesson {
+  subject: string;
+  subjectName: string;
+  classes: string[];
+  classLabel: string;
+  group: string;
+  studentsKnown: boolean;
+  studentUids: string[];
+  /** Schüler in WebUntis, die in der importierten Schülerliste fehlen. */
+  unknownStudentCount: number;
+}
+
+export interface UntisLessonsResponse {
+  enabled: boolean;
+  code: string;
+  schoolYear: string | null;
+  lessons: UntisLesson[];
+  loadError: string | null;
+}
+
+export interface TeacherCodeRow {
+  uid: string;
+  displayName: string;
+  email: string;
+  code: string;
+  suggestion: string;
 }
 
 export interface StudentCourseInfo {
@@ -152,7 +186,7 @@ export interface CustomGradeType {
   weight: number;
 }
 
-export interface Course {
+export interface Course extends Partial<UntisLink> {
   id: number;
   teacherUid: string;
   coTeacherUids?: string[];

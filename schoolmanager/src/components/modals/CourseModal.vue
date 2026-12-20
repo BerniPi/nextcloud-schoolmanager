@@ -6,7 +6,8 @@
 // ---------------------------------------------------------------------------
 import { reactive, ref } from 'vue';
 import { api } from '../../api/client';
-import type { ClassGroup, Course, CustomGradeTypeTemplate, GradeType } from '../../types';
+import { untisLessonLabel } from '../../utils/untis';
+import type { ClassGroup, Course, CustomGradeTypeTemplate, GradeType, UntisLesson, UntisLessonsResponse, UntisLink } from '../../types';
 import GradeTypePicker from './GradeTypePicker.vue';
 import NewCustomGradeTypeForm from './NewCustomGradeTypeForm.vue';
 import StudentPicker from './StudentPicker.vue';
@@ -29,6 +30,8 @@ const selectedUids = ref<string[]>([]);
 const initialGroupFilter = ref('');
 const customTemplates = ref<CustomGradeTypeTemplate[]>([]);
 const selectedCustom = ref<string[]>([]);
+const untis = ref<UntisLessonsResponse | null>(null);
+const pickedLesson = ref<UntisLesson | null>(null);
 
 function open() {
   newCourse.className = '';
@@ -39,8 +42,32 @@ function open() {
   initialGroupFilter.value = '';
   selectedCustom.value = [];
   error.value = null;
+  untis.value = null;
+  pickedLesson.value = null;
   show.value = true;
+  void loadUntisLessons();
   void loadCustomTemplates();
+}
+
+async function loadUntisLessons() {
+  try {
+    untis.value = await api.getUntisLessons();
+  } catch {
+    // Ohne WebUntis-Vorschläge wird der Unterricht von Hand angelegt.
+  }
+}
+
+function pickLesson(lesson: UntisLesson) {
+  pickedLesson.value = lesson;
+  newCourse.className = (lesson.classLabel || lesson.group).slice(0, 64);
+  newCourse.subject = lesson.subjectName;
+  if (untis.value?.schoolYear) newCourse.schoolYear = untis.value.schoolYear;
+  selectedUids.value = [...lesson.studentUids];
+}
+
+function untisLink(): UntisLink {
+  const lesson = pickedLesson.value;
+  return { untisSubject: lesson?.subject ?? '', untisClasses: lesson?.classes ?? [], untisGroup: lesson?.group ?? '' };
 }
 
 async function loadCustomTemplates() {
@@ -87,6 +114,7 @@ async function createCourse() {
       gradeTypes: gradeTypes.value,
       customGradeTypes: selectedCustom.value,
       studentUids: selectedUids.value,
+      ...untisLink(),
     });
     show.value = false;
     emit('created', res.course);
@@ -107,6 +135,36 @@ defineExpose({ open });
       <form @submit.prevent="createCourse">
         <div v-if="error" class="sm-alert sm-alert-error" style="margin-bottom: 12px; padding: 8px 10px; font-size: 13px">
           {{ error }}
+        </div>
+
+        <div v-if="untis?.enabled" class="sm-field">
+          <label>Meine Unterrichte aus WebUntis</label>
+          <div v-if="untis.loadError" class="sm-muted" style="font-size: 13px">{{ untis.loadError }}</div>
+          <div v-else-if="untis.code === ''" class="sm-muted" style="font-size: 13px">
+            Für dein Konto ist noch kein Lehrerkürzel hinterlegt. Das macht die Administration unter „Einstellungen“.
+          </div>
+          <div v-else-if="untis.lessons.length === 0" class="sm-muted" style="font-size: 13px">
+            Keine laufenden Unterrichte für {{ untis.code }} gefunden.
+          </div>
+          <div v-else class="sm-flex-gap" style="flex-wrap: wrap; gap: 6px">
+            <button
+              v-for="(lesson, idx) in untis.lessons"
+              :key="idx"
+              type="button"
+              class="sm-btn sm-btn-sm"
+              :class="{ 'sm-btn-primary': pickedLesson === lesson }"
+              :aria-pressed="pickedLesson === lesson"
+              @click="pickLesson(lesson)"
+            >
+              {{ untisLessonLabel(lesson) }}
+            </button>
+          </div>
+          <div v-if="pickedLesson && !pickedLesson.studentsKnown" class="sm-muted" style="font-size: 13px; margin-top: 6px">
+            Die Mitglieder dieser Gruppe sind nicht importiert. Bitte die Schüler unten auswählen.
+          </div>
+          <div v-else-if="pickedLesson && pickedLesson.unknownStudentCount > 0" class="sm-muted" style="font-size: 13px; margin-top: 6px">
+            {{ pickedLesson.unknownStudentCount }} Schüler aus WebUntis nicht in der importierten Schülerliste gefunden.
+          </div>
         </div>
 
         <div class="sm-flex-gap">

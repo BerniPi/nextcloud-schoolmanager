@@ -30,6 +30,8 @@
 #   - Teamteaching         -> Migration 0024, Co-Lehrkraft-Rechte + 403-Negativtests
 #   - Excel/Import/Zwischennoten -> Migrationen 0026/0027: .xlsx-Export, Import (HÜ, Überprüfung,
 #                             Arbeit, Punkte-Grenzen), Zwischennoten, Schüler-Sichtbarkeit
+#   - BGBB_Admin/WebUntis  -> Migration 0029, Kürzel-Zuordnung, Unterrichte, Eltern-E-Mails, Kalender
+#                             (gegen mock-bgbb-admin.py, wenn CI_BGBB_URL gesetzt ist)
 #   - Löschen              -> Unterricht mit Abgabe, DSGVO-Export + endgültiges Löschen
 #   - Hue API auth         -> x-hue-api-key handling (valid + invalid)
 #   - student linking      -> no account takeover via changed e-mail address
@@ -1051,6 +1053,68 @@ expect_json '.configured == false and (.nextLessons | length == 0)' "Lehrkraft: 
 code=$(req GET "$APP_URL/api/v1/teacher/webuntis-ics" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Lehrkraft: WebUntis-ICS-Status abrufen"
 expect_json '.configured == false' "Lehrkraft: WebUntis-ICS initial unkonfiguriert"
+
+# ----------------------------- BGBB_Admin & WebUntis-Verknüpfung (Migration 0029)
+code=$(put_json "$APP_URL/api/v1/courses/$COURSE_ID/untis-link" '{"untisSubject":" PH ","untisClasses":["cik"," "],"untisGroup":""}')
+expect 200 "$code" "Lehrkraft: WebUntis-Verknüpfung speichern"
+expect_json '.untisSubject == "PH" and .untisClasses == ["cik"] and .untisGroup == ""' "Lehrkraft: Verknüpfung bereinigt gespeichert"
+code=$(put_json "$APP_URL/api/v1/courses/$COURSE_ID/untis-link" '{"untisSubject":"PH","untisClasses":"cik","untisGroup":""}')
+expect 400 "$code" "Lehrkraft: ungültige Verknüpfung abgelehnt"
+code=$(post_json "$APP_URL/api/v1/teacher/webuntis-ics" '{"icsUrl":"http://127.0.0.1/status.php"}')
+expect 400 "$code" "Lehrkraft: Kalender-Adresse im internen Netz abgelehnt"
+expect_json '.error | contains("internen Netz")' "Lehrkraft: Grund wird genannt"
+code=$(req GET "$APP_URL/api/v1/settings/teacher-codes" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 403 "$code" "Lehrkraft: Lehrerkürzel verweigert (403)"
+code=$(put_json "$APP_URL/api/v1/settings/teacher-codes" '{"codes":[]}')
+expect 403 "$code" "Lehrkraft: Lehrerkürzel ändern verweigert (403)"
+
+# Nur mit nachgebautem BGBB_Admin (mock-bgbb-admin.py, gestartet in ci.yml).
+if [ -n "${CI_BGBB_URL:-}" ]; then
+	code=$(req PUT "$OCS_USERS/$TEACHER_USER?format=json" -u "$ADMIN_USER:$ADMIN_PASS" -H "OCS-APIRequest: true" \
+		--data-urlencode "key=email" --data-urlencode "value=ci-lehrkraft@example.com")
+	expect 200 "$code" "Admin: E-Mail der Lehrkraft setzen"
+
+	JAR="$ADMIN_JAR"
+	TOKEN="$ADMIN_TOKEN"
+	code=$(post_json "$APP_URL/api/v1/settings" "{\"bgbbAdminUrl\":\"$CI_BGBB_URL\",\"bgbbAdminApiKey\":\"ci-bgbb-key\"}")
+	expect 200 "$code" "Admin: BGBB_Admin einrichten"
+	code=$(post_json "$APP_URL/api/v1/settings/test-bgbb-admin" '{}')
+	expect 200 "$code" "Admin: BGBB_Admin-Verbindung testen"
+	expect_json '.hasContactsPermission == true' "Admin: Kontakt-Berechtigung wird erkannt"
+	code=$(req GET "$APP_URL/api/v1/settings/teacher-codes" -b "$JAR" -H "requesttoken: $TOKEN")
+	expect 200 "$code" "Admin: Lehrerkürzel abrufen"
+	expect_json "[.teachers[] | select(.uid == \"$TEACHER_USER\") | [.code, .suggestion]] == [[\"\", \"MUST\"]]" "Admin: Kürzel wird nur vorgeschlagen"
+	code=$(put_json "$APP_URL/api/v1/settings/teacher-codes" "{\"codes\":[{\"uid\":\"$TEACHER_USER\",\"code\":\"MUST\"},{\"uid\":\"$ADMIN_USER\",\"code\":\"must\"}]}")
+	expect 400 "$code" "Admin: doppeltes Kürzel abgelehnt"
+	code=$(put_json "$APP_URL/api/v1/settings/teacher-codes" "{\"codes\":[{\"uid\":\"$TEACHER_USER\",\"code\":\"MUST\"}]}")
+	expect 200 "$code" "Admin: Lehrerkürzel speichern"
+
+	JAR="$TEACHER_JAR"
+	TOKEN="$TEACHER_TOKEN"
+	code=$(req GET "$APP_URL/api/v1/teacher/untis-lessons" -b "$JAR" -H "requesttoken: $TOKEN")
+	expect 200 "$code" "Lehrkraft: Unterrichte aus WebUntis"
+	expect_json ".lessons[0].subjectName == \"Physik\" and .lessons[0].studentUids == [\"$STUDENT_KEY\"] and .lessons[0].unknownStudentCount == 1" "Lehrkraft: Schüler des Unterrichts zugeordnet"
+
+	code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/emails?includeParents=1" -b "$JAR" -H "requesttoken: $TOKEN")
+	expect 200 "$code" "Lehrkraft: Eltern-E-Mails abrufen"
+	expect_json '.bgbbAdminError == null and [.parentEmails[].email] == ["mutter@example.com"]' "Lehrkraft: Eltern-E-Mails kommen aus BGBB_Admin"
+	code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/student-info?studentUid=$STUDENT_KEY" -b "$JAR" -H "requesttoken: $TOKEN")
+	expect 200 "$code" "Lehrkraft: Schülerinfo mit Kontaktdaten"
+	expect_json '.student.bgbbAdmin | (.contacts | length == 1) and (keys == ["contacts"])' "Schülerinfo ohne Religion und Geburtsdatum"
+	grep -q "contacts .*($TEACHER_USER)" "$CI_BGBB_LOG" && grep -q "parent-emails .*($TEACHER_USER)" "$CI_BGBB_LOG" \
+		|| fail "BGBB_Admin erfährt die abrufende Lehrkraft nicht"
+	ok "BGBB_Admin erfährt die abrufende Lehrkraft" 200
+
+	# Der Kalender liegt hier auf dem CI-Rechner: lokale Adressen dafür ausnahmsweise erlauben.
+	$CI_OCC config:system:set allow_local_remote_servers --value=true --type=boolean
+	code=$(post_json "$APP_URL/api/v1/teacher/webuntis-ics" "{\"icsUrl\":\"$CI_BGBB_URL/cal.ics\"}")
+	expect 200 "$code" "Lehrkraft: WebUntis-Kalender speichern"
+	expect_json '.eventCount == 4 and .examCount == 1' "Lehrkraft: Termine und Test erkannt"
+	code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/timetable" -b "$JAR" -H "requesttoken: $TOKEN")
+	expect 200 "$code" "Lehrkraft: Stundenplan des Unterrichts"
+	expect_json '[.nextLessons[].summary] == ["PH cik"]' "Stundenplan zeigt nur das verknüpfte Fach"
+	$CI_OCC config:system:delete allow_local_remote_servers
+fi
 
 # ----------------------------- DSGVO: Auskunft + endgültiges Löschen (Admin)
 code=$(req GET "$APP_URL/api/v1/students" -b "$ADMIN_JAR" -H "requesttoken: $ADMIN_TOKEN")

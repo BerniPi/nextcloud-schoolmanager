@@ -42,6 +42,9 @@ import type {
   TalkParticipantsResponse,
   TeacherOption,
   TeacherSubmissionRow,
+  TeacherCodeRow,
+  UntisLessonsResponse,
+  UntisLink,
 } from '../types';
 
 export function appUrl(path: string): string {
@@ -117,7 +120,7 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
 
 export const api = {
   getCourses: () => requestJson<{ courses: Course[] }>('/api/v1/courses'),
-  createCourse: (payload: { className: string; subject: string; schoolYear: string; gradeTypes: GradeType[]; customGradeTypes?: string[]; studentUids: string[] }) =>
+  createCourse: (payload: { className: string; subject: string; schoolYear: string; gradeTypes: GradeType[]; customGradeTypes?: string[]; studentUids: string[] } & Partial<UntisLink>) =>
     requestJson<{ course: Course }>('/api/v1/courses', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -175,6 +178,19 @@ export const api = {
     ),
   getCourseTimetable: (courseId: number) =>
     requestJson<CourseTimetableResponse>(`/api/v1/courses/${courseId}/timetable`),
+  getUntisLessons: () => requestJson<UntisLessonsResponse>('/api/v1/teacher/untis-lessons'),
+  updateCourseUntisLink: (courseId: number, link: UntisLink) =>
+    requestJson<UntisLink>(`/api/v1/courses/${courseId}/untis-link`, {
+      method: 'PUT',
+      body: JSON.stringify(link),
+    }),
+  getTeacherCodes: () =>
+    requestJson<{ teachers: TeacherCodeRow[]; loadError: string | null }>('/api/v1/settings/teacher-codes'),
+  updateTeacherCodes: (codes: Array<{ uid: string; code: string }>) =>
+    requestJson<{ ok: boolean; count: number }>('/api/v1/settings/teacher-codes', {
+      method: 'PUT',
+      body: JSON.stringify({ codes }),
+    }),
   deleteCourse: (id: number) =>
     requestJson<{ ok: boolean }>(`/api/v1/courses/${id}`, { method: 'DELETE' }),
   getCourseMaterials: (courseId: number) =>

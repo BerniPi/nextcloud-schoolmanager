@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { api } from '../../api/client';
-import { formatDateDe, formatNumber } from '../../utils/grades';
+import { formatNumber } from '../../utils/grades';
 import { openPrivateTalkChat, openTabOrFallback } from '../../utils/talk';
 import type { Course, StudentCourseInfo } from '../../types';
 
@@ -147,17 +147,10 @@ defineExpose({ open });
 
         <!-- BGBB_Admin: Stammdaten & Elternkontakte -->
         <div v-if="info.bgbbAdminError" class="sm-muted" style="margin-top: 12px; font-size: 12px">
-          BGBB_Admin nicht erreichbar: {{ info.bgbbAdminError }}
+          Kontaktdaten aus BGBB_Admin nicht verfügbar: {{ info.bgbbAdminError }}
         </div>
         <div v-else-if="info.bgbbAdmin" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--sm-border)">
-          <div class="sm-row-between" style="margin-bottom: 8px">
-            <strong style="font-size: 13px">Kontaktdaten &amp; Erziehungsberechtigte (BGBB_Admin)</strong>
-            <span v-if="info.bgbbAdmin.birthDate || info.bgbbAdmin.religion" class="sm-muted" style="font-size: 12px">
-              <template v-if="info.bgbbAdmin.birthDate">Geb. {{ formatDateDe(info.bgbbAdmin.birthDate) }}</template>
-              <template v-if="info.bgbbAdmin.birthDate && info.bgbbAdmin.religion"> · </template>
-              <template v-if="info.bgbbAdmin.religion">{{ info.bgbbAdmin.religion }}</template>
-            </span>
-          </div>
+          <strong style="display: block; font-size: 13px; margin-bottom: 8px">Kontaktdaten &amp; Erziehungsberechtigte (BGBB_Admin)</strong>
           <div v-if="info.bgbbAdmin.contacts.length === 0" class="sm-muted" style="font-size: 12px">
             Keine Kontaktdaten in BGBB_Admin hinterlegt.
           </div>

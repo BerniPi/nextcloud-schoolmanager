@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { api } from '../api/client';
+import TeacherCodesForm from './TeacherCodesForm.vue';
 
 const loading = ref(true);
 const saving = ref(false);
@@ -29,6 +30,7 @@ const bgbbAdminApiKey = ref('');
 const hasBgbbAdminApiKey = ref(false);
 const testingBgbb = ref(false);
 const bgbbTestMessage = ref<string | null>(null);
+const bgbbTestComplete = ref(true);
 
 async function load() {
   loading.value = true;
@@ -220,6 +222,7 @@ async function testBgbb() {
       bgbbAdminApiKey: bgbbAdminApiKey.value.trim() || undefined,
     });
     bgbbTestMessage.value = res.message;
+    bgbbTestComplete.value = res.hasContactsPermission;
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'BGBB_Admin-Verbindungstest fehlgeschlagen.';
   } finally {
@@ -434,7 +437,7 @@ load();
         </div>
       </div>
 
-      <div v-if="bgbbTestMessage" class="sm-alert sm-alert-success" style="max-width: 480px; margin-bottom: 10px">
+      <div v-if="bgbbTestMessage" class="sm-alert" :class="bgbbTestComplete ? 'sm-alert-success' : 'sm-alert-error'" style="max-width: 480px; margin-bottom: 10px">
         {{ bgbbTestMessage }}
       </div>
 
@@ -447,5 +450,7 @@ load();
         </button>
       </div>
     </form>
+
+    <TeacherCodesForm v-if="!loading" />
   </div>
 </template>
