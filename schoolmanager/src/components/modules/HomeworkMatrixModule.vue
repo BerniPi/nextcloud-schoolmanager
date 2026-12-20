@@ -2,6 +2,7 @@
 import { computed, inject, nextTick, reactive, ref, watch } from 'vue';
 import { api } from '../../api/client';
 import { formatDateDe } from '../../utils/grades';
+import { parseThreshold } from '../../utils/assessment-grade';
 import { createSaveQueue } from '../../utils/save-queue';
 import { STUDENT_INFO_KEY } from '../../utils/student-info-context';
 import SaveStatus from './SaveStatus.vue';
@@ -334,7 +335,7 @@ async function openQuickAdd() {
 
 async function submitQuickAdd() {
   const title = quickAdd.title.trim();
-  const maxPoints = Number(quickAdd.maxPoints);
+  const parsedMax = parseThreshold(quickAdd.maxPoints);
   if (!title) {
     quickAdd.error = 'Bitte einen Titel eingeben.';
     return;
@@ -343,10 +344,11 @@ async function submitQuickAdd() {
     quickAdd.error = 'Bitte ein gültiges Datum wählen.';
     return;
   }
-  if (!Number.isInteger(maxPoints) || maxPoints < 0 || maxPoints > 1000) {
-    quickAdd.error = 'Maximalpunkte müssen eine ganze Zahl zwischen 0 und 1000 sein.';
+  if (parsedMax === null || parsedMax < 0 || parsedMax > 1000) {
+    quickAdd.error = 'Maximalpunkte müssen zwischen 0 und 1000 liegen.';
     return;
   }
+  const maxPoints = Math.round(parsedMax * 100) / 100;
   quickAdd.saving = true;
   quickAdd.error = null;
   try {
@@ -442,7 +444,7 @@ async function submitQuickAdd() {
       </div>
       <div class="sm-field" style="flex: 0 1 110px; margin: 0">
         <label>Max. Punkte</label>
-        <input v-model="quickAdd.maxPoints" type="number" min="0" max="1000" step="1" class="sm-input" />
+        <input v-model="quickAdd.maxPoints" type="number" min="0" max="1000" step="any" class="sm-input" />
       </div>
       <div class="sm-flex-gap" style="align-self: flex-end">
         <button type="submit" class="sm-btn sm-btn-primary sm-btn-sm" :disabled="quickAdd.saving">
@@ -541,7 +543,7 @@ async function submitQuickAdd() {
                     v-if="round.maxPoints > 0"
                     type="text"
                     autocomplete="off"
-                    maxlength="4"
+                    maxlength="7"
                     class="sm-hw-cell sm-hw-cell-input"
                     :class="cellClass(st.cells[String(round.id)])"
                     :value="pointsValue(st.cells[String(round.id)])"

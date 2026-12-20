@@ -225,6 +225,7 @@ function studentOptionPrefix(row: TeacherSubmissionRow): string {
 async function runAiReview() {
   const row = currentRow.value;
   if (!row || !row.submissionId || filesList.value.length === 0 || aiReviewing.value) return;
+  const targetUid = row.studentUid;
   aiReviewing.value = true;
   error.value = null;
   savedHint.value = false;
@@ -251,12 +252,16 @@ async function runAiReview() {
       solutionImages: refs.solutionImages,
       solutionText: refs.solutionText,
     });
-    draftGrade.value = res.submission.grade;
-    draftComment.value = res.submission.comment ?? '';
-    aiHint.value = true;
     emit('graded', res.submission);
+    if (currentUid.value === targetUid) {
+      draftGrade.value = res.submission.grade;
+      draftComment.value = res.submission.comment ?? '';
+      aiHint.value = true;
+    }
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'KI-Vorkontrolle fehlgeschlagen.';
+    if (currentUid.value === targetUid) {
+      error.value = e instanceof Error ? e.message : 'KI-Vorkontrolle fehlgeschlagen.';
+    }
   } finally {
     aiReviewing.value = false;
   }
@@ -265,6 +270,7 @@ async function runAiReview() {
 async function save(options: { advanceAfter?: boolean; returnAfter?: boolean; explicitGrade?: number } = {}) {
   const row = currentRow.value;
   if (!row) return;
+  const targetUid = row.studentUid;
   const grade = maxPoints.value === 0 ? null : (options.explicitGrade ?? draftGrade.value);
   if (maxPoints.value > 0 && grade === null) {
     error.value = `Bitte zuerst Punkte (0–${maxPoints.value}) wählen.`;
@@ -297,13 +303,17 @@ async function save(options: { advanceAfter?: boolean; returnAfter?: boolean; ex
       events: finalSub.events ?? row.events,
     };
     emit('graded', updated);
-    savedHint.value = true;
 
-    if (options.advanceAfter && currentIndex.value < props.submissions.length - 1) {
-      goNext();
+    if (currentUid.value === targetUid) {
+      savedHint.value = true;
+      if (options.advanceAfter && currentIndex.value < props.submissions.length - 1) {
+        goNext();
+      }
     }
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Bewertung konnte nicht gespeichert werden.';
+    if (currentUid.value === targetUid) {
+      error.value = e instanceof Error ? e.message : 'Bewertung konnte nicht gespeichert werden.';
+    }
   } finally {
     saving.value = false;
   }

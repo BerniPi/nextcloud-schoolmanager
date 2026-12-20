@@ -110,7 +110,7 @@ class AssessmentReturnMapper extends QBMapper {
 			->where($qb->expr()->eq('c.teacher_uid', $qb->createNamedParameter($teacherUid)))
 			->andWhere($qb->expr()->eq('r.is_signed', $qb->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->lte('r.due_date', $qb->createNamedParameter($today)))
-			->andWhere($qb->expr()->isNull('r.notified_at'))
+			->andWhere($qb->expr()->isNull('r.teacher_notified_at'))
 			->groupBy('a.id', 'a.title', 'a.type', 'c.subject');
 
 		$result = $qb->executeQuery();
@@ -140,11 +140,11 @@ class AssessmentReturnMapper extends QBMapper {
 	public function markNotifiedByAssessment(int $assessmentId, string $today, int $notifiedAtMs): void {
 		$qb = $this->db->getQueryBuilder();
 		$qb->update($this->getTableName())
-			->set('notified_at', $qb->createNamedParameter($notifiedAtMs, IQueryBuilder::PARAM_INT))
+			->set('teacher_notified_at', $qb->createNamedParameter($notifiedAtMs, IQueryBuilder::PARAM_INT))
 			->where($qb->expr()->eq('assessment_id', $qb->createNamedParameter($assessmentId, IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('is_signed', $qb->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->lte('due_date', $qb->createNamedParameter($today)))
-			->andWhere($qb->expr()->isNull('notified_at'))
+			->andWhere($qb->expr()->isNull('teacher_notified_at'))
 			->executeStatement();
 	}
 }

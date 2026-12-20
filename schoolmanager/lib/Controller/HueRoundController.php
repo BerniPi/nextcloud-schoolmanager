@@ -193,7 +193,7 @@ class HueRoundController extends Controller {
 					$roundStats[$rid]['overdueCount']++;
 				} elseif ($maxPoints > 0 && $grade !== null) {
 					$status = 'graded';
-				} elseif ($maxPoints === 0 && $gradedAt !== null) {
+				} elseif ($maxPoints <= 0 && $gradedAt !== null) {
 					$status = 'checked';
 				} elseif ($uploadedAt !== null && $isLate) {
 					$status = 'late';
@@ -682,6 +682,16 @@ class HueRoundController extends Controller {
 		}
 
 		$submission = $this->submissionMapper->findByRoundAndStudent($round->getId(), $studentKey);
+		if (
+			$submission !== null
+			&& $submission->getNotDone() !== 1
+			&& ($submission->getReturnedAt() !== null || $submission->getGradedAt() !== null)
+		) {
+			return new JSONResponse(
+				['error' => 'Diese Hausübung wurde bereits bewertet und kann nicht mehr geändert werden.'],
+				Http::STATUS_FORBIDDEN
+			);
+		}
 		$nowMs = (int)(microtime(true) * 1000);
 
 		if ($submission === null) {
@@ -740,6 +750,8 @@ class HueRoundController extends Controller {
 				$submission->setGrade(null);
 				$submission->setGradedAt(null);
 				$submission->setGradedBy(null);
+				$submission->setReturnedAt(null);
+				$submission->setComment(null);
 			}
 			/** @var HueSubmission $submission */
 			$submission = $this->submissionMapper->update($submission);
@@ -878,6 +890,15 @@ class HueRoundController extends Controller {
 		if ($this->isStudentUploadLocked($round)) {
 			return new JSONResponse(
 				['error' => 'Die Abgabefrist ist abgelaufen. Abgegebene Dateien können nicht mehr entfernt werden.'],
+				Http::STATUS_FORBIDDEN
+			);
+		}
+		if (
+			$submission->getReturnedAt() !== null
+			|| ($submission->getGradedAt() !== null && $submission->getNotDone() !== 1)
+		) {
+			return new JSONResponse(
+				['error' => 'Diese Hausübung wurde bereits bewertet. Dateien können nicht mehr entfernt werden.'],
 				Http::STATUS_FORBIDDEN
 			);
 		}

@@ -13,6 +13,12 @@ use ZipArchive;
  * ohne externe Composer-Abhängigkeiten.
  */
 class XlsxService {
+	private const MAX_ZIP_ENTRY_BYTES = 20 * 1024 * 1024;
+	private const MAX_TOTAL_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
+	private const MAX_SHEETS = 20;
+	private const MAX_ROWS = 5000;
+	private const MAX_COLS = 200;
+
 	/**
 	 * @param array<int, array{name: string, rows: array<int, array<int, string|int|float|null>>}> $sheets
 	 */
@@ -181,13 +187,14 @@ class XlsxService {
 		}
 
 		try {
-			$sharedStrings = $this->readSharedStrings($zip);
-			$sheetEntries = $this->readWorkbookSheetMap($zip);
+			$totalBytes = 0;
+			$sharedStrings = $this->readSharedStrings($zip, $totalBytes);
+			$sheetEntries = $this->readWorkbookSheetMap($zip, $totalBytes);
 			$result = [];
 
 			foreach ($sheetEntries as $entry) {
-				$xmlStr = $zip->getFromName($entry['path']);
-				if ($xmlStr === false) {
+				$xmlStr = $this->readZipEntry($zip, $entry['path'], $totalBytes);
+				if ($xmlStr === null) {
 					continue;
 				}
 				$rows = $this->parseWorksheetXml($xmlStr, $sharedStrings);
@@ -210,12 +217,12 @@ class XlsxService {
 	/**
 	 * @return string[]
 	 */
-	private function readSharedStrings(ZipArchive $zip): array {
-		$xmlStr = $zip->getFromName('xl/sharedStrings.xml');
-		if ($xmlStr === false) {
+	private function readSharedStrings(ZipArchive $zip, int &$totalBytes): array {
+		$xmlStr = $this->readZipEntry($zip, 'xl/sharedStrings.xml', $totalBytes);
+		if ($xmlStr === null) {
 			return [];
 		}
-		$xml = @simplexml_load_string($xmlStr);
+		$xml = $this->loadXml($xmlStr);
 		if (!$xml instanceof SimpleXMLElement) {
 			return [];
 		}
@@ -237,16 +244,16 @@ class XlsxService {
 	/**
 	 * @return array<int, array{name: string, path: string}>
 	 */
-	private function readWorkbookSheetMap(ZipArchive $zip): array {
-		$wbStr = $zip->getFromName('xl/workbook.xml');
-		$relsStr = $zip->getFromName('xl/_rels/workbook.xml.rels');
-		if ($wbStr === false) {
+	private function readWorkbookSheetMap(ZipArchive $zip, int &$totalBytes): array {
+		$wbStr = $this->readZipEntry($zip, 'xl/workbook.xml', $totalBytes);
+		$relsStr = $this->readZipEntry($zip, 'xl/_rels/workbook.xml.rels', $totalBytes);
+		if ($wbStr === null) {
 			return [];
 		}
 
 		$relTargets = [];
-		if ($relsStr !== false) {
-			$relsXml = @simplexml_load_string($relsStr);
+		if ($relsStr !== null) {
+			$relsXml = $this->loadXml($relsStr);
 			if ($relsXml instanceof SimpleXMLElement) {
 				foreach ($relsXml->Relationship as $rel) {
 					$id = (string)$rel['Id'];
@@ -259,7 +266,7 @@ class XlsxService {
 			}
 		}
 
-		$wbXml = @simplexml_load_string($wbStr);
+		$wbXml = $this->loadXml($wbStr);
 		if (!$wbXml instanceof SimpleXMLElement) {
 			return [];
 		}
@@ -268,6 +275,9 @@ class XlsxService {
 		$fallbackIdx = 1;
 		if (isset($wbXml->sheets->sheet)) {
 			foreach ($wbXml->sheets->sheet as $sheetEl) {
+				if (count($sheets) >= self::MAX_SHEETS) {
+					throw new RuntimeException('Die XLSX-Datei enthält zu viele Tabellenblätter (max. ' . self::MAX_SHEETS . ').');
+				}
 				$name = (string)($sheetEl['name'] ?? ('Blatt ' . $fallbackIdx));
 				$rAttrs = $sheetEl->attributes('http://schemas.openxmlformats.org/officeDocument/2006/relationships');
 				$rId = $rAttrs !== null ? (string)($rAttrs['id'] ?? '') : '';
@@ -284,7 +294,7 @@ class XlsxService {
 	 * @return array<int, array<int, string>>
 	 */
 	private function parseWorksheetXml(string $xmlStr, array $sharedStrings): array {
-		$xml = @simplexml_load_string($xmlStr);
+		$xml = $this->loadXml($xmlStr);
 		if (!$xml instanceof SimpleXMLElement || !isset($xml->sheetData->row)) {
 			return [];
 		}
@@ -298,6 +308,9 @@ class XlsxService {
 			foreach ($rowEl->c as $cellEl) {
 				$ref = (string)($cellEl['r'] ?? '');
 				$colIdx = $ref !== '' ? $this->colRefToIndex($ref) : $fallbackCol;
+				if ($colIdx >= self::MAX_COLS) {
+					throw new RuntimeException('Die Tabelle enthält zu viele Spalten (max. ' . self::MAX_COLS . ').');
+				}
 				$fallbackCol = $colIdx + 1;
 				$maxCol = max($maxCol, $colIdx + 1);
 
@@ -334,6 +347,9 @@ class XlsxService {
 				continue;
 			}
 			$rows[] = $rowValues;
+			if (count($rows) > self::MAX_ROWS) {
+				throw new RuntimeException('Die Tabelle enthält zu viele Zeilen (max. ' . self::MAX_ROWS . ').');
+			}
 		}
 
 		if ($maxCol === 0) {
@@ -356,11 +372,50 @@ class XlsxService {
 			return 0;
 		}
 		$letters = strtoupper($m[1]);
+		if (strlen($letters) > 4) {
+			return self::MAX_COLS;
+		}
 		$idx = 0;
 		for ($i = 0, $len = strlen($letters); $i < $len; $i++) {
 			$idx = $idx * 26 + (ord($letters[$i]) - ord('A') + 1);
 		}
 		return max(0, $idx - 1);
+	}
+
+	private function readZipEntry(ZipArchive $zip, string $path, int &$totalBytes): ?string {
+		$stat = $zip->statName($path);
+		if ($stat === false) {
+			return null;
+		}
+		$declaredSize = (int)($stat['size'] ?? 0);
+		if (
+			$declaredSize < 0
+			|| $declaredSize > self::MAX_ZIP_ENTRY_BYTES
+			|| $totalBytes + $declaredSize > self::MAX_TOTAL_UNCOMPRESSED_BYTES
+		) {
+			throw new RuntimeException('Die XLSX-Datei ist zu groß (entpacktes Limit überschritten).');
+		}
+		$content = $zip->getFromName($path);
+		if ($content === false) {
+			return null;
+		}
+		$actualSize = strlen($content);
+		if (
+			$actualSize > self::MAX_ZIP_ENTRY_BYTES
+			|| $totalBytes + $actualSize > self::MAX_TOTAL_UNCOMPRESSED_BYTES
+		) {
+			throw new RuntimeException('Die XLSX-Datei ist zu groß (entpacktes Limit überschritten).');
+		}
+		$totalBytes += $actualSize;
+		return $content;
+	}
+
+	private function loadXml(string $xmlStr): ?SimpleXMLElement {
+		if (preg_match('/<!(?:DOCTYPE|ENTITY)\b/i', $xmlStr) === 1) {
+			throw new RuntimeException('Ungültige XML-Struktur in der XLSX-Datei.');
+		}
+		$xml = @simplexml_load_string($xmlStr, SimpleXMLElement::class, LIBXML_NONET | LIBXML_COMPACT);
+		return $xml instanceof SimpleXMLElement ? $xml : null;
 	}
 
 	private function indexToColRef(int $index): string {

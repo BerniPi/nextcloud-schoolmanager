@@ -9,6 +9,7 @@
 import { computed, reactive, ref } from 'vue';
 import { api } from '../../api/client';
 import { formatDateDe } from '../../utils/grades';
+import { parseThreshold } from '../../utils/assessment-grade';
 import { isDeadlineInPast, todayIsoDate } from '../../utils/hue';
 import type { Course, CourseMaterialFile, HueRound, TimetableEvent } from '../../types';
 
@@ -163,7 +164,9 @@ async function saveRound() {
     }
     fd.append('title', newRound.title.trim());
     fd.append('dueDate', newRound.dueDate);
-    fd.append('maxPoints', String(Math.max(0, Math.min(1000, Math.trunc(Number(newRound.maxPoints) || 0)))));
+    const parsedMax = parseThreshold(newRound.maxPoints) ?? 0;
+    const clampedMax = Math.max(0, Math.min(1000, Math.round(parsedMax * 100) / 100));
+    fd.append('maxPoints', String(clampedMax));
     fd.append('allowLate', newRound.allowLate ? '1' : '0');
     if (newRound.dueTime) fd.append('dueTime', newRound.dueTime);
     if (newRound.description.trim()) fd.append('description', newRound.description.trim());

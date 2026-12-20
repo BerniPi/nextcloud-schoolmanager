@@ -116,9 +116,9 @@ class CourseExcelService {
 				$schkzByUid[$uid] ?? '',
 				(string)($stu['displayName'] ?? $uid),
 				(string)($stu['email'] ?? ''),
-				$bd['schularbeitAverage'] !== null ? round((float)$bd['schularbeitAverage'], 2) : null,
-				$bd['testAverage'] !== null ? round((float)$bd['testAverage'], 2) : null,
-				$bd['oralAverage'] !== null ? round((float)$bd['oralAverage'], 2) : null,
+				($bd['schularbeitenAverage'] ?? null) !== null ? round((float)$bd['schularbeitenAverage'], 2) : null,
+				($bd['testsAverage'] ?? null) !== null ? round((float)$bd['testsAverage'], 2) : null,
+				($bd['muendlichePruefungenAverage'] ?? null) !== null ? round((float)$bd['muendlichePruefungenAverage'], 2) : null,
 			];
 			foreach ($customTypes as $ct) {
 				$cAvg = $bd['customAverages'][$ct->getTypeKey()] ?? null;

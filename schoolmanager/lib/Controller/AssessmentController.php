@@ -178,8 +178,9 @@ class AssessmentController extends Controller {
 
 		$previousScale = $assessment->getScaleThresholds();
 		$previousMaxPoints = $assessment->getMaxPoints();
-		$teacherUid = $this->userSession->getUser()?->getUID() ?? '';
-		$scaleResult = $this->resolveScale($teacherUid, (float)$maxPoints, $previousScale);
+		$course = $this->courseMapper->findById($assessment->getCourseId());
+		$ownerUid = $course !== null ? $course->getTeacherUid() : ($this->userSession->getUser()?->getUID() ?? '');
+		$scaleResult = $this->resolveScale($ownerUid, (float)$maxPoints, $previousScale);
 		if (!$scaleResult['valid']) {
 			return new JSONResponse(['error' => $scaleResult['error']], Http::STATUS_BAD_REQUEST);
 		}
@@ -406,8 +407,9 @@ class AssessmentController extends Controller {
 		$existing->setDueDate($parsedDue);
 		$existing->setIsSigned(0);
 		$existing->setSignedDate(null);
-		// Neue Frist gesetzt ⇒ der Schüler soll erneut erinnert werden.
+		// Neue Frist gesetzt ⇒ Schüler und Lehrkraft sollen erneut erinnert werden.
 		$existing->setNotifiedAt(null);
+		$existing->setTeacherNotifiedAt(null);
 
 		if ($existing->getId() > 0) {
 			$this->assessmentReturnMapper->update($existing);

@@ -466,8 +466,8 @@ function gradeError(row: TeacherSubmissionRow): string | null {
   if (max === 0) return null;
   const points = parseThreshold(draftGrades[row.studentUid]?.grade);
   if (points === null) return row.grade !== null ? `${row.displayName}: Bitte Punkte eingeben.` : null;
-  if (Number.isInteger(points) && points >= 0 && points <= max) return null;
-  return `${row.displayName}: Punkte müssen eine ganze Zahl zwischen 0 und ${max} sein.`;
+  if (points >= 0 && points <= max) return null;
+  return `${row.displayName}: Punkte müssen zwischen 0 und ${max} liegen.`;
 }
 
 /** Kommentare ohne Punkte kann der Server nicht speichern; sie gehen mit den Punkten mit. */
@@ -511,7 +511,8 @@ async function sendGrade(round: HueRound, studentUid: string, force: boolean) {
   if (invalid) throw new Error(invalid);
 
   const sent = { grade: draft.grade, comment: draft.comment };
-  const grade = round.maxPoints === 0 ? null : parseThreshold(sent.grade);
+  const rawGrade = round.maxPoints === 0 ? null : parseThreshold(sent.grade);
+  const grade = rawGrade === null ? null : Math.round(rawGrade * 100) / 100;
   try {
     const { submission } = row.submissionId
       ? await api.gradeSubmission(row.submissionId, grade, sent.comment)
