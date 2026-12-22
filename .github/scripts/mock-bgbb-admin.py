@@ -2,8 +2,7 @@
 """Nachgebaute Bot-API von BGBB_Admin und ein WebUntis-Kalender für die Smoke-Tests (nur erfundene Daten).
 
 Aufruf: mock-bgbb-admin.py <port> <schüler-e-mail> <logdatei>
-Die Antworten entsprechen server/routes/botApi.ts in BGBB_Admin (Stand main 2143302).
-Ausnahme: parent-emails gibt es dort noch nicht; der Nachbau zeigt nur das Format, das die App erwartet.
+Die Antworten entsprechen server/routes/botApi.ts in BGBB_Admin (Stand main 8be4fc4).
 """
 import datetime
 import json
@@ -93,7 +92,7 @@ class Handler(BaseHTTPRequestHandler):
         self.log_actor()
         students = []
         for s in body.get('students', []):
-            hit = s.get('schkz') == SCHKZ or s.get('email', '').lower() == STUDENT_EMAIL.lower()
+            hit = s['schkz'] == SCHKZ if s.get('schkz') else s.get('email', '').lower() == STUDENT_EMAIL.lower()
             students.append({'schkz': SCHKZ if hit else None, 'gefunden': hit, 'eigenberechtigt': False,
                              'emails': ['mutter@example.com'] if hit else []})
         return self.reply(200, {'count': len(students), 'students': students})

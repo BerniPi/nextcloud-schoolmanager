@@ -98,7 +98,7 @@ class BgbbAdminService {
 	/**
 	 * Kontaktdaten eines Schülers. Geburtsdatum und Religion werden bewusst nicht weitergegeben.
 	 *
-	 * @param string $actor abrufende Lehrkraft (Header x-bot-user, wird von BGBB_Admin noch nicht ausgewertet)
+	 * @param string $actor abrufende Lehrkraft (Header x-bot-user, steht dort im Änderungsprotokoll)
 	 * @return array{contacts: list<array{
 	 *   adressart: string,
 	 *   name: string,
