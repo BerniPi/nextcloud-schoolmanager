@@ -30,9 +30,10 @@ const emit = defineEmits<{
   openGradeTypes: [];
   openAiRules: [];
   webUntisChanged: [enabled: boolean];
-  untisLinked: [link: UntisLink];
+  untisLinked: [link: UntisLink, courseId: number];
 }>();
 
+/** Nur eine neue Eingabe: Der gespeicherte Link ist geheim und wird nicht angezeigt. */
 const webUntisIcsUrl = ref('');
 const webUntisConfigured = ref(false);
 const savingWebUntis = ref(false);
@@ -42,21 +43,25 @@ async function loadWebUntisIcs() {
   try {
     const res = await api.getTeacherWebUntisIcs();
     webUntisConfigured.value = res.configured;
-    webUntisIcsUrl.value = res.icsUrl;
   } catch {
     // ignore
   }
 }
 void loadWebUntisIcs();
 
-async function saveWebUntisIcs(clear = false) {
+let webUntisPending: Promise<void> = Promise.resolve();
+function saveWebUntisIcs(clear = false) {
+  webUntisPending = doSaveWebUntisIcs(clear);
+}
+
+async function doSaveWebUntisIcs(clear: boolean) {
   savingWebUntis.value = true;
   error.value = null;
   webUntisStatus.value = null;
   try {
     const res = await api.updateTeacherWebUntisIcs(clear ? '' : webUntisIcsUrl.value.trim());
     webUntisConfigured.value = res.configured;
-    webUntisIcsUrl.value = res.icsUrl;
+    webUntisIcsUrl.value = '';
     webUntisStatus.value = res.configured
       ? `WebUntis-Kalender gespeichert (${res.eventCount} Termine, davon ${res.examCount} erkannte Schularbeiten/Tests/Überprüfungen).`
       : 'WebUntis-Kalender entfernt.';
@@ -107,11 +112,14 @@ const error = ref<string | null>(null);
 const successMsg = ref<string | null>(null);
 const evaluation = ref<GradeEvaluation | null>(null);
 const queue = createSaveQueue();
+const untisLinkCardRef = ref<InstanceType<typeof UntisLinkCard> | null>(null);
 
 /** Wartet auf laufende Speicherungen und liefert die Meldungen zu nicht gespeicherten Eingaben. */
 async function finishSaving(): Promise<string[]> {
-  await queue.idle();
-  return [...queue.state.errors.values()].map((e) => e.message);
+  await Promise.all([queue.idle(), webUntisPending]);
+  const unsaved = [...queue.state.errors.values()].map((e) => e.message);
+  if (webUntisIcsUrl.value.trim() !== '') unsaved.push('WebUntis-Kalender (ICS-Link)');
+  return [...unsaved, ...((await untisLinkCardRef.value?.finishSaving()) ?? [])];
 }
 
 defineExpose({ finishSaving });
@@ -413,12 +421,13 @@ const weightsSum = computed(() => {
           type="url"
           class="sm-input"
           style="flex: 1; min-width: 240px"
-          placeholder="https://…webuntis.com/WebUntis/ical/…"
+          autocomplete="off"
+          :placeholder="webUntisConfigured ? 'Link gespeichert. Zum Ersetzen neuen Link einfügen' : 'https://…webuntis.com/WebUntis/ical/…'"
         />
         <button
           type="button"
           class="sm-btn sm-btn-primary sm-btn-sm"
-          :disabled="savingWebUntis"
+          :disabled="savingWebUntis || webUntisIcsUrl.trim() === ''"
           @click="saveWebUntisIcs(false)"
         >
           {{ savingWebUntis ? 'Prüfe …' : 'Speichern & prüfen' }}
@@ -438,7 +447,7 @@ const weightsSum = computed(() => {
       </div>
     </div>
 
-    <UntisLinkCard :course="course" :timetable="timetable" @linked="emit('untisLinked', $event)" />
+    <UntisLinkCard :course="course" :timetable="timetable" ref="untisLinkCardRef" @linked="(link, courseId) => emit('untisLinked', link, courseId)" />
 
     <!-- Sichtbarkeit für Schüler -->
     <div class="sm-card">

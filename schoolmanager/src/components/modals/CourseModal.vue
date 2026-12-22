@@ -57,12 +57,29 @@ async function loadUntisLessons() {
   }
 }
 
+/** Vom gewählten Unterricht vorbefüllte Werte; beim Aufheben der Auswahl wird nur Unverändertes geleert. */
+const prefilled = { className: '', subject: '', schoolYear: '', studentUids: '' };
+const uidKey = (uids: string[]) => [...uids].sort().join('|');
+
+function unpickLesson() {
+  pickedLesson.value = null;
+  if (newCourse.className === prefilled.className) newCourse.className = '';
+  if (newCourse.subject === prefilled.subject) newCourse.subject = '';
+  if (newCourse.schoolYear === prefilled.schoolYear) newCourse.schoolYear = '2026/27';
+  if (uidKey(selectedUids.value) === prefilled.studentUids) selectedUids.value = [];
+}
+
 function pickLesson(lesson: UntisLesson) {
+  if (pickedLesson.value === lesson) {
+    unpickLesson();
+    return;
+  }
   pickedLesson.value = lesson;
   newCourse.className = (lesson.classLabel || lesson.group).slice(0, 64);
   newCourse.subject = lesson.subjectName;
   if (untis.value?.schoolYear) newCourse.schoolYear = untis.value.schoolYear;
   selectedUids.value = [...lesson.studentUids];
+  Object.assign(prefilled, { ...newCourse, studentUids: uidKey(lesson.studentUids) });
 }
 
 function untisLink(): UntisLink {
@@ -158,6 +175,10 @@ defineExpose({ open });
             >
               {{ untisLessonLabel(lesson) }}
             </button>
+          </div>
+          <div v-if="pickedLesson" class="sm-muted" style="font-size: 13px; margin-top: 6px">
+            Der Stundenplan wird mit „{{ untisLessonLabel(pickedLesson) }}“ verknüpft, auch wenn du Bezeichnung oder Fach änderst.
+            <button type="button" class="sm-link-btn" @click="unpickLesson">Auswahl aufheben</button>
           </div>
           <div v-if="pickedLesson && !pickedLesson.studentsKnown" class="sm-muted" style="font-size: 13px; margin-top: 6px">
             Die Mitglieder dieser Gruppe sind nicht importiert. Bitte die Schüler unten auswählen.

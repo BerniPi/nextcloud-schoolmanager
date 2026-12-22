@@ -52,6 +52,8 @@ $own = $service->parseSpreadsheet($service->buildWorkbook([['name' => 'Test', 'r
 $check('eigener Export lässt sich wieder einlesen', $own[0]['rows'][1] === ['Muster', '1.5']);
 $check('200 Spalten erlaubt', count($service->parseSpreadsheet(workbook(sheet('GR', 2)), 'test.xlsx')[0]['rows'][0]) === 200);
 $check('201 Spalten abgelehnt', $rejected(workbook(sheet('GS', 2)), 'zu viele Spalten'));
+$styled = '<worksheet ' . NS . '><sheetData><row><c r="A1"><v>1</v></c><c r="GS1" s="1"/></row></sheetData></worksheet>';
+$check('leere formatierte Zelle in Spalte 201 zählt nicht', $service->parseSpreadsheet(workbook($styled), 'test.xlsx')[0]['rows'] === [['1']]);
 $check('Spalte ZZZZZ abgelehnt', $rejected(workbook(sheet('ZZZZZ', 2)), 'zu viele Spalten'));
 $check('5001 Zeilen abgelehnt', $rejected(workbook(sheet('A', 5001)), 'zu viele Zeilen'));
 $check('21 MB entpackt abgelehnt', $rejected(workbook(str_repeat(' ', 21 * 1024 * 1024)), 'zu groß'));

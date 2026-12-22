@@ -36,6 +36,7 @@ import type {
   ParticipationWeek,
   SchoolYearSummary,
   StudentCourseGrades,
+  StudentContactsResponse,
   StudentCourseInfo,
   StudentSubmission,
   StudentVisiblePart,
@@ -171,6 +172,10 @@ export const api = {
   getCourseStudentInfo: (courseId: number, studentUid: string) =>
     requestJson<{ student: StudentCourseInfo }>(
       `/api/v1/courses/${courseId}/student-info?studentUid=${encodeURIComponent(studentUid)}`,
+    ),
+  getCourseStudentContacts: (courseId: number, studentUid: string) =>
+    requestJson<StudentContactsResponse>(
+      `/api/v1/courses/${courseId}/student-contacts?studentUid=${encodeURIComponent(studentUid)}`,
     ),
   getCourseEmails: (courseId: number, includeParents = false) =>
     requestJson<CourseEmailsResponse>(
@@ -322,9 +327,9 @@ export const api = {
       },
     ),
   getTeacherWebUntisIcs: () =>
-    requestJson<{ configured: boolean; icsUrl: string }>('/api/v1/teacher/webuntis-ics'),
+    requestJson<{ configured: boolean }>('/api/v1/teacher/webuntis-ics'),
   updateTeacherWebUntisIcs: (icsUrl: string) =>
-    requestJson<{ configured: boolean; icsUrl: string; eventCount: number; examCount: number }>(
+    requestJson<{ configured: boolean; eventCount: number; examCount: number }>(
       '/api/v1/teacher/webuntis-ics',
       {
         method: 'POST',

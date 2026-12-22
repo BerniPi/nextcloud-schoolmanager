@@ -3,10 +3,11 @@ import { ref } from 'vue';
 import { api } from '../../api/client';
 import { formatNumber } from '../../utils/grades';
 import { openPrivateTalkChat, openTabOrFallback } from '../../utils/talk';
-import type { Course, StudentCourseInfo } from '../../types';
+import type { Course, StudentContactsResponse, StudentCourseInfo } from '../../types';
 
 const props = defineProps<{
   talkEnabled?: boolean;
+  bgbbAdminEnabled?: boolean;
 }>();
 
 const show = ref(false);
@@ -18,24 +19,50 @@ const fallbackTalkUrl = ref<string | null>(null);
 const courseRef = ref<Course | null>(null);
 const fallbackName = ref('');
 const info = ref<StudentCourseInfo | null>(null);
+const contacts = ref<StudentContactsResponse | null>(null);
+const loadingContacts = ref(false);
+const contactsError = ref<string | null>(null);
+let openRequest = 0;
 
 async function open(course: Course, studentUid: string, displayName?: string) {
+  const request = ++openRequest;
   courseRef.value = course;
   fallbackName.value = displayName || studentUid;
   info.value = null;
+  contacts.value = null;
+  contactsError.value = null;
   error.value = null;
   talkError.value = null;
   fallbackTalkUrl.value = null;
   show.value = true;
   loading.value = true;
+  void loadContacts(request, course.id, studentUid);
 
   try {
     const res = await api.getCourseStudentInfo(course.id, studentUid);
+    if (request !== openRequest) return;
     info.value = res.student;
   } catch (e) {
+    if (request !== openRequest) return;
     error.value = e instanceof Error ? e.message : 'Schülerinfo konnte nicht geladen werden.';
   } finally {
-    loading.value = false;
+    if (request === openRequest) loading.value = false;
+  }
+}
+
+/** Eigene Abfrage: Die Schülerinfo soll nicht auf BGBB_Admin warten. */
+async function loadContacts(request: number, courseId: number, studentUid: string) {
+  loadingContacts.value = true;
+  try {
+    const res = await api.getCourseStudentContacts(courseId, studentUid);
+    if (request !== openRequest) return;
+    contacts.value = res;
+    contactsError.value = res.error;
+  } catch (e) {
+    if (request !== openRequest) return;
+    contactsError.value = e instanceof Error ? e.message : 'Verbindungsfehler';
+  } finally {
+    if (request === openRequest) loadingContacts.value = false;
   }
 }
 
@@ -146,17 +173,23 @@ defineExpose({ open });
         </div>
 
         <!-- BGBB_Admin: Stammdaten & Elternkontakte -->
-        <div v-if="info.bgbbAdminError" class="sm-muted" style="margin-top: 12px; font-size: 12px">
-          Kontaktdaten aus BGBB_Admin nicht verfügbar: {{ info.bgbbAdminError }}
+        <div v-if="loadingContacts && bgbbAdminEnabled" class="sm-muted" style="margin-top: 12px; font-size: 12px">
+          Lade Kontaktdaten aus BGBB_Admin …
         </div>
-        <div v-else-if="info.bgbbAdmin" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--sm-border)">
+        <div v-else-if="contactsError" class="sm-muted" style="margin-top: 12px; font-size: 12px">
+          Kontaktdaten aus BGBB_Admin nicht verfügbar: {{ contactsError }}
+        </div>
+        <div v-else-if="contacts?.enabled" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--sm-border)">
           <strong style="display: block; font-size: 13px; margin-bottom: 8px">Kontaktdaten &amp; Erziehungsberechtigte (BGBB_Admin)</strong>
-          <div v-if="info.bgbbAdmin.contacts.length === 0" class="sm-muted" style="font-size: 12px">
+          <div v-if="!contacts.imported" class="sm-muted" style="font-size: 12px">
+            Kontaktdaten gibt es nur für Schüler aus der importierten Schülerliste.
+          </div>
+          <div v-else-if="contacts.contacts.length === 0" class="sm-muted" style="font-size: 12px">
             Keine Kontaktdaten in BGBB_Admin hinterlegt.
           </div>
           <div v-else style="display: flex; flex-direction: column; gap: 8px">
             <div
-              v-for="(c, idx) in info.bgbbAdmin.contacts"
+              v-for="(c, idx) in contacts.contacts"
               :key="idx"
               class="sm-info-stat"
               style="padding: 8px 10px"

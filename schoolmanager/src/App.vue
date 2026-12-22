@@ -162,6 +162,7 @@ function handleCourseDeleted(courseId: number) {
         :ai-enabled="!!config.aiEnabled"
         :talk-enabled="!!config.talkEnabled"
         :web-untis-enabled="!!config.webUntisEnabled"
+        :bgbb-admin-enabled="!!config.bgbbAdminEnabled"
         @course-created="handleCourseCreated"
         @course-updated="handleCourseUpdated"
         @course-deleted="handleCourseDeleted"

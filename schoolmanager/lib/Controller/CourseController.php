@@ -43,8 +43,10 @@ use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCP\AppFramework\Http\DataDownloadResponse;
 use OCP\AppFramework\Http\JSONResponse;
+use OCP\EventDispatcher\IEventDispatcher;
 use OCP\IRequest;
 use OCP\IUserSession;
+use OCP\Log\Audit\CriticalActionPerformedEvent;
 use RuntimeException;
 
 class CourseController extends Controller {
@@ -80,6 +82,7 @@ class CourseController extends Controller {
 		private readonly StudentMapper $studentMapper,
 		private readonly BgbbAdminService $bgbbAdminService,
 		private readonly WebUntisIcsService $webUntisIcsService,
+		private readonly IEventDispatcher $eventDispatcher,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -612,22 +615,6 @@ class CourseController extends Controller {
 		$finalGrade = $evalStudent['finalGrade'] ?? null;
 		$earlySuggestion = $evalStudent['earlyWarningSuggestion'] ?? [];
 
-		$bgbbAdmin = null;
-		$bgbbAdminError = null;
-		if ($this->bgbbAdminService->isConfigured()) {
-			$schkz = null;
-			$parsedId = StudentMapper::parseStudentId($studentUid);
-			if ($parsedId !== null) {
-				$stEntity = $this->studentMapper->findById($parsedId);
-				$schkz = $stEntity?->getSchkz();
-			}
-			try {
-				$bgbbAdmin = $this->bgbbAdminService->lookupStudentDetails($schkz, $rosterRow['email'], $this->bgbbActor());
-			} catch (RuntimeException $e) {
-				$bgbbAdminError = $e->getMessage();
-			}
-		}
-
 		return new JSONResponse([
 			'student' => [
 				'studentUid' => $studentUid,
@@ -649,10 +636,49 @@ class CourseController extends Controller {
 					'openCount' => $openCount,
 					'missingCount' => $missingCount,
 				],
-				'bgbbAdmin' => $bgbbAdmin,
-				'bgbbAdminError' => $bgbbAdminError,
 			],
 		]);
+	}
+
+	/**
+	 * Kontaktdaten eines Schülers aus BGBB_Admin. Eigene Abfrage, damit die Schülerinfo auch dann sofort
+	 * erscheint, wenn BGBB_Admin langsam oder nicht erreichbar ist.
+	 */
+	#[NoAdminRequired]
+	public function studentContacts(int $id): JSONResponse {
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->roleService->isTeacher($uid)) {
+			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen Kontaktdaten abrufen.'], Http::STATUS_FORBIDDEN);
+		}
+
+		$course = $this->courseMapper->findById($id);
+		if ($course === null || !$this->courseAccessService->canTeachCourse($course, $uid)) {
+			return new JSONResponse(['error' => 'Unterricht nicht gefunden.'], Http::STATUS_NOT_FOUND);
+		}
+
+		$studentUid = trim((string)$this->request->getParam('studentUid', ''));
+		if ($studentUid === '' || !in_array($studentUid, $this->courseStudentMapper->findStudentUidsByCourseId($course->getId()), true)) {
+			return new JSONResponse(['error' => 'Schüler ist in diesem Unterricht nicht eingeschrieben.'], Http::STATUS_NOT_FOUND);
+		}
+
+		$result = ['enabled' => $this->bgbbAdminService->isConfigured(), 'imported' => false, 'contacts' => [], 'error' => null];
+		// Nur importierte Schüler: Die Adresse eines Nextcloud-Kontos kann der Benutzer selbst ändern
+		// und bekäme damit die Kontakte eines anderen Schülers zugeordnet.
+		$parsedId = StudentMapper::parseStudentId($studentUid);
+		$student = $parsedId !== null ? $this->studentMapper->findById($parsedId) : null;
+		$result['imported'] = $student !== null;
+		if (!$result['enabled'] || $student === null) {
+			return new JSONResponse($result);
+		}
+
+		try {
+			$details = $this->bgbbAdminService->lookupStudentDetails($student->getSchkz(), $student->getEmail(), $this->bgbbActor());
+			$result['contacts'] = $details['contacts'] ?? [];
+			$this->logContactAccess('Kontaktdaten', $course, [$studentUid]);
+		} catch (RuntimeException $e) {
+			$result['error'] = $e->getMessage();
+		}
+		return new JSONResponse($result);
 	}
 
 	#[NoAdminRequired]
@@ -696,7 +722,7 @@ class CourseController extends Controller {
 		$bgbbError = null;
 
 		if ($bgbbConfigured && $includeParents) {
-			$schkzByKey = [];
+			$identityByKey = [];
 			$studentIds = [];
 			foreach ($studentUids as $key) {
 				$parsedId = StudentMapper::parseStudentId($key);
@@ -706,15 +732,16 @@ class CourseController extends Controller {
 			}
 			if ($studentIds !== []) {
 				foreach ($this->studentMapper->findByIds($studentIds) as $st) {
-					$schkzByKey[$st->getStudentKey()] = $st->getSchkz();
+					$identityByKey[$st->getStudentKey()] = ['schkz' => (string)$st->getSchkz(), 'email' => $st->getEmail()];
 				}
 			}
 
-			// Ohne SchKz und E-Mail kann BGBB_Admin niemanden finden → gilt als fehlend.
+			// Nur importierte Schüler (siehe studentContacts). Alle anderen und Schüler ohne SchKz und
+			// E-Mail kann BGBB_Admin nicht sicher finden → gelten als fehlend.
 			$requests = [];
 			foreach ($roster as $i => $row) {
-				$request = ['schkz' => (string)($schkzByKey[$row['uid']] ?? ''), 'email' => (string)($row['email'] ?? '')];
-				if ($request['schkz'] !== '' || $request['email'] !== '') {
+				$request = $identityByKey[$row['uid']] ?? null;
+				if ($request !== null && ($request['schkz'] !== '' || $request['email'] !== '')) {
 					$requests[$i] = $request;
 				}
 			}
@@ -722,6 +749,9 @@ class CourseController extends Controller {
 				$results = $requests !== []
 					? array_combine(array_keys($requests), $this->bgbbAdminService->fetchParentEmails(array_values($requests), $this->bgbbActor()))
 					: [];
+				if ($requests !== []) {
+					$this->logContactAccess('Eltern-E-Mails', $course, array_map(static fn (int $i): string => $roster[$i]['uid'], array_keys($requests)));
+				}
 				foreach ($roster as $i => $row) {
 					$entry = ['studentUid' => $row['uid'], 'displayName' => $row['displayName']];
 					$result = $results[$i] ?? null;
@@ -763,7 +793,25 @@ class CourseController extends Controller {
 		return new JSONResponse($this->webUntisIcsService->getCourseTimetable($uid, $course));
 	}
 
-	/** Angemeldete Lehrkraft für das Protokoll von BGBB_Admin: „Name (uid)“. */
+	/**
+	 * Vermerkt im Audit-Protokoll der Nextcloud (App „admin_audit“), wer Kontakte abgerufen hat.
+	 * BGBB_Admin protokolliert bisher nur den API-Schlüssel, nicht die Lehrkraft.
+	 *
+	 * @param list<string> $studentKeys
+	 */
+	private function logContactAccess(string $what, Course $course, array $studentKeys): void {
+		$this->eventDispatcher->dispatchTyped(new CriticalActionPerformedEvent(
+			'SchoolManager: %s aus BGBB_Admin abgerufen von "%s" (Unterricht %s, Schüler: %s)',
+			[
+				'what' => $what,
+				'uid' => $this->userSession->getUser()?->getUID() ?? '',
+				'course' => (string)$course->getId(),
+				'students' => implode(', ', $studentKeys),
+			],
+		));
+	}
+
+	/** Angemeldete Lehrkraft, wird BGBB_Admin im Header x-bot-user mitgeteilt: „Name (uid)“. */
 	private function bgbbActor(): string {
 		$user = $this->userSession->getUser();
 		return $user === null ? '' : sprintf('%s (%s)', $user->getDisplayName(), $user->getUID());

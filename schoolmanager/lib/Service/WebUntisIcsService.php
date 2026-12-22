@@ -54,7 +54,7 @@ class WebUntisIcsService {
 	}
 
 	/**
-	 * @return array{configured: bool, icsUrl: string, eventCount: int, examCount: int}
+	 * @return array{configured: bool, eventCount: int, examCount: int}
 	 */
 	public function testAndSaveIcsUrl(string $teacherUid, string $rawUrl): array {
 		$normalized = $this->normalizeUrl($rawUrl);
@@ -66,7 +66,6 @@ class WebUntisIcsService {
 			$this->config->deleteUserValue($teacherUid, Application::APP_ID, 'webuntis_ics_url');
 			return [
 				'configured' => false,
-				'icsUrl' => '',
 				'eventCount' => 0,
 				'examCount' => 0,
 			];
@@ -85,7 +84,6 @@ class WebUntisIcsService {
 
 		return [
 			'configured' => true,
-			'icsUrl' => $normalized,
 			'eventCount' => count($events),
 			'examCount' => $examCount,
 		];
@@ -326,8 +324,11 @@ class WebUntisIcsService {
 		$withGroup = [];
 		$allClasses = [];
 		$anyClass = [];
+		/** @var list<array{event: array<string, mixed>, exact: bool, foreignGroup: bool}> $exams */
 		$exams = [];
 		$hasRegularLesson = false;
+		// Es gibt normale Stunden, die genau die Gruppe bzw. alle Klassen nennen.
+		$hasExactLesson = false;
 		foreach ($events as $ev) {
 			$text = $ev['summary'] . ' ' . $ev['description'] . ' ' . $ev['categories'];
 			$hasGroup = $group !== '' && $this->containsToken($text, $group);
@@ -342,10 +343,12 @@ class WebUntisIcsService {
 			if (!$hasSubject) {
 				continue;
 			}
+			$exact = $hasGroup || ($hits > 0 && $hits === count($classes));
 			if ($isExam) {
-				$exams[] = $ev;
+				$exams[] = ['event' => $ev, 'exact' => $exact, 'foreignGroup' => $group !== '' && !$hasGroup && $this->namesOtherGroup($text, $classes)];
 			} else {
 				$hasRegularLesson = true;
+				$hasExactLesson = $hasExactLesson || $exact;
 			}
 			$anyClass[] = $ev;
 			if ($hasGroup) {
@@ -358,7 +361,27 @@ class WebUntisIcsService {
 
 		// Nur Prüfungen, keine einzige normale Stunde: Das Fachkürzel fehlt → Hinweis statt falscher „nächster Stunde“.
 		$lessons = $hasRegularLesson ? ($withGroup ?: ($allClasses ?: $anyClass)) : [];
-		return ['lessons' => $lessons, 'exams' => $exams];
+		// Prüfungen anderer Gruppen weglassen. Nennt eine Prüfung nur einen Teil der Klassen, gehört sie zu
+		// einem anderen Unterricht, sofern der Kalender die eigenen Stunden mit allen Klassen führt.
+		$ownExams = array_filter($exams, static fn (array $e): bool => !$e['foreignGroup'] && ($e['exact'] || !$hasExactLesson));
+		return ['lessons' => $lessons, 'exams' => array_values(array_column($ownExams, 'event'))];
+	}
+
+	/**
+	 * Nennt der Text eine Schülergruppe dieser Klassen („3b_INF1“, „4b4e_RK“)? Nur aufrufen, wenn die eigene fehlt.
+	 *
+	 * @param list<string> $classes
+	 */
+	private function namesOtherGroup(string $text, array $classes): bool {
+		preg_match_all('/[\p{L}\p{N}]+(?:_[\p{L}\p{N}]+)+/u', $text, $matches);
+		foreach ($matches[0] as $token) {
+			foreach ($classes as $class) {
+				if (mb_stripos($token, $class, 0, 'UTF-8') !== false) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/** Ganzes Wort, ohne Groß/Klein: „PH“ in „PH 3B“, aber nicht in „PHIL 3B“. */

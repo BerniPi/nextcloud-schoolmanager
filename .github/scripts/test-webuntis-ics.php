@@ -62,7 +62,9 @@ namespace {
 	$titles = static fn (array $events): array => array_column($events, 'summary');
 
 	$events = $parse(['M 3b', 'PH 3b', 'PHIL 3b', 'M 4a', 'Mathematiktest 3b', 'RK 3b 3c', 'RK 3b', 'INF 3b_INF1', 'INF 3b_INF2']);
-	$match = static fn (Course $c): array => $service->filterEventsForCourse($events, $c);
+	$match = static function (Course $c) use ($service, &$events): array {
+		return $service->filterEventsForCourse($events, $c);
+	};
 
 	$m = $match($course('3B', 'Mathematik', 'M', ['3b']));
 	$check('Mathematik mit Kürzel M', ['M 3b', 'Mathematiktest 3b'], $titles($m['lessons']));
@@ -75,6 +77,14 @@ namespace {
 	$check('Fach direkt als Kürzel, Klasse aus „3B Gr. 1“', ['PH 3b'], $titles($match($course('3B Gr. 1', 'PH'))['lessons']));
 	$check('Mehrklassen-Gruppe: Termin mit allen Klassen', ['RK 3b 3c'], $titles($match($course('3bc', 'Religion', 'RK', ['3b', '3c']))['lessons']));
 	$check('Schülergruppe', ['INF 3b_INF2'], $titles($match($course('3B', 'Informatik', 'INF', ['3b'], '3b_INF2'))['lessons']));
+
+	$events = $parse([
+		'INF 3b_INF1', 'INF 3b_INF2', 'INF-Test 3b_INF1', 'INF-Test 3b_INF2', '1. SA INF 3b',
+		'RK 3b 3c', 'RK-Test 3b', 'RK-Test 3b 3c', 'GZ 3b', 'GZ-Test 3b',
+	]);
+	$check('Prüfungen: andere Gruppe weg, ohne Gruppe bleibt', ['INF-Test 3b_INF2', '1. SA INF 3b'], $titles($match($course('3B', 'Informatik', 'INF', ['3b'], '3b_INF2'))['exams']));
+	$check('Prüfungen: nur mit allen Klassen', ['RK-Test 3b 3c'], $titles($match($course('3bc', 'Religion', 'RK', ['3b', '3c']))['exams']));
+	$check('Prüfungen: Kalender nennt nie alle Klassen', ['GZ-Test 3b'], $titles($match($course('3bc', 'GZ', 'GZ', ['3b', '3c']))['exams']));
 
 	foreach ([
 		'1. SA M 3b' => 'schularbeit', 'M 3b Sa 10.1.' => null, 'Nachschularbeit M 3b' => 'schularbeit',

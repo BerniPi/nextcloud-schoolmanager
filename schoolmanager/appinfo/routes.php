@@ -17,6 +17,7 @@ return [
 		['name' => 'course#updateTeachers', 'url' => '/api/v1/courses/{id}/teachers', 'verb' => 'PUT'],
 		['name' => 'course#talkParticipants', 'url' => '/api/v1/courses/{id}/talk-participants', 'verb' => 'GET'],
 		['name' => 'course#updateTalkRoom', 'url' => '/api/v1/courses/{id}/talk-room', 'verb' => 'PUT'],
+		['name' => 'course#studentContacts', 'url' => '/api/v1/courses/{id}/student-contacts', 'verb' => 'GET'],
 		['name' => 'course#studentInfo', 'url' => '/api/v1/courses/{id}/student-info', 'verb' => 'GET'],
 		['name' => 'course#emails', 'url' => '/api/v1/courses/{id}/emails', 'verb' => 'GET'],
 		['name' => 'course#timetable', 'url' => '/api/v1/courses/{id}/timetable', 'verb' => 'GET'],

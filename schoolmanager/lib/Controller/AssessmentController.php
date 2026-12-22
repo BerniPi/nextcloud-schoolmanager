@@ -84,7 +84,7 @@ class AssessmentController extends Controller {
 
 		return new JSONResponse([
 			'assessments' => $this->gradeEvaluationService->getAssessmentSummaries($course),
-			'gradingScaleTemplates' => $this->gradingScaleService->getTemplates($course->getTeacherUid()),
+			'gradingScaleTemplates' => $this->gradingScaleService->getTemplatesForCourse($this->userSession->getUser()?->getUID() ?? '', $course->getTeacherUid()),
 			'defaultScale' => GradingService::DEFAULT_AUSTRIAN_SCALE,
 			'gradeLabels' => GradingService::GRADE_LABELS,
 		]);
@@ -546,10 +546,10 @@ class AssessmentController extends Controller {
 	 * @param array<int, array{grade: int, minPercent: float}>|null $fallbackScale
 	 * @return array{valid: bool, error?: string, scale?: array<int, array{grade: int, minPercent: float}>}
 	 */
-	private function resolveScale(string $teacherUid, float $maxPoints, ?array $fallbackScale = null): array {
+	private function resolveScale(string $ownerUid, float $maxPoints, ?array $fallbackScale = null): array {
 		$templateId = trim((string)($this->request->getParam('gradingScaleTemplate') ?? ''));
 		if ($templateId !== '') {
-			$template = $this->gradingScaleService->getTemplate($teacherUid, $templateId);
+			$template = $this->gradingScaleService->getTemplateForCourse($this->userSession->getUser()?->getUID() ?? '', $ownerUid, $templateId);
 			if ($template === null) {
 				return ['valid' => false, 'error' => 'Unbekannte Notenschlüssel-Vorlage.'];
 			}

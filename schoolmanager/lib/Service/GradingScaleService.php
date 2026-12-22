@@ -33,10 +33,24 @@ class GradingScaleService {
 	}
 
 	/**
+	 * Vorlagen für einen Unterricht: die eigenen, dann die der Leitung (für Co-Lehrkräfte, dort
+	 * nicht löschbar → isOwn false), dann die eingebauten.
+	 *
+	 * @return array<int, array<string, mixed>>
+	 */
+	public function getTemplatesForCourse(string $uid, string $ownerUid): array {
+		$fromOwner = $uid === $ownerUid ? [] : array_map(
+			static fn (array $t): array => ['isOwn' => false] + $t,
+			$this->getOwnTemplates($ownerUid),
+		);
+		return array_merge($this->getOwnTemplates($uid), $fromOwner, $this->gradingService->getBuiltinTemplates());
+	}
+
+	/**
 	 * @return array<string, mixed>|null
 	 */
-	public function getTemplate(string $uid, string $templateId): ?array {
-		foreach ($this->getTemplates($uid) as $template) {
+	public function getTemplateForCourse(string $uid, string $ownerUid, string $templateId): ?array {
+		foreach ($this->getTemplatesForCourse($uid, $ownerUid) as $template) {
 			if ($template['id'] === $templateId) {
 				return $template;
 			}

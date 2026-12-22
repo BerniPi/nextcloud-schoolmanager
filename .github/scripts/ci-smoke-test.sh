@@ -984,6 +984,15 @@ JAR="$COL_JAR"
 TOKEN="$COL_TOKEN"
 code=$(post_json "$APP_URL/api/v1/assessments/$ASSESSMENT_ID/update" "{\"title\":\"CI Schularbeit\",\"maxPoints\":100,\"gradingScaleTemplate\":\"$OWNER_SCALE_ID\"}")
 expect 200 "$code" "Co-Lehrkraft: Arbeit mit Vorlage der Leitung bearbeiten"
+# Ebenso die eigenen Vorlagen der Co-Lehrkraft (galten früher als „Unbekannte Notenschlüssel-Vorlage“).
+code=$(post_json "$APP_URL/api/v1/grading-scales" "{\"name\":\"CI Co\",\"maxPoints\":100,\"gradingScale\":$(point_scale 90 75 60 50)}")
+expect 200 "$code" "Co-Lehrkraft: eigene Vorlage speichern"
+CO_SCALE_ID="$(jq -r '.template.id // empty' "$BODY")"
+code=$(post_json "$APP_URL/api/v1/assessments/$ASSESSMENT_ID/update" "{\"title\":\"CI Schularbeit\",\"maxPoints\":100,\"gradingScaleTemplate\":\"$CO_SCALE_ID\"}")
+expect 200 "$code" "Co-Lehrkraft: Arbeit mit eigener Vorlage bearbeiten"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/assessments" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 200 "$code" "Co-Lehrkraft: Vorlagen im Unterricht"
+expect_json "[.gradingScaleTemplates[] | select(.id == \"$CO_SCALE_ID\" or .id == \"$OWNER_SCALE_ID\") | .isOwn] == [true, false]" "Co-Lehrkraft: eigene Vorlagen und die der Leitung"
 
 # Rücklauf-Erinnerung (Migration 0030): Öffnet die Leitung die App zuerst, müssen Co-Lehrkraft
 # und Schüler trotzdem erinnert werden.
@@ -1130,6 +1139,8 @@ code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/talk-participants" -b "$JAR" 
 expect 403 "$code" "Schüler: Talk-Teilnehmer verweigert (403)"
 code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/student-info?studentUid=$STUDENT_KEY" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 403 "$code" "Schüler: Schülerinfo verweigert (403)"
+code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/student-contacts?studentUid=$STUDENT_KEY" -b "$JAR" -H "requesttoken: $TOKEN")
+expect 403 "$code" "Schüler: Kontaktdaten verweigert (403)"
 code=$(req GET "$APP_URL/api/v1/courses" -b "$JAR" -H "requesttoken: $TOKEN")
 expect 200 "$code" "Schüler: Kursliste ohne talkRoomToken"
 expect_json "[.courses[] | select(.id == $COURSE_ID) | has(\"talkRoomToken\")] == [false]" "Schüler sieht talkRoomToken nicht"
@@ -1193,14 +1204,32 @@ if [ -n "${CI_BGBB_URL:-}" ]; then
 	TOKEN="$TEACHER_TOKEN"
 	code=$(req GET "$APP_URL/api/v1/teacher/untis-lessons" -b "$JAR" -H "requesttoken: $TOKEN")
 	expect 200 "$code" "Lehrkraft: Unterrichte aus WebUntis"
-	expect_json ".lessons[0].subjectName == \"Physik\" and .lessons[0].studentUids == [\"$STUDENT_KEY\"] and .lessons[0].unknownStudentCount == 1" "Lehrkraft: Schüler des Unterrichts zugeordnet"
+	expect_json ".lessons[0].subjectName == \"Physik\" and .lessons[0].studentUids == [\"$STUDENT_KEY\"] and .lessons[0].unknownStudentCount == 2" "Lehrkraft: Schüler des Unterrichts zugeordnet"
+	expect_json '[.lessons[] | [.subject, .studentsKnown]] == [["PH", true], ["INF", false]]' "Lehrkraft: ausgeblendete und beendete Unterrichte fehlen"
 
 	code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/emails?includeParents=1" -b "$JAR" -H "requesttoken: $TOKEN")
 	expect 200 "$code" "Lehrkraft: Eltern-E-Mails abrufen"
 	expect_json '.bgbbAdminError == null and [.parentEmails[].email] == ["mutter@example.com"]' "Lehrkraft: Eltern-E-Mails kommen aus BGBB_Admin"
-	code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/student-info?studentUid=$STUDENT_KEY" -b "$JAR" -H "requesttoken: $TOKEN")
-	expect 200 "$code" "Lehrkraft: Schülerinfo mit Kontaktdaten"
-	expect_json '.student.bgbbAdmin | (.contacts | length == 1) and (keys == ["contacts"])' "Schülerinfo ohne Religion und Geburtsdatum"
+	code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/student-contacts?studentUid=$STUDENT_KEY" -b "$JAR" -H "requesttoken: $TOKEN")
+	expect 200 "$code" "Lehrkraft: Kontaktdaten eines Schülers"
+	expect_json '.error == null and .imported and (.contacts | length == 1) and (keys == ["contacts", "enabled", "error", "imported"])' "Kontaktdaten ohne Religion und Geburtsdatum"
+
+	# Nicht importierter Schüler mit der Adresse eines anderen: darf keine fremden Kontakte liefern.
+	create_user ci-nurkonto "$STUDENT_MAIL"
+	code=$(req POST "$APP_URL/api/v1/courses" -b "$JAR" -H "requesttoken: $TOKEN" \
+		--data-urlencode "className=$CLASS_NAME" --data-urlencode "subject=Kontakttest" \
+		--data-urlencode "schoolYear=2026/27" --data-urlencode "studentUids[]=ci-nurkonto")
+	expect 201 "$code" "Lehrkraft: Unterricht mit nicht importiertem Schüler"
+	CONTACT_COURSE_ID="$(jq -r '.course.id // empty' "$BODY")"
+	code=$(req GET "$APP_URL/api/v1/courses/$CONTACT_COURSE_ID/student-contacts?studentUid=ci-nurkonto" -b "$JAR" -H "requesttoken: $TOKEN")
+	expect 200 "$code" "Lehrkraft: Kontaktdaten ohne Import"
+	expect_json '.enabled and .imported == false and .contacts == []' "Keine fremden Kontakte über die Konto-Adresse"
+	code=$(req GET "$APP_URL/api/v1/courses/$CONTACT_COURSE_ID/emails?includeParents=1" -b "$JAR" -H "requesttoken: $TOKEN")
+	expect 200 "$code" "Lehrkraft: Eltern-E-Mails ohne Import"
+	expect_json '.bgbbAdminError == null and .parentEmails == [] and (.missingParentEmails | length == 1)' "Keine fremden Eltern-E-Mails über die Konto-Adresse"
+	code=$(req DELETE "$APP_URL/api/v1/courses/$CONTACT_COURSE_ID" -b "$JAR" -H "requesttoken: $TOKEN")
+	expect 200 "$code" "Lehrkraft: Kontakttest-Unterricht löschen"
+
 	grep -q "contacts .*($TEACHER_USER)" "$CI_BGBB_LOG" && grep -q "parent-emails .*($TEACHER_USER)" "$CI_BGBB_LOG" \
 		|| fail "BGBB_Admin erfährt die abrufende Lehrkraft nicht"
 	ok "BGBB_Admin erfährt die abrufende Lehrkraft" 200
@@ -1210,6 +1239,9 @@ if [ -n "${CI_BGBB_URL:-}" ]; then
 	code=$(post_json "$APP_URL/api/v1/teacher/webuntis-ics" "{\"icsUrl\":\"$CI_BGBB_URL/cal.ics\"}")
 	expect 200 "$code" "Lehrkraft: WebUntis-Kalender speichern"
 	expect_json '.eventCount == 4 and .examCount == 1' "Lehrkraft: Termine und Test erkannt"
+	code=$(req GET "$APP_URL/api/v1/teacher/webuntis-ics" -b "$JAR" -H "requesttoken: $TOKEN")
+	expect 200 "$code" "Lehrkraft: WebUntis-ICS-Status nach dem Speichern"
+	expect_json '. == {"configured": true}' "Lehrkraft: geheimer Kalender-Link wird nicht ausgegeben"
 	code=$(req GET "$APP_URL/api/v1/courses/$COURSE_ID/timetable" -b "$JAR" -H "requesttoken: $TOKEN")
 	expect 200 "$code" "Lehrkraft: Stundenplan des Unterrichts"
 	expect_json '[.nextLessons[].summary] == ["PH cik"]' "Stundenplan zeigt nur das verknüpfte Fach"

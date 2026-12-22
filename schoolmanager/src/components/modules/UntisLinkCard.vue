@@ -12,7 +12,7 @@ const props = defineProps<{
   course: Course;
   timetable?: CourseTimetableResponse | null;
 }>();
-const emit = defineEmits<{ linked: [link: UntisLink] }>();
+const emit = defineEmits<{ linked: [link: UntisLink, courseId: number] }>();
 
 const subject = ref('');
 const classes = ref('');
@@ -20,6 +20,8 @@ const group = ref('');
 const saving = ref(false);
 const error = ref<string | null>(null);
 const saved = ref(false);
+/** Zuletzt gespeicherter Stand, zum Erkennen offener Eingaben. */
+const stored = ref<UntisLink>({ untisSubject: '', untisClasses: [], untisGroup: '' });
 
 const lessons = ref<UntisLesson[]>([]);
 const lessonsError = ref<string | null>(null);
@@ -27,9 +29,14 @@ const lessonsError = ref<string | null>(null);
 watch(
   () => props.course.id,
   () => {
-    subject.value = props.course.untisSubject ?? '';
-    classes.value = (props.course.untisClasses ?? []).join(', ');
-    group.value = props.course.untisGroup ?? '';
+    stored.value = {
+      untisSubject: props.course.untisSubject ?? '',
+      untisClasses: [...(props.course.untisClasses ?? [])],
+      untisGroup: props.course.untisGroup ?? '',
+    };
+    subject.value = stored.value.untisSubject;
+    classes.value = stored.value.untisClasses.join(', ');
+    group.value = stored.value.untisGroup;
     error.value = null;
     saved.value = false;
   },
@@ -65,7 +72,28 @@ function pickLesson(event: Event) {
   void save();
 }
 
-async function save() {
+let pending: Promise<void> = Promise.resolve();
+function save(): Promise<void> {
+  pending = doSave();
+  return pending;
+}
+
+const classList = () => classes.value.split(/[,;\s]+/).filter((c) => c !== '');
+
+/** Wartet auf laufendes Speichern und meldet nicht gespeicherte Eingaben (vor dem Reiterwechsel). */
+async function finishSaving(): Promise<string[]> {
+  await pending;
+  const { untisSubject, untisClasses, untisGroup } = stored.value;
+  const unchanged =
+    subject.value.trim() === untisSubject &&
+    classList().join('|') === untisClasses.join('|') &&
+    group.value.trim() === untisGroup;
+  return unchanged ? [] : [`Verknüpfung mit WebUntis${error.value ? `: ${error.value}` : ''}`];
+}
+
+defineExpose({ finishSaving });
+
+async function doSave() {
   const courseId = props.course.id;
   saving.value = true;
   error.value = null;
@@ -73,14 +101,19 @@ async function save() {
   try {
     const link = await api.updateCourseUntisLink(courseId, {
       untisSubject: subject.value.trim(),
-      untisClasses: classes.value.split(/[,;\s]+/).filter((c) => c !== ''),
+      untisClasses: classList(),
       untisGroup: group.value.trim(),
     });
+    // Auch nach einem Unterrichtswechsel melden, sonst bliebe in der Kursliste die alte Verknüpfung.
+    emit('linked', link, courseId);
     if (props.course.id !== courseId) return;
+    stored.value = link;
+    subject.value = link.untisSubject;
+    group.value = link.untisGroup;
     classes.value = link.untisClasses.join(', ');
     saved.value = true;
-    emit('linked', link);
   } catch (e) {
+    if (props.course.id !== courseId) return;
     error.value = e instanceof Error ? e.message : 'Verknüpfung konnte nicht gespeichert werden.';
   } finally {
     saving.value = false;

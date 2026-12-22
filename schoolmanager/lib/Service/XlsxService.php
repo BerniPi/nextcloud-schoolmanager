@@ -308,11 +308,7 @@ class XlsxService {
 			foreach ($rowEl->c as $cellEl) {
 				$ref = (string)($cellEl['r'] ?? '');
 				$colIdx = $ref !== '' ? $this->colRefToIndex($ref) : $fallbackCol;
-				if ($colIdx >= self::MAX_COLS) {
-					throw new RuntimeException('Die Tabelle enthält zu viele Spalten (max. ' . self::MAX_COLS . ').');
-				}
 				$fallbackCol = $colIdx + 1;
-				$maxCol = max($maxCol, $colIdx + 1);
 
 				$type = (string)($cellEl['t'] ?? '');
 				$val = '';
@@ -332,7 +328,16 @@ class XlsxService {
 				} else {
 					$val = (string)($cellEl->v ?? '');
 				}
-				$rowValues[$colIdx] = trim($val);
+				$val = trim($val);
+				// Leere Zellen, die nur formatiert sind, zählen nicht als Spalte.
+				if ($val === '') {
+					continue;
+				}
+				if ($colIdx >= self::MAX_COLS) {
+					throw new RuntimeException('Die Tabelle enthält zu viele Spalten (max. ' . self::MAX_COLS . ').');
+				}
+				$maxCol = max($maxCol, $colIdx + 1);
+				$rowValues[$colIdx] = $val;
 			}
 
 			// Komplett leere Zeilen überspringen

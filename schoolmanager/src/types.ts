@@ -126,8 +126,15 @@ export interface StudentCourseInfo {
     openCount: number;
     missingCount: number;
   };
-  bgbbAdmin?: BgbbStudentDetails | null;
-  bgbbAdminError?: string | null;
+}
+
+export interface StudentContactsResponse {
+  /** BGBB_Admin ist eingerichtet. */
+  enabled: boolean;
+  /** Nur importierte Schüler werden in BGBB_Admin nachgeschlagen. */
+  imported: boolean;
+  contacts: BgbbStudentDetails['contacts'];
+  error: string | null;
 }
 
 export interface AppConfig {

@@ -483,17 +483,25 @@
 .sm-modal-backdrop {
   position: fixed;
   inset: 0;
+  box-sizing: border-box;
   background: rgba(0, 0, 0, 0.48);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
+  overflow-y: auto;
   z-index: 10000;
 }
 
 .sm-modal {
+  box-sizing: border-box;
   width: 100%;
   max-width: 520px;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: auto 0;
   background: var(--sm-bg);
   border: 1px solid var(--sm-border-dark);
   border-radius: var(--sm-radius);

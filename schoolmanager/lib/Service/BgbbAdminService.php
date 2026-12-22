@@ -98,7 +98,7 @@ class BgbbAdminService {
 	/**
 	 * Kontaktdaten eines Schülers. Geburtsdatum und Religion werden bewusst nicht weitergegeben.
 	 *
-	 * @param string $actor abrufende Lehrkraft, erscheint im Änderungsprotokoll von BGBB_Admin
+	 * @param string $actor abrufende Lehrkraft (Header x-bot-user, wird von BGBB_Admin noch nicht ausgewertet)
 	 * @return array{contacts: list<array{
 	 *   adressart: string,
 	 *   name: string,
@@ -240,16 +240,25 @@ class BgbbAdminService {
 	}
 
 	/**
-	 * WebUntis-Unterrichte einer Lehrkraft im aktiven Schuljahr von BGBB_Admin.
+	 * Laufende und künftige WebUntis-Unterrichte einer Lehrkraft im aktiven Schuljahr von BGBB_Admin,
+	 * ohne dort ausgeblendete Fächer (z. B. Sprechstunde).
 	 *
-	 * @return array{schoolYear: string|null, lessons: list<array{subject: string, subjectName: string, classes: list<string>, classLabel: string, group: string, studentsKnown: bool, students: list<array{schkz: string, email: string}>}>}
+	 * @return array{schoolYear: string|null, lessons: list<array{subject: string, subjectName: string, classes: list<string>, classLabel: string, group: string, studentsKnown: bool, unmatchedCount: int, students: list<array{schkz: string, email: string}>}>}
 	 */
 	public function fetchTeacherLessons(string $code): array {
-		$res = $this->requestJson($this->getBaseUrl() . '/api/v1/bot/teachers/' . rawurlencode($code) . '/lessons', $this->getApiKey());
+		$res = $this->requestJson($this->getBaseUrl() . '/api/v1/bot/untis/lessons?include_students=true&teacher=' . rawurlencode($code), $this->getApiKey());
+		if (!is_array($res['unterrichte'] ?? null)) {
+			throw new RuntimeException('BGBB_Admin hat eine unerwartete Antwort geliefert.');
+		}
+		$today = date('Y-m-d');
 		$lessons = [];
-		foreach ((array)($res['lessons'] ?? []) as $row) {
+		foreach ($res['unterrichte'] as $row) {
 			$subject = is_array($row) ? trim((string)($row['fach'] ?? '')) : '';
-			if ($subject === '') {
+			if ($subject === '' || ($row['ausgeblendet'] ?? false) === true) {
+				continue;
+			}
+			$until = trim((string)($row['bis'] ?? ''));
+			if ($until !== '' && $until < $today) {
 				continue;
 			}
 			$students = [];
@@ -266,9 +275,11 @@ class BgbbAdminService {
 				'subject' => $subject,
 				'subjectName' => trim((string)($row['fachname'] ?? '')) ?: $subject,
 				'classes' => $classes,
-				'classLabel' => trim((string)($row['klassen_label'] ?? '')) ?: implode('/', $classes),
+				'classLabel' => implode('/', $classes),
 				'group' => trim((string)($row['gruppe'] ?? '')),
-				'studentsKnown' => ($row['schueler_quelle'] ?? '') !== 'unbekannt',
+				// Ohne Quelle sind die Mitglieder der Gruppe in BGBB_Admin nicht importiert.
+				'studentsKnown' => ($row['schueler_quelle'] ?? null) !== null,
+				'unmatchedCount' => max(0, (int)($row['nicht_zugeordnet'] ?? 0)),
 				'students' => $students,
 			];
 		}

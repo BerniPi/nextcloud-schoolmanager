@@ -65,10 +65,11 @@ class UntisController extends Controller {
 		$result['schoolYear'] = $data['schoolYear'];
 		foreach ($data['lessons'] as $lesson) {
 			$students = $lesson['students'];
-			unset($lesson['students']);
+			$unmatched = $lesson['unmatchedCount'];
+			unset($lesson['students'], $lesson['unmatchedCount']);
 			$keys = $this->studentService->findKeysBySchkzOrEmail($students);
 			$lesson['studentUids'] = $keys;
-			$lesson['unknownStudentCount'] = count($students) - count($keys);
+			$lesson['unknownStudentCount'] = count($students) - count($keys) + $unmatched;
 			$result['lessons'][] = $lesson;
 		}
 		return new JSONResponse($result);

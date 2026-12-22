@@ -48,6 +48,7 @@ const props = defineProps<{
   aiEnabled?: boolean;
   talkEnabled?: boolean;
   webUntisEnabled?: boolean;
+  bgbbAdminEnabled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -115,6 +116,10 @@ const fallbackCourseTalkUrl = ref<string | null>(null);
 const webUntisActive = ref(!!props.webUntisEnabled);
 const courseTimetable = ref<CourseTimetableResponse | null>(null);
 let timetableRequest = 0;
+// Vor den „immediate“-Watchern: Sie greifen sofort darauf zu.
+const selectedCourse = computed(
+  () => props.courses.find((c) => c.id === props.selectedCourseId) ?? null,
+);
 
 watch(
   () => props.webUntisEnabled,
@@ -152,10 +157,11 @@ function handleWebUntisChanged(enabled: boolean) {
   void loadCourseTimetable();
 }
 
-function handleUntisLinked(link: UntisLink) {
-  if (!selectedCourse.value) return;
-  emit('courseUpdated', { ...selectedCourse.value, ...link });
-  void loadCourseTimetable();
+function handleUntisLinked(link: UntisLink, courseId: number) {
+  const course = props.courses.find((c) => c.id === courseId);
+  if (!course) return;
+  emit('courseUpdated', { ...course, ...link });
+  if (courseId === props.selectedCourseId) void loadCourseTimetable();
 }
 
 function openStudentInfo(studentUid: string, displayName?: string) {
@@ -212,10 +218,6 @@ async function openCourseTalk() {
     talkBusy.value = false;
   }
 }
-
-const selectedCourse = computed(
-  () => props.courses.find((c) => c.id === props.selectedCourseId) ?? null,
-);
 
 const pendingReturnCount = computed(
   () =>
@@ -1259,7 +1261,7 @@ function handleAiRulesSaved(course: Course) {
     <AiRulesModal ref="aiRulesModalRef" @saved="handleAiRulesSaved" />
 
     <!-- Student Info Modal -->
-    <StudentInfoModal ref="studentInfoModalRef" :talk-enabled="talkEnabled" />
+    <StudentInfoModal ref="studentInfoModalRef" :talk-enabled="talkEnabled" :bgbb-admin-enabled="bgbbAdminEnabled" />
 
     <!-- Course E-Mails Modal -->
     <CourseEmailsModal ref="courseEmailsModalRef" />

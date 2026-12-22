@@ -196,11 +196,8 @@ class SettingsController extends Controller {
 			return new JSONResponse(['error' => 'Nur Lehrkräfte dürfen den WebUntis-Kalender abrufen.'], Http::STATUS_FORBIDDEN);
 		}
 
-		$url = $this->webUntisIcsService->getTeacherIcsUrl($uid);
-		return new JSONResponse([
-			'configured' => $url !== '',
-			'icsUrl' => $url,
-		]);
+		// Der Link ist geheim wie ein Passwort und wird nach dem Speichern nie wieder ausgegeben.
+		return new JSONResponse(['configured' => $this->webUntisIcsService->getTeacherIcsUrl($uid) !== '']);
 	}
 
 	#[NoAdminRequired]

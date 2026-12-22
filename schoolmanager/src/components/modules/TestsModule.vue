@@ -389,7 +389,7 @@ async function saveTemplate() {
       gradingScale,
       maxPoints: scaleMode.value === 'points' ? Number(assessmentForm.maxPoints) : null,
     });
-    templates.value = res.gradingScaleTemplates;
+    setOwnTemplates(res.gradingScaleTemplates);
     selectedTemplateId.value = res.template.id;
     scaleMode.value = 'template';
     templateName.value = '';
@@ -399,6 +399,11 @@ async function saveTemplate() {
   } finally {
     savingTemplate.value = false;
   }
+}
+
+/** Antwort enthält eigene + mitgelieferte Vorlagen; die der Leitung (Teamteaching) bleiben erhalten. */
+function setOwnTemplates(list: GradingScaleTemplate[]) {
+  templates.value = [...list, ...ownerTemplates.value.filter((t) => !list.some((l) => l.id === t.id))];
 }
 
 async function deleteTemplate() {
@@ -413,7 +418,7 @@ async function deleteTemplate() {
     // Grenzen der gelöschten Vorlage als eigene Eingabe behalten.
     const points = isPointScale(template.scale);
     switchScaleMode(points ? 'points' : 'percent');
-    templates.value = res.gradingScaleTemplates;
+    setOwnTemplates(res.gradingScaleTemplates);
     selectedTemplateId.value = defaultTemplateId();
     templateMsg.value = `Vorlage „${template.name}“ gelöscht.`;
   } catch (e) {
@@ -595,7 +600,9 @@ const activeTemplate = computed(
   () => templates.value.find((t) => t.id === selectedTemplateId.value) ?? null,
 );
 const ownTemplates = computed(() => templates.value.filter((t) => t.isOwn));
-const builtinTemplates = computed(() => templates.value.filter((t) => !t.isOwn));
+// isOwn: false = Vorlage der Leitung, ohne isOwn = mitgeliefert
+const ownerTemplates = computed(() => templates.value.filter((t) => t.isOwn === false));
+const builtinTemplates = computed(() => templates.value.filter((t) => t.isOwn === undefined));
 
 const activeTemplateSummary = computed(() => {
   const template = activeTemplate.value;
@@ -840,6 +847,9 @@ const templateMaxPointsHint = computed(() => {
                 <select v-model="selectedTemplateId" class="sm-select" style="flex: 1; min-width: 0" aria-label="Vorlage für den Notenschlüssel">
                   <optgroup v-if="ownTemplates.length > 0" label="Eigene Vorlagen">
                     <option v-for="t in ownTemplates" :key="t.id" :value="t.id">{{ t.name }}</option>
+                  </optgroup>
+                  <optgroup v-if="ownerTemplates.length > 0" label="Vorlagen der Leitung">
+                    <option v-for="t in ownerTemplates" :key="t.id" :value="t.id">{{ t.name }}</option>
                   </optgroup>
                   <optgroup label="Mitgelieferte Vorlagen">
                     <option v-for="t in builtinTemplates" :key="t.id" :value="t.id">

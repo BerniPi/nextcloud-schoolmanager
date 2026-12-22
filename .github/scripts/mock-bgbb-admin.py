@@ -2,7 +2,8 @@
 """Nachgebaute Bot-API von BGBB_Admin und ein WebUntis-Kalender für die Smoke-Tests (nur erfundene Daten).
 
 Aufruf: mock-bgbb-admin.py <port> <schüler-e-mail> <logdatei>
-Die Antworten entsprechen server/routes/botApi.ts in BGBB_Admin.
+Die Antworten entsprechen server/routes/botApi.ts in BGBB_Admin (Stand main 2143302).
+Ausnahme: parent-emails gibt es dort noch nicht; der Nachbau zeigt nur das Format, das die App erwartet.
 """
 import datetime
 import json
@@ -56,12 +57,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {'has_contacts_permission': True, 'student_fields': []})
         if url.path == '/api/v1/bot/teachers':
             return self.reply(200, {'count': 1, 'teachers': [{'kuerzel': 'MUST', 'name': 'Max Muster', 'email': 'ci-lehrkraft@example.com'}]})
-        if url.path == '/api/v1/bot/teachers/MUST/lessons':
-            return self.reply(200, {'kuerzel': 'MUST', 'name': 'Max Muster', 'schuljahr': '2026/27', 'count': 1, 'lessons': [{
-                'fach': 'PH', 'fachname': 'Physik', 'klassen': ['cik'], 'klassen_label': 'cik', 'gruppe': '',
-                'schueler_quelle': 'klasse',
-                'schueler': [{'schkz': SCHKZ, 'email': STUDENT_EMAIL}, {'schkz': 'CI2', 'email': 'fehlt@example.com'}],
-            }]})
+        if url.path == '/api/v1/bot/untis/lessons':
+            query = urllib.parse.parse_qs(url.query)
+            if query.get('teacher') != ['MUST'] or query.get('include_students') != ['true']:
+                return self.reply(404, {'error': 'Lehrerkürzel nicht gefunden.'})
+            base = {'ausgeblendet': False, 'klassen': ['cik'], 'gruppe': '', 'weitere_lehrkraefte': [], 'von': '2026-09-01',
+                    'bis': '2099-07-01', 'schueler_quelle': 'klasse', 'schueler': [], 'nicht_zugeordnet': 0}
+            students = [{'id': i, 'schkz': k, 'familienname': 'Test', 'vorname': 'Kind', 'klasse': 'cik'}
+                        for i, k in enumerate([SCHKZ, 'CI2'], 7)]
+            return self.reply(200, {
+                'schuljahr': '2026/27', 'stand': {'unterricht': None, 'gruppen': None},
+                'lehrkraft': {'kuerzel': 'MUST', 'name': 'Max Muster', 'email': 'ci-lehrkraft@example.com'},
+                'count': 4, 'unterrichte': [
+                    {**base, 'fach': 'PH', 'fachname': 'Physik', 'schueler': students, 'nicht_zugeordnet': 1},
+                    {**base, 'fach': 'INF', 'fachname': 'Informatik', 'gruppe': 'cik_INF1', 'schueler_quelle': None},
+                    {**base, 'fach': 'SPR', 'fachname': 'Sprechstunde', 'ausgeblendet': True},
+                    {**base, 'fach': 'CH', 'fachname': 'Chemie', 'bis': '2026-09-30'},
+                ]})
         if url.path == '/api/v1/bot/query':
             return self.reply(200, {'results': [{'id': 7, 'schkz': SCHKZ, 'email': STUDENT_EMAIL, 'religion': 'rk', 'geb_datum': '2010-01-01'}]})
         if url.path == '/api/v1/bot/students/7/contacts':
